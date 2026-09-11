@@ -1,13 +1,23 @@
 #include "xr_core.h"
 
 #include "controllers.h"
+#include "xr_math.h"
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <thread>
 #include <vector>
 
@@ -17,7 +27,11 @@ namespace {
 
 constexpr size_t kRing = 512;
 constexpr int kCursorSize = 16;
-constexpr double kPi = 3.14159265358979323846;
+constexpr int kPaneBucket = 128;         // pane swapchains grow in steps, so menus that animate don't churn them
+constexpr float kPi = 3.14159265f;
+constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
+constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
+constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
 
 using Clock = std::chrono::steady_clock;
 
@@ -25,12 +39,53 @@ double msSince(Clock::time_point t) {
     return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
 }
 
+float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
 struct Swapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
     int w = 0, h = 0;
     std::vector<uint64_t> images;
     bool released = false;  // an image has been released, so the swapchain may be submitted
 };
+
+// Where a menu lives, remembered across runs. View-pinned: angles and distance from the
+// head. Space-pinned: a pose in LOCAL. `scale` sizes it either way.
+struct PaneState {
+    bool view = false;
+    float yaw = 0, pitch = 0, dist = 1;
+    XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
+    float scale = 1;
+};
+
+struct PaneLive {
+    Swapchain swapchain;
+    Rect rect;           // what was copied into it
+    bool ready = false;
+    uint64_t lastSeen = 0;
+};
+
+std::string paneFilePath() {
+#ifdef _WIN32
+    const char* base = getenv("APPDATA");
+    if (!base) return "besiege-vr-panes.txt";
+    std::string dir = std::string(base) + "\\besiege-vr";
+    _mkdir(dir.c_str());
+    return dir + "\\panes.txt";
+#else
+    std::string dir;
+    const char* xdg = getenv("XDG_CONFIG_HOME");
+    if (xdg && *xdg) {
+        dir = xdg;
+    } else {
+        const char* home = getenv("HOME");
+        dir = std::string(home ? home : ".") + "/.config";
+        mkdir(dir.c_str(), 0755);
+    }
+    dir += "/besiege-vr";
+    mkdir(dir.c_str(), 0755);
+    return dir + "/panes.txt";
+#endif
+}
 
 }  // namespace
 
@@ -43,6 +98,7 @@ struct XrHelper::Impl {
     XrSystemId system = XR_NULL_SYSTEM_ID;
     XrSession session = XR_NULL_HANDLE;
     XrSpace local = XR_NULL_HANDLE;
+    XrSpace view = XR_NULL_HANDLE;
     int64_t format = 0;
     XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     uint32_t recW = 0, recH = 0;
@@ -52,13 +108,26 @@ struct XrHelper::Impl {
 
     Controllers controllers;
     bool haveControllers = false;
+    bool canClick = false;
 
-    Swapchain eyes[2], panel, cursor;
+    Swapchain eyes[2], cursor;
     std::array<PoseRecord, kRing> ring{};
     uint32_t nextId = 0;
     PoseRecord shown{};
-    bool eyesReady = false, panelReady = false;
-    Rect panelRect;
+    bool eyesReady = false;
+
+    // Menus
+    XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};
+    bool headValid = false;
+    Rect panelArea;
+    std::vector<Pane> shownPanes;  // the menus in the last captured panel, drawing order
+    std::map<std::string, PaneLive> live;
+    std::map<std::string, PaneState> states;
+    std::string statePath;
+    bool statesDirty = false;
+    Clock::time_point lastSave = Clock::now();
+    bool arrange = false;
+    uint64_t frameCount = 0;
 
     // stats, reset every report
     Clock::time_point statsStart = Clock::now();
@@ -70,10 +139,12 @@ struct XrHelper::Impl {
 
     ~Impl() {
         backend.stopCapture();
+        if (statesDirty) saveStates();
         for (Swapchain& s : eyes) destroySwapchain(s);
-        destroySwapchain(panel);
+        for (auto& kv : live) destroySwapchain(kv.second.swapchain);
         destroySwapchain(cursor);
         controllers.shutdown();
+        if (view != XR_NULL_HANDLE) xrDestroySpace(view);
         if (local != XR_NULL_HANDLE) xrDestroySpace(local);
         if (session != XR_NULL_HANDLE) xrDestroySession(session);
         if (instance != XR_NULL_HANDLE) xrDestroyInstance(instance);
@@ -86,6 +157,8 @@ struct XrHelper::Impl {
         fprintf(stderr, "[helper] %s failed: %s (%d)\n", what, text, int(r));
         return false;
     }
+
+    // --- setup ----------------------------------------------------------------
 
     bool createInstance() {
         const char* extensions[] = {backend.extension()};
@@ -138,16 +211,20 @@ struct XrHelper::Impl {
         return true;
     }
 
+    bool createSpace(XrReferenceSpaceType type, XrSpace& space) {
+        XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        rs.referenceSpaceType = type;
+        rs.poseInReferenceSpace.orientation.w = 1;
+        return check(xrCreateReferenceSpace(session, &rs, &space), "xrCreateReferenceSpace");
+    }
+
     bool createSession() {
         XrSessionCreateInfo si{XR_TYPE_SESSION_CREATE_INFO};
         si.next = backend.binding();
         si.systemId = system;
         if (!check(xrCreateSession(instance, &si, &session), "xrCreateSession")) return false;
-
-        XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
-        rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-        rs.poseInReferenceSpace.orientation.w = 1;
-        if (!check(xrCreateReferenceSpace(session, &rs, &local), "xrCreateReferenceSpace")) return false;
+        if (!createSpace(XR_REFERENCE_SPACE_TYPE_LOCAL, local) || !createSpace(XR_REFERENCE_SPACE_TYPE_VIEW, view))
+            return false;
 
         uint32_t count = 0;
         xrEnumerateSwapchainFormats(session, 0, &count, nullptr);
@@ -197,6 +274,8 @@ struct XrHelper::Impl {
         }
     }
 
+    // --- swapchains -----------------------------------------------------------
+
     void destroySwapchain(Swapchain& s) {
         if (s.handle != XR_NULL_HANDLE) xrDestroySwapchain(s.handle);
         s = Swapchain{};
@@ -241,6 +320,14 @@ struct XrHelper::Impl {
         return true;
     }
 
+    void makeCursor() {
+        if (!ensureSwapchain(cursor, kCursorSize, kCursorSize) ||
+            !fill(cursor, [&](uint64_t image) { backend.paintCursor(image, kCursorSize); }))
+            destroySwapchain(cursor);
+    }
+
+    // --- tracking -------------------------------------------------------------
+
     bool locate(XrTime time, PoseRecord& record) {
         XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
         li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -261,6 +348,137 @@ struct XrHelper::Impl {
         return (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
     }
 
+    void locateHead(XrTime time) {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        if (XR_SUCCEEDED(xrLocateSpace(view, local, time, &loc)) &&
+            (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+            head = loc.pose;
+            headValid = true;
+        }
+    }
+
+    // --- menus ----------------------------------------------------------------
+
+    float metresPerPixel() const {
+        // The whole interface, at scale 1, is 1.4 panel-widths of a metre: about the
+        // field of view a monitor fills at arm's length.
+        return 1.4f * opt.panelWidth / float(std::max(panelArea.w, 1));
+    }
+
+    static XrPosef viewPose(const PaneState& s) {
+        V3 p = ahead(s.yaw, s.pitch, s.dist);
+        XrPosef pose;
+        pose.position = xr(p);
+        pose.orientation = facing(p, {0, 0, 0});
+        return pose;
+    }
+
+    // The menu's pose in LOCAL, whichever way it is pinned.
+    XrPosef localPose(const PaneState& s) const { return s.view ? compose(head, viewPose(s)) : s.world; }
+
+    static void setViewFrom(PaneState& s, V3 p) {
+        float d = std::max(length(p), 0.2f);
+        s.dist = d;
+        s.yaw = std::atan2(p.x, -p.z);
+        s.pitch = std::asin(clampf(p.y / d, -1.0f, 1.0f));
+    }
+
+    // First sighting: bars keep their place in your view as they had on screen; popups
+    // appear in space where you are looking, at the same offset.
+    PaneState defaultState(const Pane& p) const {
+        PaneState s;
+        s.view = p.viewPinned;
+        float fx = (float(p.rect.x - panelArea.x) + p.rect.w * 0.5f) / float(std::max(panelArea.w, 1)) - 0.5f;
+        float fy = 0.5f - (float(p.rect.y - panelArea.y) + p.rect.h * 0.5f) / float(std::max(panelArea.h, 1));
+        s.yaw = fx * 70.0f * kPi / 180.0f;
+        s.pitch = fy * 45.0f * kPi / 180.0f;
+        s.dist = opt.panelDistance;
+        if (!s.view) {
+            V3 forward = rotate(head.orientation, {0, 0, -1});
+            float headYaw = std::atan2(forward.x, -forward.z);
+            V3 pos = add(of(head.position), ahead(headYaw + s.yaw, s.pitch - 10.0f * kPi / 180.0f, s.dist));
+            s.world.position = xr(pos);
+            s.world.orientation = facing(pos, of(head.position));
+        }
+        return s;
+    }
+
+    void toggle(PaneState& s) {
+        if (s.view) {
+            XrPosef w = compose(head, viewPose(s));
+            w.orientation = facing(of(w.position), of(head.position));
+            s.world = w;
+            s.view = false;
+        } else {
+            setViewFrom(s, of(compose(inverse(head), s.world).position));
+            s.view = true;
+        }
+        statesDirty = true;
+    }
+
+    void applyEvents(const std::vector<PaneEvent>& events) {
+        for (const PaneEvent& e : events) {
+            if (e.kind == PaneEvent::Reset) {
+                states.clear();
+                statesDirty = true;
+                fprintf(stderr, "[helper] menus reset to their default places\n");
+                continue;
+            }
+            auto it = states.find(e.name);
+            if (it == states.end()) continue;
+            PaneState& s = it->second;
+            if (e.kind == PaneEvent::TogglePin) {
+                toggle(s);
+                fprintf(stderr, "[helper] %s pinned to %s\n", e.name.c_str(), s.view ? "the view" : "space");
+            } else if (s.view) {
+                s.yaw += e.dx * kDragRadPerPixel;
+                s.pitch = clampf(s.pitch - e.dy * kDragRadPerPixel, -1.4f, 1.4f);
+                statesDirty = true;
+            } else {
+                V3 right = rotate(s.world.orientation, {1, 0, 0});
+                V3 up = rotate(s.world.orientation, {0, 1, 0});
+                V3 pos = add(of(s.world.position),
+                             sub(mul(right, e.dx * kDragMetresPerPixel), mul(up, e.dy * kDragMetresPerPixel)));
+                s.world.position = xr(pos);
+                s.world.orientation = facing(pos, of(head.position));
+                statesDirty = true;
+            }
+        }
+    }
+
+    void loadStates() {
+        statePath = paneFilePath();
+        FILE* f = fopen(statePath.c_str(), "r");
+        if (!f) return;
+        char name[128];
+        int viewPinned = 0;
+        PaneState s;
+        while (fscanf(f, "%127s %d %f %f %f %f %f %f %f %f %f %f %f", name, &viewPinned, &s.yaw, &s.pitch, &s.dist,
+                      &s.world.position.x, &s.world.position.y, &s.world.position.z, &s.world.orientation.x,
+                      &s.world.orientation.y, &s.world.orientation.z, &s.world.orientation.w, &s.scale) == 13) {
+            s.view = viewPinned != 0;
+            states[name] = s;
+        }
+        fclose(f);
+        fprintf(stderr, "[helper] %zu menu places from %s\n", states.size(), statePath.c_str());
+    }
+
+    void saveStates() {
+        FILE* f = fopen(statePath.c_str(), "w");
+        if (!f) return;
+        for (const auto& kv : states) {
+            const PaneState& s = kv.second;
+            fprintf(f, "%s %d %.5f %.5f %.5f %.5f %.5f %.5f %.6f %.6f %.6f %.6f %.4f\n", kv.first.c_str(), s.view ? 1 : 0,
+                    s.yaw, s.pitch, s.dist, s.world.position.x, s.world.position.y, s.world.position.z,
+                    s.world.orientation.x, s.world.orientation.y, s.world.orientation.z, s.world.orientation.w, s.scale);
+        }
+        fclose(f);
+        statesDirty = false;
+        lastSave = Clock::now();
+    }
+
+    // --- per frame ------------------------------------------------------------
+
     // Takes whatever the backend has captured since last frame into the swapchains.
     void uploadPending() {
         uint32_t id = 0;
@@ -278,17 +496,81 @@ struct XrHelper::Impl {
                 ageFrames += double(nextId - id);
             }
         }
-        Rect rect;
-        if (backend.takePanel(rect) && ensureSwapchain(panel, rect.w, rect.h)) {
-            panelReady = fill(panel, [&](uint64_t image) { backend.copyPanel(rect, image); });
-            panelRect = rect;
+
+        Layout panelLayout;
+        if (!backend.takePanel(panelLayout)) return;
+        panelArea = panelLayout.panel;
+        bool reported = !panelLayout.panes.empty();
+        shownPanes.clear();
+        for (const Pane& p : panelLayout.panes)
+            if (!p.hidden) shownPanes.push_back(p);
+        if (!reported) {  // a mod that reports no menus: the whole panel is one
+            Pane whole;
+            whole.name = "Panel";
+            whole.rect = panelArea;
+            shownPanes.push_back(whole);
+        }
+        for (const Pane& p : shownPanes) {
+            PaneLive& pane = live[p.name];
+            Swapchain& sc = pane.swapchain;
+            if (sc.handle == XR_NULL_HANDLE || sc.w < p.rect.w || sc.h < p.rect.h) {
+                int w = (p.rect.w + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
+                int h = (p.rect.h + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
+                pane.ready = false;
+                if (!ensureSwapchain(sc, w, h)) continue;
+            }
+            pane.ready = fill(sc, [&](uint64_t image) { backend.copyPanel(p.rect, image, sc.w, sc.h); });
+            pane.rect = p.rect;
+            pane.lastSeen = frameCount;
+            if (headValid && states.find(p.name) == states.end()) states[p.name] = defaultState(p);
         }
     }
 
-    void makeCursor() {
-        if (!ensureSwapchain(cursor, kCursorSize, kCursorSize) ||
-            !fill(cursor, [&](uint64_t image) { backend.paintCursor(image, kCursorSize); }))
-            destroySwapchain(cursor);
+    void forgetOldPanes() {
+        for (auto it = live.begin(); it != live.end();) {
+            if (frameCount - it->second.lastSeen > kForgetFrames) {
+                destroySwapchain(it->second.swapchain);
+                it = live.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    // The menus on show this frame, placed, for controllers and layers.
+    std::vector<PaneTarget> targets() const {
+        std::vector<PaneTarget> out;
+        float mpp = metresPerPixel();
+        for (const Pane& p : shownPanes) {
+            auto l = live.find(p.name);
+            auto s = states.find(p.name);
+            if (l == live.end() || !l->second.ready || !l->second.swapchain.released || s == states.end()) continue;
+            PaneTarget t;
+            t.name = p.name;
+            t.pose = localPose(s->second);
+            t.width = l->second.rect.w * mpp * s->second.scale;
+            t.height = l->second.rect.h * mpp * s->second.scale;
+            t.rect = l->second.rect;
+            out.push_back(t);
+        }
+        return out;
+    }
+
+    // Where the real mouse is on a menu, when no controller is pointing.
+    bool mouseCursor(const std::vector<PaneTarget>& panes, XrPosef& pose) {
+        int x = 0, y = 0;
+        if (!input || !canClick || !input->pointer(backend.window(), x, y)) return false;
+        for (size_t i = panes.size(); i-- > 0;) {
+            const PaneTarget& p = panes[i];
+            if (!p.rect.contains(x, y)) continue;
+            float lx = ((x - p.rect.x) / float(p.rect.w) - 0.5f) * p.width;
+            float ly = (0.5f - (y - p.rect.y) / float(p.rect.h)) * p.height;
+            V3 at = add(of(p.pose.position), rotate(p.pose.orientation, {lx, ly, 0.004f}));
+            pose.orientation = p.pose.orientation;
+            pose.position = xr(at);
+            return true;
+        }
+        return false;
     }
 
     void report(HttpServer& http) {
@@ -296,36 +578,23 @@ struct XrHelper::Impl {
         if (seconds < 5) return;
         uint64_t requests = http.requestCount();
         fprintf(stderr,
-                "[helper] %.0f headset fps, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms\n",
+                "[helper] %.0f headset fps, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms, %zu menus%s\n",
                 xrFrames / seconds, gameFrames / seconds, double(requests - lastRequests) / seconds,
-                gameFrames ? ageFrames / gameFrames : 0.0, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0);
+                gameFrames ? ageFrames / gameFrames : 0.0, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
+                shownPanes.size(), arrange ? ", arranging" : "");
         statsStart = Clock::now();
         xrFrames = gameFrames = 0;
         uploadMs = ageFrames = 0;
         lastRequests = requests;
     }
 
-    // The panel quad: fixed in LOCAL space, in front of and below the start pose,
-    // top leaning away. Shared by the quad layer and the controllers' hit test.
-    PanelPlacement placement() const {
-        PanelPlacement p;
-        p.valid = panelReady && panel.released && panel.w > 0 && panel.h > 0;
-        float tilt = float(-opt.panelTilt * kPi / 180.0);
-        p.pose.orientation = {std::sin(tilt / 2), 0, 0, std::cos(tilt / 2)};
-        p.pose.position = {0, -opt.panelDrop, -opt.panelDistance};
-        p.width = opt.panelWidth;
-        p.height = panel.w > 0 ? opt.panelWidth * float(panel.h) / float(panel.w) : 0;
-        p.rect = panelRect;
-        return p;
-    }
-
-    void submit(const XrFrameState& frame) {
+    void submit(const XrFrameState& frame, const std::vector<PaneTarget>& panes, bool drawCursor, const XrPosef& cursorPose) {
         std::vector<XrCompositionLayerBaseHeader*> layers;
         XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-        XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        XrCompositionLayerQuad dot{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        std::vector<XrCompositionLayerQuad> quads;
+        quads.reserve(panes.size() + 1);
 
         if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
             for (int e = 0; e < 2; e++) {
@@ -342,25 +611,38 @@ struct XrHelper::Impl {
             layers.push_back((XrCompositionLayerBaseHeader*)&projection);
         }
 
-        PanelPlacement place = placement();
-        if (frame.shouldRender && place.valid) {
-            quad.space = local;
-            quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-            quad.subImage.swapchain = panel.handle;
-            quad.subImage.imageRect = {{0, 0}, {panel.w, panel.h}};
-            quad.pose = place.pose;
-            quad.size = {place.width, place.height};
-            layers.push_back((XrCompositionLayerBaseHeader*)&quad);
-
-            XrPosef cursorPose;
-            if (haveControllers && cursor.released && controllers.cursor(cursorPose)) {
-                dot.space = local;
-                dot.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                dot.subImage.swapchain = cursor.handle;
-                dot.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
-                dot.pose = cursorPose;
-                dot.size = {0.012f, 0.012f};
-                layers.push_back((XrCompositionLayerBaseHeader*)&dot);
+        if (frame.shouldRender) {
+            // Space-pinned menus, then view-pinned ones over them, each in the game's order.
+            for (int pass = 0; pass < 2; pass++) {
+                for (const PaneTarget& t : panes) {
+                    const PaneState& s = states.at(t.name);
+                    if (s.view != (pass == 1)) continue;
+                    const PaneLive& pane = live.at(t.name);
+                    XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                    q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    q.subImage.swapchain = pane.swapchain.handle;
+                    q.subImage.imageRect = backend.fillsWholeImage()
+                                               ? XrRect2Di{{0, 0}, {pane.swapchain.w, pane.swapchain.h}}
+                                               : XrRect2Di{{0, 0}, {pane.rect.w, pane.rect.h}};
+                    // View-pinned menus are submitted in VIEW space, so the runtime keeps
+                    // them locked to the head without a frame of lag.
+                    q.space = s.view ? view : local;
+                    q.pose = s.view ? viewPose(s) : s.world;
+                    q.size = {t.width, t.height};
+                    quads.push_back(q);
+                    layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+                }
+            }
+            if (drawCursor && cursor.released) {
+                XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = local;
+                q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                q.subImage.swapchain = cursor.handle;
+                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.pose = cursorPose;
+                q.size = {0.012f, 0.012f};
+                quads.push_back(q);
+                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
             }
         }
 
@@ -370,6 +652,51 @@ struct XrHelper::Impl {
         end.layerCount = uint32_t(layers.size());
         end.layers = layers.data();
         check(xrEndFrame(session, &end), "xrEndFrame");
+    }
+
+    void frame(HttpServer& http, const XrFrameState& frame) {
+        frameCount++;
+        locateHead(frame.predictedDisplayTime);
+        if (frame.shouldRender) uploadPending();
+        forgetOldPanes();
+
+        bool nowArranging = http.layout().arrange;
+        if (nowArranging != arrange) {
+            arrange = nowArranging;
+            if (!arrange && statesDirty) saveStates();
+        }
+        applyEvents(http.takeEvents());
+
+        std::vector<PaneTarget> panes = targets();
+        ControllerResult result;
+        if (haveControllers)
+            controllers.update(frame.predictedDisplayTime, local, panes, head, backend.window(), focused, arrange, result);
+        for (const auto& move : result.moves) {
+            auto it = states.find(move.first);
+            if (it == states.end()) continue;
+            if (it->second.view) setViewFrom(it->second, of(compose(inverse(head), move.second).position));
+            else it->second.world = move.second;
+            statesDirty = true;
+        }
+        for (const std::string& name : result.toggles) {
+            auto it = states.find(name);
+            if (it != states.end()) toggle(it->second);
+        }
+        if (!result.moves.empty() || !result.toggles.empty()) panes = targets();
+
+        // No request for a second: the game is closed, loading or paused. Show nothing
+        // rather than a frozen last picture of it.
+        bool gameAlive = http.secondsSinceRequest() < 1.0;
+        if (!gameAlive) {
+            eyesReady = false;
+            panes.clear();
+        }
+
+        XrPosef cursorPose = result.cursorPose;
+        bool drawCursor = gameAlive && (result.cursor || mouseCursor(panes, cursorPose));
+        submit(frame, panes, drawCursor, cursorPose);
+
+        if (statesDirty && std::chrono::duration<double>(Clock::now() - lastSave).count() > 2.0) saveStates();
     }
 };
 
@@ -382,13 +709,14 @@ bool XrHelper::init(const XrOptions& options) {
     if (!m.createInstance() || !m.findSystem()) return false;
     if (!m.backend.createDevice(m.instance, m.system)) return false;
     if (!m.createSession()) return false;
+    m.loadStates();
+    m.canClick = options.controllers && m.input && m.input->open();
     if (options.controllers) {
-        bool canClick = m.input && m.input->open();
-        m.haveControllers = m.controllers.init(m.instance, m.session, canClick ? m.input : nullptr);
-        if (m.haveControllers) m.makeCursor();
+        m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr);
         fprintf(stderr, "[helper] controllers %s\n",
-                !m.haveControllers ? "unavailable" : canClick ? "drive the mouse on the panel" : "point, but cannot click");
+                !m.haveControllers ? "unavailable" : m.canClick ? "drive the mouse on the menus" : "point, but cannot click");
     }
+    m.makeCursor();
     return true;
 }
 
@@ -419,10 +747,7 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
         http.publish(record, tracking, m.recW, m.recH, hz);
 
-        if (frame.shouldRender) m.uploadPending();
-        if (m.haveControllers)
-            m.controllers.update(frame.predictedDisplayTime, m.local, m.placement(), m.backend.window(), m.focused);
-        m.submit(frame);
+        m.frame(http, frame);
         m.xrFrames++;
         if (m.opt.verbose) m.report(http);
     }

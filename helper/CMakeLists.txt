@@ -15,6 +15,7 @@ add_executable(besiege-vr-helper
     src/main.cpp
     src/http_server.cpp
     src/capture_x11.cpp
+    src/x11_errors.cpp
     src/stamp.cpp
     src/xr_core.cpp
     src/controllers.cpp

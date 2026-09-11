@@ -32,6 +32,9 @@ Play Besiege in a VR headset. Needs the Besiege VR helper app running beside the
 		<Key name="vr-scale-down" defaultModifier="LeftAlt" defaultTrigger="Minus" />
 		<Key name="vr-turn-left" defaultModifier="LeftAlt" defaultTrigger="Q" />
 		<Key name="vr-turn-right" defaultModifier="LeftAlt" defaultTrigger="E" />
+		<Key name="vr-arrange" defaultModifier="LeftAlt" defaultTrigger="A" />
+		<Key name="vr-pin" defaultModifier="LeftAlt" defaultTrigger="P" />
+		<Key name="vr-reset-panes" defaultModifier="LeftAlt" defaultTrigger="O" />
 	</Keys>
 
 	<Resources>

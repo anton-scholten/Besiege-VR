@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 
 namespace BesiegeVR
@@ -52,11 +54,24 @@ namespace BesiegeVR
                             Panel.width / Width, Panel.height / Height);
         }
 
-        public string Query()
+        /// <summary>The layout, and each menu as Name,x,y,w,h,viewPinned (docs/PROTOCOL.md).</summary>
+        public string Query(List<VrPane> panes)
         {
-            return "/frame?v=1&w=" + Width + "&h=" + Height
-                   + "&l=" + R(LeftEye) + "&r=" + R(RightEye) + "&p=" + R(Panel)
-                   + "&s=" + (int)Stamp.x + "," + (int)Stamp.y + "," + Cell + "," + VrStamp.Bits;
+            StringBuilder sb = new StringBuilder(256);
+            sb.Append("/frame?v=1&w=").Append(Width).Append("&h=").Append(Height)
+              .Append("&l=").Append(R(LeftEye)).Append("&r=").Append(R(RightEye)).Append("&p=").Append(R(Panel))
+              .Append("&s=").Append((int)Stamp.x).Append(',').Append((int)Stamp.y).Append(',')
+              .Append(Cell).Append(',').Append(VrStamp.Bits);
+            if (panes.Count > 0)
+            {
+                sb.Append("&n=");
+                for (int i = 0; i < panes.Count; i++)
+                {
+                    if (i > 0) sb.Append(';');
+                    sb.Append(panes[i].Name).Append(',').Append(R(panes[i].Rect)).Append(',').Append(panes[i].ViewPinned ? '1' : '0');
+                }
+            }
+            return sb.ToString();
         }
 
         static string R(Rect r)

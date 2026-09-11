@@ -20,10 +20,13 @@ namespace BesiegeVR
 
         public VrLink Link;
         public bool Active { get { return active; } }
+        public Rect PanelRect { get { return layout.Panel; } }
 
         VrPanel panel;
         VrStamp stamp;
         VrLayout layout;
+        VrArrange arrange;
+        List<VrPane> panes = new List<VrPane>();
         Camera compositor;
         readonly RenderTexture[] eyeTextures = new RenderTexture[2];
         readonly Rect[] eyeRects = new Rect[2];
@@ -55,6 +58,16 @@ namespace BesiegeVR
             return Instance != null && (c == Instance.compositor || Instance.panel.IsOwn(c));
         }
 
+        /// <summary>
+        /// A game camera that belongs in the eyes: perspective, drawing to the screen,
+        /// and drawing something (mask 0 = only a screen effect, like the editor's blur).
+        /// </summary>
+        public static bool IsEyeCamera(Camera c)
+        {
+            return c.targetTexture == null && !c.orthographic && c.cullingMask != 0 && !IsOwnCamera(c)
+                   && !VrSettings.IsExcluded(c.name);
+        }
+
         void Awake()
         {
             Instance = this;
@@ -62,11 +75,13 @@ namespace BesiegeVR
             panel = new VrPanel();
             stamp = new VrStamp();
             layout = new VrLayout();
+            arrange = new VrArrange();
             StartCoroutine(EndOfFrame());
         }
 
         void OnDestroy()
         {
+            arrange.SetActive(false);
             panel.Restore();
             ReleaseEyes();
             stamp.Destroy();
@@ -78,13 +93,27 @@ namespace BesiegeVR
         {
             HandleKeys();
             layout.Compute(Screen.width, Screen.height, Link.EyeAspect(), VrSettings.PanelFraction, VrSettings.EyeScale);
-            Link.Poll(layout.Query());
+            if (active)
+            {
+                if (!haveOrigin) Recenter();
+                panel.Reconcile(layout.PanelViewport(), !VrSettings.GameView);
+                panes = VrPanes.Detect(layout.Panel, VrSettings.GameView);
+                arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
+            }
+            else
+            {
+                panes.Clear();
+            }
+            Link.Poll(BuildQuery);
 
             bool want = VrSettings.Enabled && Link.Connected && Link.TrackingValid;
             if (want != active) SetActive(want);
-            if (!active) return;
-            if (!haveOrigin) Recenter();
-            panel.Reconcile(layout.PanelViewport());
+        }
+
+        /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
+        string BuildQuery()
+        {
+            return layout.Query(panes) + arrange.TakeQuery();
         }
 
         IEnumerator EndOfFrame()
@@ -148,6 +177,7 @@ namespace BesiegeVR
                 VrLog.Info(VrSettings.Enabled ? "enabled" : "disabled");
             }
             if (!active) return;
+            if (Pressed("vr-arrange")) arrange.SetActive(!arrange.Active);
             if (Pressed("vr-recenter")) Recenter();
             if (Pressed("vr-mode")) SetMode(VrSettings.Mode == VrSettings.ModeTable ? VrSettings.ModeFollow : VrSettings.ModeTable);
             if (Pressed("vr-scale-up")) SetScale(CurrentScale() * 1.25f);
@@ -180,6 +210,7 @@ namespace BesiegeVR
                 return;
             }
             Application.runInBackground = runInBackgroundBefore;
+            arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
             ReleaseEyes();
@@ -327,13 +358,7 @@ namespace BesiegeVR
         {
             stack.Clear();
             foreach (Camera c in Camera.allCameras)
-            {
-                // Mask 0 = draws no geometry, only a screen effect (the level editor's
-                // panel blur is one); that has no place in an eye.
-                if (c.targetTexture != null || c.orthographic || c.cullingMask == 0 || IsOwnCamera(c)) continue;
-                if (VrSettings.IsExcluded(c.name)) continue;
-                stack.Add(c);
-            }
+                if (IsEyeCamera(c)) stack.Add(c);
             if (stack.Count == 0 && Camera.main != null && Camera.main.targetTexture == null) stack.Add(Camera.main);
             stack.Sort(CompareDepth);
         }

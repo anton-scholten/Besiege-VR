@@ -68,8 +68,28 @@ void parseRect(const std::string& s, Rect& r) {
     if (sscanf(s.c_str(), "%d,%d,%d,%d", &r.x, &r.y, &r.w, &r.h) != 4) r = Rect{};
 }
 
-Layout parseQuery(const std::string& query) {
-    Layout l;
+// "Name,x,y,w,h,v;Name,x,y,w,h,v"
+void parsePanes(const std::string& v, std::vector<Pane>& panes) {
+    size_t pos = 0;
+    while (pos < v.size()) {
+        size_t end = v.find(';', pos);
+        if (end == std::string::npos) end = v.size();
+        std::string item = v.substr(pos, end - pos);
+        pos = end + 1;
+        size_t comma = item.find(',');
+        if (comma == 0 || comma == std::string::npos) continue;
+        Pane p;
+        p.name = item.substr(0, comma);
+        int pinned = 0;
+        if (sscanf(item.c_str() + comma + 1, "%d,%d,%d,%d,%d", &p.rect.x, &p.rect.y, &p.rect.w, &p.rect.h, &pinned) != 5 ||
+            p.rect.empty())
+            continue;
+        p.viewPinned = pinned != 0;
+        panes.push_back(p);
+    }
+}
+
+void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& events) {
     size_t pos = 0;
     while (pos < query.size()) {
         size_t amp = query.find('&', pos);
@@ -86,9 +106,29 @@ Layout parseQuery(const std::string& query) {
         else if (k == "p") parseRect(v, l.panel);
         else if (k == "s") {
             if (sscanf(v.c_str(), "%d,%d,%d,%d", &l.stampX, &l.stampY, &l.cell, &l.bits) != 4) l.bits = 0;
+        } else if (k == "n") {
+            parsePanes(v, l.panes);
+        } else if (k == "a") {
+            l.arrange = v == "1";
+        } else if (k == "d") {
+            size_t comma = v.find(',');
+            PaneEvent e;
+            e.kind = PaneEvent::Drag;
+            if (comma != std::string::npos && sscanf(v.c_str() + comma + 1, "%d,%d", &e.dx, &e.dy) == 2) {
+                e.name = v.substr(0, comma);
+                events.push_back(e);
+            }
+        } else if (k == "t" && !v.empty()) {
+            PaneEvent e;
+            e.kind = PaneEvent::TogglePin;
+            e.name = v;
+            events.push_back(e);
+        } else if (k == "z" && v == "1") {
+            PaneEvent e;
+            e.kind = PaneEvent::Reset;
+            events.push_back(e);
         }
     }
-    return l;
 }
 
 }  // namespace
@@ -152,6 +192,13 @@ void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWi
 Layout HttpServer::layout() {
     std::lock_guard<std::mutex> lock(mutex_);
     return layout_;
+}
+
+std::vector<PaneEvent> HttpServer::takeEvents() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<PaneEvent> out;
+    out.swap(events_);
+    return out;
 }
 
 uint64_t HttpServer::requestCount() {
@@ -240,8 +287,13 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
         uint8_t body[kPayloadSize];
         bool have;
         {
+            // Every request is answered, so every event in one is seen exactly once.
+            Layout parsed;
+            std::vector<PaneEvent> events;
+            parseQuery(query, parsed, events);
             std::lock_guard<std::mutex> lock(mutex_);
-            layout_ = parseQuery(query);
+            layout_ = std::move(parsed);
+            events_.insert(events_.end(), events.begin(), events.end());
             lastRequest_ = std::chrono::steady_clock::now();
             requests_++;
             have = havePayload_;

@@ -1,5 +1,7 @@
 #include "capture_x11.h"
 
+#include "x11_errors.h"
+
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
@@ -13,32 +15,6 @@
 namespace bvr {
 
 namespace {
-
-int g_xError = 0;
-int recordXError(Display*, XErrorEvent* e) {
-    g_xError = e->error_code;
-    return 0;
-}
-
-// Runs X calls with errors recorded instead of fatal, since the game window can
-// vanish between any two calls.
-struct ErrorTrap {
-    Display* dpy;
-    int (*previous)(Display*, XErrorEvent*);
-    explicit ErrorTrap(Display* d) : dpy(d) {
-        XSync(dpy, False);
-        g_xError = 0;
-        previous = XSetErrorHandler(recordXError);
-    }
-    bool failed() {
-        XSync(dpy, False);
-        return g_xError != 0;
-    }
-    ~ErrorTrap() {
-        XSync(dpy, False);
-        XSetErrorHandler(previous);
-    }
-};
 
 bool contains(const char* haystack, const std::string& needle) {
     return haystack && strcasestr(haystack, needle.c_str()) != nullptr;
@@ -164,7 +140,7 @@ int X11Capture::height() const { return impl_->h; }
 bool X11Capture::attach(const std::string& match) {
     Impl& m = *impl_;
     if (!m.dpy) return false;
-    ErrorTrap trap(m.dpy);
+    XErrorScope trap(m.dpy);
 
     if (m.window) {
         XWindowAttributes a;
@@ -205,7 +181,7 @@ const uint8_t* X11Capture::grab(int slot, const Rect& r, int& stride) {
     Slot& s = m.slots[slot];
     if ((s.w != r.w || s.h != r.h) && !m.allocSlot(s, r.w, r.h)) return nullptr;
 
-    ErrorTrap trap(m.dpy);
+    XErrorScope trap(m.dpy);
     bool ok;
     if (m.useShm) {
         ok = XShmGetImage(m.dpy, m.window, s.image, r.x, r.y, AllPlanes);

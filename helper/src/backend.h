@@ -42,12 +42,21 @@ public:
     // The newest captured eyes, once: the pose id stamped on them and the layout they
     // were drawn with. Everything copyEyes needs is ready when this returns true.
     virtual bool takeEyes(uint32_t& id, Layout& layout) = 0;
-    virtual bool takePanel(Rect& rect) = 0;
 
-    // Copy a window rectangle of the last taken capture into a swapchain image of
-    // that size, the right way up for the API.
+    // The newest captured panel, once, with the layout (and menus) it was drawn with.
+    virtual bool takePanel(Layout& layout) = 0;
+
+    // Copy a window rectangle of the last taken eyes into a swapchain image of its size,
+    // the right way up for the API.
     virtual void copyEyes(const Rect& rect, uint64_t image) = 0;
-    virtual void copyPanel(const Rect& rect, uint64_t image) = 0;
+
+    // Copy a window rectangle of the last taken panel into a swapchain image of
+    // imageW x imageH, which may be larger: see fillsWholeImage.
+    virtual void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) = 0;
+
+    // True: copyPanel stretches the rectangle over the whole image. False: it copies it
+    // 1:1 into the image's top-left corner. Decides the imageRect the layer uses.
+    virtual bool fillsWholeImage() const = 0;
 
     // Fill a square swapchain image with the controller cursor.
     virtual void paintCursor(uint64_t image, int size) = 0;

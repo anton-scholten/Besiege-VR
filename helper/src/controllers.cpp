@@ -1,11 +1,10 @@
 #include "controllers.h"
 
+#include "xr_math.h"
+
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace bvr {
 
@@ -14,24 +13,6 @@ namespace {
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
 constexpr float kStickAt = 0.6f;
-
-struct V3 {
-    float x, y, z;
-};
-V3 add(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-V3 sub(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-V3 mul(V3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-V3 of(const XrVector3f& v) { return {v.x, v.y, v.z}; }
-
-V3 rotate(const XrQuaternionf& q, V3 v) {
-    V3 u{q.x, q.y, q.z};
-    V3 t = mul(cross(u, v), 2.0f);
-    return add(add(v, mul(t, q.w)), cross(u, t));
-}
-
-XrQuaternionf conjugate(const XrQuaternionf& q) { return {-q.x, -q.y, -q.z, q.w}; }
 
 // A key or chord held while `down` is true, released once when it goes false.
 struct HeldKeys {
@@ -48,6 +29,20 @@ struct HeldKeys {
     }
 };
 
+struct Hit {
+    int pane = -1;
+    float t = 0;       // distance along the ray
+    float lx = 0, ly = 0;  // pane-local metres, x right, y up
+    V3 point{0, 0, 0};
+};
+
+// A menu held by the trigger in arrange mode.
+struct Grab {
+    std::string name;
+    float t = 0;
+    float lx = 0, ly = 0;
+};
+
 }  // namespace
 
 struct Controllers::Impl {
@@ -58,19 +53,19 @@ struct Controllers::Impl {
 
     XrActionSet set = XR_NULL_HANDLE;
     XrAction aim = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
-             primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE;
+             primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, arrangeToggle = XR_NULL_HANDLE;
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
+    bool primaryWas[2] = {false, false};
     int pointingHand = -1;
     int lastX = -1, lastY = -1;
     HeldKeys moveKeys[4];       // left stick: w a s d
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
+    HeldKeys arrangeKeys;       // stick click: Alt+A, the mod's arrange toggle
     int wheelHold = 0;
-
-    XrPosef cursorPose{{0, 0, 0, 1}, {0, 0, 0}};
-    bool cursorVisible = false;
+    Grab grab[2];
 
     void destroy() {
         for (XrSpace& s : aimSpace) {
@@ -160,31 +155,45 @@ struct Controllers::Impl {
             setButton(triggerDown[h], 1, false);
             setButton(squeezeDown[h], 3, false);
             for (HeldKeys& k : buttonKeys[h]) k.set(input, false);
+            grab[h] = Grab{};
         }
         for (HeldKeys& k : moveKeys) k.set(input, false);
-        cursorVisible = false;
+        arrangeKeys.set(input, false);
         pointingHand = -1;
     }
 
-    // Where the hand's aim ray meets the panel, in panel-local metres (x right, y up).
-    bool hitPanel(int h, XrTime time, XrSpace space, const PanelPlacement& panel, float& lx, float& ly, V3& point) {
+    bool locateAim(int h, XrTime time, XrSpace space, XrPosef& pose) {
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
         if (XR_FAILED(xrLocateSpace(aimSpace[h], space, time, &loc))) return false;
         const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
         if ((loc.locationFlags & need) != need) return false;
-        V3 origin = of(loc.pose.position);
-        V3 dir = rotate(loc.pose.orientation, {0, 0, -1});
-        V3 centre = of(panel.pose.position);
-        V3 normal = rotate(panel.pose.orientation, {0, 0, 1});
-        float facing = dot(dir, normal);
-        if (facing > -1e-4f) return false;  // pointing away, or edge-on
-        float t = dot(sub(centre, origin), normal) / facing;
-        if (t <= 0) return false;
-        point = add(origin, mul(dir, t));
-        V3 local = rotate(conjugate(panel.pose.orientation), sub(point, centre));
-        lx = local.x;
-        ly = local.y;
-        return std::fabs(lx) <= panel.width / 2 && std::fabs(ly) <= panel.height / 2;
+        pose = loc.pose;
+        return true;
+    }
+
+    // The nearest menu the ray meets.
+    static Hit hitTest(const XrPosef& aimPose, const std::vector<PaneTarget>& panes) {
+        Hit best;
+        V3 origin = of(aimPose.position);
+        V3 dir = rotate(aimPose.orientation, {0, 0, -1});
+        for (size_t i = 0; i < panes.size(); i++) {
+            const PaneTarget& p = panes[i];
+            V3 centre = of(p.pose.position);
+            V3 normal = rotate(p.pose.orientation, {0, 0, 1});
+            float facingRay = dot(dir, normal);
+            if (facingRay > -1e-4f) continue;  // from behind, or edge-on
+            float t = dot(sub(centre, origin), normal) / facingRay;
+            if (t <= 0 || (best.pane >= 0 && t >= best.t)) continue;
+            V3 point = add(origin, mul(dir, t));
+            V3 local = rotate(conjugate(p.pose.orientation), sub(point, centre));
+            if (std::fabs(local.x) > p.width / 2 || std::fabs(local.y) > p.height / 2) continue;
+            best.pane = int(i);
+            best.t = t;
+            best.lx = local.x;
+            best.ly = local.y;
+            best.point = point;
+        }
+        return best;
     }
 };
 
@@ -207,11 +216,12 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
     m.hand[kRight] = m.path("/user/hand/right");
 
     m.aim = m.makeAction("aim", "Point", XR_ACTION_TYPE_POSE_INPUT);
-    m.trigger = m.makeAction("click", "Left click", XR_ACTION_TYPE_FLOAT_INPUT);
+    m.trigger = m.makeAction("click", "Left click / grab menu", XR_ACTION_TYPE_FLOAT_INPUT);
     m.squeeze = m.makeAction("right_click", "Right click", XR_ACTION_TYPE_FLOAT_INPUT);
     m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
-    m.primary = m.makeAction("primary", "Primary button", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.primary = m.makeAction("primary", "Primary button / pin menu", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.secondary = m.makeAction("secondary", "Secondary button", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.arrangeToggle = m.makeAction("arrange", "Arrange menus", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     m.suggest("/interaction_profiles/khr/simple_controller",
@@ -224,26 +234,30 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
                {m.primary, "input/a/click", "input/a/click"},
-               {m.secondary, "input/b/click", "input/b/click"}});
+               {m.secondary, "input/b/click", "input/b/click"},
+               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
     m.suggest("/interaction_profiles/oculus/touch_controller",
               {{m.aim, aimPose, aimPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
                {m.primary, "input/x/click", "input/a/click"},
-               {m.secondary, "input/y/click", "input/b/click"}});
+               {m.secondary, "input/y/click", "input/b/click"},
+               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/trackpad", "input/trackpad"},
-               {m.secondary, "input/menu/click", "input/menu/click"}});
+               {m.secondary, "input/menu/click", "input/menu/click"},
+               {m.arrangeToggle, "input/trackpad/click", nullptr}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
-               {m.secondary, "input/menu/click", "input/menu/click"}});
+               {m.secondary, "input/menu/click", "input/menu/click"},
+               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
 
     for (int h = 0; h < 2; h++) {
         XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
@@ -262,19 +276,21 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
     }
 
     // Left stick walks the camera; buttons: right A = simulate, right B = close,
-    // left X = recentre, left Y = follow/table.
+    // left X = recentre, left Y = follow/table, left stick click = arrange menus.
     const char* move[4] = {"w", "a", "s", "d"};
     for (int i = 0; i < 4; i++) m.moveKeys[i].keys = {move[i]};
     m.buttonKeys[kRight][0].keys = {"space"};
     m.buttonKeys[kRight][1].keys = {"Escape"};
     m.buttonKeys[kLeft][0].keys = {"Alt_L", "r"};
     m.buttonKeys[kLeft][1].keys = {"Alt_L", "m"};
+    m.arrangeKeys.keys = {"Alt_L", "a"};
 
     m.ready = true;
     return true;
 }
 
-void Controllers::update(XrTime time, XrSpace space, const PanelPlacement& panel, uintptr_t window, bool focused) {
+void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
+                         uintptr_t window, bool focused, bool arrange, ControllerResult& out) {
     Impl& m = *impl_;
     if (!m.ready) return;
     if (!focused || !window) {
@@ -287,48 +303,87 @@ void Controllers::update(XrTime time, XrSpace space, const PanelPlacement& panel
     sync.activeActionSets = &active;
     if (XR_FAILED(xrSyncActions(m.session, &sync))) return;
 
-    // Pointer: the right hand when it is on the panel, else the left.
-    int pointing = -1;
-    float lx = 0, ly = 0;
-    V3 point{0, 0, 0};
-    if (panel.valid) {
-        for (int h : {kRight, kLeft}) {
-            if (m.hitPanel(h, time, space, panel, lx, ly, point)) {
-                pointing = h;
-                break;
+    XrPosef aimPose[2];
+    bool located[2];
+    Hit hit[2];
+    for (int h = 0; h < 2; h++) {
+        located[h] = m.locateAim(h, time, space, aimPose[h]);
+        if (located[h]) hit[h] = Impl::hitTest(aimPose[h], panes);
+    }
+
+    if (arrange) {
+        // Grab with the trigger, carry at the grabbed distance, facing the head;
+        // the primary button flips the pin of the menu pointed at.
+        for (int h = 0; h < 2; h++) {
+            m.setButton(m.triggerDown[h], 1, false);
+            m.setButton(m.squeezeDown[h], 3, false);
+            for (HeldKeys& k : m.buttonKeys[h]) k.set(m.input, false);
+            if (!located[h]) continue;
+
+            float t = m.getFloat(m.trigger, h);
+            Grab& g = m.grab[h];
+            if (g.name.empty() && t > kPressAt && hit[h].pane >= 0) {
+                g.name = panes[size_t(hit[h].pane)].name;
+                g.t = hit[h].t;
+                g.lx = hit[h].lx;
+                g.ly = hit[h].ly;
+            } else if (!g.name.empty() && t < kReleaseAt) {
+                g = Grab{};
             }
+            if (!g.name.empty()) {
+                V3 origin = of(aimPose[h].position);
+                V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
+                V3 point = add(origin, mul(dir, g.t));
+                XrPosef pose;
+                pose.orientation = facing(point, of(head.position));
+                pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
+                out.moves.push_back({g.name, pose});
+            }
+
+            bool pressed = m.getBool(m.primary, h);
+            if (pressed && !m.primaryWas[h] && hit[h].pane >= 0) out.toggles.push_back(panes[size_t(hit[h].pane)].name);
+            m.primaryWas[h] = pressed;
+        }
+    } else {
+        for (int h = 0; h < 2; h++) {
+            m.grab[h] = Grab{};
+            m.primaryWas[h] = false;
         }
     }
+
+    // Pointer: the right hand when it is on a menu, else the left.
+    int pointing = hit[kRight].pane >= 0 ? kRight : hit[kLeft].pane >= 0 ? kLeft : -1;
     if (pointing != m.pointingHand) {
-        // Buttons held by a hand that left the panel must not stay held.
-        for (int h = 0; h < 2; h++) {
+        for (int h = 0; h < 2; h++) {  // buttons held by a hand that left the menus must not stay held
             if (h == pointing) continue;
             m.setButton(m.triggerDown[h], 1, false);
             m.setButton(m.squeezeDown[h], 3, false);
         }
         m.pointingHand = pointing;
     }
-
-    m.cursorVisible = pointing >= 0;
     if (pointing >= 0) {
-        int x = panel.rect.x + int((lx / panel.width + 0.5f) * float(panel.rect.w));
-        int y = panel.rect.y + int((0.5f - ly / panel.height) * float(panel.rect.h));
+        const Hit& ht = hit[pointing];
+        const PaneTarget& p = panes[size_t(ht.pane)];
+        int x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
+        int y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
         if (m.input && (x != m.lastX || y != m.lastY)) {
             m.input->moveTo(window, x, y);
             m.lastX = x;
             m.lastY = y;
         }
-        V3 normal = rotate(panel.pose.orientation, {0, 0, 1});
-        V3 p = add(point, mul(normal, 0.004f));
-        m.cursorPose.orientation = panel.pose.orientation;
-        m.cursorPose.position = {p.x, p.y, p.z};
+        V3 normal = rotate(p.pose.orientation, {0, 0, 1});
+        out.cursor = true;
+        out.cursorPose.orientation = p.pose.orientation;
+        out.cursorPose.position = xr(add(ht.point, mul(normal, 0.004f)));
 
-        float t = m.getFloat(m.trigger, pointing);
-        if (t > kPressAt) m.setButton(m.triggerDown[pointing], 1, true);
-        else if (t < kReleaseAt) m.setButton(m.triggerDown[pointing], 1, false);
-        float g = m.getFloat(m.squeeze, pointing);
-        if (g > kPressAt) m.setButton(m.squeezeDown[pointing], 3, true);
-        else if (g < kReleaseAt) m.setButton(m.squeezeDown[pointing], 3, false);
+        if (!arrange) {
+            float t = m.getFloat(m.trigger, pointing);
+            if (t > kPressAt) m.setButton(m.triggerDown[pointing], 1, true);
+            else if (t < kReleaseAt) m.setButton(m.triggerDown[pointing], 1, false);
+            float g = m.getFloat(m.squeeze, pointing);
+            if (g > kPressAt) m.setButton(m.squeezeDown[pointing], 3, true);
+            else if (g < kReleaseAt) m.setButton(m.squeezeDown[pointing], 3, false);
+        }
     }
 
     XrVector2f left = m.getStick(kLeft);
@@ -346,16 +401,13 @@ void Controllers::update(XrTime time, XrSpace space, const PanelPlacement& panel
         m.wheelHold = 0;
     }
 
-    for (int h = 0; h < 2; h++) {
-        m.buttonKeys[h][0].set(m.input, m.getBool(m.primary, h));
-        m.buttonKeys[h][1].set(m.input, m.getBool(m.secondary, h));
+    if (!arrange) {
+        for (int h = 0; h < 2; h++) {
+            m.buttonKeys[h][0].set(m.input, m.getBool(m.primary, h));
+            m.buttonKeys[h][1].set(m.input, m.getBool(m.secondary, h));
+        }
     }
-}
-
-bool Controllers::cursor(XrPosef& pose) const {
-    if (!impl_->ready || !impl_->cursorVisible) return false;
-    pose = impl_->cursorPose;
-    return true;
+    m.arrangeKeys.set(m.input, m.getBool(m.arrangeToggle, kLeft));
 }
 
 }  // namespace bvr

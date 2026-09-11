@@ -36,6 +36,12 @@ namespace BesiegeVR
         /// <summary>Comma-separated camera names never rendered into the eyes.</summary>
         public static string ExcludeCameras = "";
 
+        /// <summary>
+        /// Also float the flat game view as a pane. Off: only menus float, and the game's
+        /// world cameras draw nothing but the eyes.
+        /// </summary>
+        public static bool GameView = false;
+
         public static void Load()
         {
             try
@@ -67,6 +73,7 @@ namespace BesiegeVR
             Line(sb, "panelFraction", F(PanelFraction));
             Line(sb, "eyeScale", F(EyeScale));
             Line(sb, "excludeCameras", ExcludeCameras);
+            Line(sb, "gameView", GameView ? "true" : "false");
             try
             {
                 Modding.ModIO.WriteAllText(FileName, sb.ToString(), true);
@@ -91,6 +98,7 @@ namespace BesiegeVR
                 case "panelFraction": PanelFraction = Parse(value, PanelFraction); break;
                 case "eyeScale": EyeScale = Parse(value, EyeScale); break;
                 case "excludeCameras": ExcludeCameras = value; break;
+                case "gameView": GameView = value == "true"; break;
             }
         }
 

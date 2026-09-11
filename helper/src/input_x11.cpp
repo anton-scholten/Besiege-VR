@@ -62,6 +62,15 @@ void X11Input::key(const std::string& name, bool down) {
     XFlush(d);
 }
 
+bool X11Input::pointer(uintptr_t window, int& x, int& y) {
+    Display* d = impl_->dpy;
+    if (!d || !window) return false;
+    Window root, child;
+    int rootX, rootY;
+    unsigned int mask;
+    return XQueryPointer(d, Window(window), &root, &child, &rootX, &rootY, &x, &y, &mask);
+}
+
 void X11Input::wheel(int steps) {
     int b = steps > 0 ? 4 : 5;
     for (int i = 0; i < (steps > 0 ? steps : -steps); i++) {

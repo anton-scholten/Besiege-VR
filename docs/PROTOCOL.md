@@ -23,6 +23,28 @@ The query is the mod's current **layout**, in window pixels, top-left origin:
 `w`,`h` window size; `l`,`r` left and right eye; `p` UI panel; `s` stamp origin,
 cell size and bit count (always 64).
 
+Optional parameters, all about Besiege's menus:
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `n` | `Name,x,y,w,h,v;Name,x,y,w,h,v;…` | The menus found inside the panel, in drawing order (last on top). `v` = 1: by default pin it to the view. Names are `[A-Za-z0-9_]`, stable across frames. |
+| `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
+| `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
+| `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
+| `z` | `1` | Arrange mode: put every menu back in its default place. |
+
+`d`, `t` and `z` are events: each request carries only what happened since the one
+before, and the helper applies each exactly once. A request with no `n` means the mod
+found no menus; the helper then shows the whole panel as one.
+
+## Menus
+
+The helper gives each menu its own swapchain and quad layer, cropped from the panel
+capture. A view-pinned menu is submitted in `VIEW` space at a yaw, pitch and distance
+from the head; a space-pinned one in `LOCAL`. Space-pinned menus are drawn first, then
+view-pinned ones, then the cursor. Places are kept per menu name in
+`~/.config/besiege-vr/panes.txt` (`%APPDATA%\besiege-vr\panes.txt` on Windows).
+
 Response `200`, `application/octet-stream`, 112 bytes, little-endian:
 
 | Offset | Type | Field |

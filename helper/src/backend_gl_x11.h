@@ -23,9 +23,10 @@ public:
     void stopCapture() override;
     uintptr_t window() const override;
     bool takeEyes(uint32_t& id, Layout& layout) override;
-    bool takePanel(Rect& rect) override;
+    bool takePanel(Layout& layout) override;
     void copyEyes(const Rect& rect, uint64_t image) override;
-    void copyPanel(const Rect& rect, uint64_t image) override;
+    void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) override;
+    bool fillsWholeImage() const override;
     void paintCursor(uint64_t image, int size) override;
     double grabMs() override;
 

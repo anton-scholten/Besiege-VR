@@ -4,13 +4,15 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Squeezes the game's flat view and interface into the layout's panel, so the
-    /// eyes get the rest of the window and the mouse still works on the panel.
+    /// Squeezes the game's interface into the layout's panel, so the eyes get the rest of
+    /// the window and the mouse still works on it:
     ///
-    /// - every game camera's viewport is nested inside the panel;
-    /// - every Screen Space - Overlay canvas becomes Screen Space - Camera on a
-    ///   camera of ours with the panel as viewport (an overlay canvas always
-    ///   covers the whole window and cannot be moved).
+    /// - every game camera's viewport is nested inside the panel -- except, with the game
+    ///   view hidden, the eye cameras, whose viewport collapses to nothing (they still
+    ///   render the eyes; see VrRig.RenderEye) while a camera of ours clears the panel;
+    /// - every Screen Space - Overlay canvas becomes Screen Space - Camera on a camera of
+    ///   ours with the panel as viewport (an overlay canvas always covers the whole
+    ///   window and cannot be moved).
     ///
     /// Reconciled every frame, because cameras and canvases come and go with scenes,
     /// and all of it is put back when VR stops.
@@ -25,6 +27,7 @@ namespace BesiegeVR
         }
 
         const int UiLayer = 5;
+        static readonly Rect Nothing = new Rect(0f, 0f, 0f, 0f);
 
         // Lookups plus plain lists to walk: Besiege's compiler dies with an internal
         // error on `foreach` over Dictionary.Values.
@@ -33,17 +36,20 @@ namespace BesiegeVR
         readonly HashSet<int> canvasIds = new HashSet<int>();
         readonly List<Canvas> canvasList = new List<Canvas>();
         Camera uiCamera;
+        Camera clearCamera;
         float nextCanvasScan;
 
         public bool IsOwn(Camera camera)
         {
-            return uiCamera != null && camera == uiCamera;
+            return camera != null && (camera == uiCamera || camera == clearCamera);
         }
 
-        public void Reconcile(Rect viewport)
+        public void Reconcile(Rect viewport, bool hideWorld)
         {
-            EnsureUiCamera();
+            EnsureCameras();
             uiCamera.rect = viewport;
+            clearCamera.rect = viewport;
+            clearCamera.enabled = hideWorld;
 
             foreach (Camera c in Camera.allCameras)
             {
@@ -62,7 +68,7 @@ namespace BesiegeVR
                 {
                     entry.Original = c.rect;   // the game moved it since
                 }
-                entry.Applied = Nest(viewport, entry.Original);
+                entry.Applied = hideWorld && VrRig.IsEyeCamera(c) ? Nothing : Nest(viewport, entry.Original);
                 if (!Same(c.rect, entry.Applied)) c.rect = entry.Applied;
             }
 
@@ -91,6 +97,7 @@ namespace BesiegeVR
             canvasList.Clear();
 
             if (uiCamera != null) uiCamera.enabled = false;
+            if (clearCamera != null) clearCamera.enabled = false;
         }
 
         void ScanCanvases()
@@ -112,7 +119,7 @@ namespace BesiegeVR
             uiCamera.cullingMask = mask;
         }
 
-        void EnsureUiCamera()
+        void EnsureCameras()
         {
             if (uiCamera == null)
             {
@@ -126,6 +133,20 @@ namespace BesiegeVR
                 uiCamera.nearClipPlane = 0.3f;
                 uiCamera.farClipPlane = 1000f;
                 uiCamera.useOcclusionCulling = false;
+            }
+            if (clearCamera == null)
+            {
+                // Paints the panel black before the interface, when no world is drawn under it.
+                GameObject go = new GameObject("BesiegeVR Panel Clear");
+                Object.DontDestroyOnLoad(go);
+                go.transform.position = new Vector3(0f, -25000f, 0f);
+                clearCamera = go.AddComponent<Camera>();
+                clearCamera.clearFlags = CameraClearFlags.SolidColor;
+                clearCamera.backgroundColor = Color.black;
+                clearCamera.cullingMask = 0;
+                clearCamera.depth = -1000f;
+                clearCamera.orthographic = true;
+                clearCamera.useOcclusionCulling = false;
             }
             uiCamera.enabled = true;
         }

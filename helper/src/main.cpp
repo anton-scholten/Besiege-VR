@@ -13,6 +13,7 @@
 #include "capture_x11.h"
 #include "input_x11.h"
 #include "stamp.h"
+#include "x11_errors.h"
 
 #include <X11/Xlib.h>
 #endif
@@ -134,7 +135,8 @@ void runSynthetic(HttpServer& http, const std::string& match, const char* snapsh
 
 int main(int argc, char** argv) {
 #ifndef _WIN32
-    XInitThreads();  // the capture thread and the frame loop each use Xlib
+    XInitThreads();          // the capture thread and the frame loop each use Xlib
+    installXErrorHandler();  // a vanished game window must not end the helper
 #endif
     XrOptions options;
     int port = 47811;

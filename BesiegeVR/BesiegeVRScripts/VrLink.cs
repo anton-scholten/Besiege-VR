@@ -44,8 +44,11 @@ namespace BesiegeVR
             return h > 1e-4f ? (t[1] - t[0]) / h : 1f;
         }
 
-        /// <summary>Call once per frame. Finishing a request starts the next at once.</summary>
-        public void Poll(string query)
+        /// <summary>
+        /// Call once per frame. Finishing a request starts the next at once. `query` is
+        /// only called when a request is about to go out.
+        /// </summary>
+        public void Poll(System.Func<string> query)
         {
             float now = Time.realtimeSinceStartup;
             if (request != null)
@@ -62,7 +65,7 @@ namespace BesiegeVR
                 Finish(ok);
             }
             if (now < nextAttempt) return;
-            request = UnityWebRequest.Get("http://127.0.0.1:" + VrSettings.Port + query);
+            request = UnityWebRequest.Get("http://127.0.0.1:" + VrSettings.Port + query());
             request.Send();
             requestStart = now;
         }

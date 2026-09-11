@@ -76,6 +76,31 @@ around with your head.
 **Table** shrinks the world (20× by default) and sets whatever the camera is looking at
 on a table in front of you. Walk round it, lean in.
 
+## Menus
+
+Each of Besiege's menus floats on its own: the top toolbar, the block bar, the level
+editor, the block mapper, other mods' windows. Each is either **pinned in space** — it
+stays where you put it in the room — or **pinned to your view**, following your head
+at the angle you gave it. The toolbars start pinned to your view, at the top and
+bottom; windows start pinned in space, where you were looking when they opened.
+
+To move them, enter **arrange mode**. The game ignores clicks while you do.
+
+| Keys / controller | What it does |
+| --- | --- |
+| `Alt+A` / left stick click | Arrange mode on / off |
+| Drag with the mouse / hold trigger on a menu | Move it |
+| `Alt+P` over a menu / A or X on it | Switch between pinned in space and pinned to your view |
+| `Alt+O` | Put every menu back where it started |
+
+Where each menu goes is remembered between sessions (`~/.config/besiege-vr/panes.txt`,
+`%APPDATA%\besiege-vr\panes.txt` on Windows).
+
+The flat game view is hidden by default, so clicking on the world itself — placing and
+picking blocks — has nowhere to happen yet. Until you can point at the world directly,
+set `gameView=true` in `settings.txt`: the flat view then floats as one more menu, and
+clicking on it works as on a monitor.
+
 ## Motion controllers
 
 Point at the floating panel and the helper moves the game's mouse there; it is Besiege's

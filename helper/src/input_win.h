@@ -12,6 +12,7 @@ public:
     void button(int button, bool down) override;
     void key(const std::string& name, bool down) override;
     void wheel(int steps) override;
+    bool pointer(uintptr_t window, int& x, int& y) override;
 };
 
 }  // namespace bvr

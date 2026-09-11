@@ -42,6 +42,20 @@ With the game's cameras nested into the panel, nothing draws the rest of the win
 it kept the full-size HUD from before VR forever. The compositor paints everything but
 the panel black first.
 
+## Menus
+
+The level editor's menus, as children of the scene's `HUD` object: `TopBar` (toolbar),
+`BottomBar` (block bar), `Snap left` (Level Editor window). `BottomBar` and `TopBar`
+include renderers far off screen; `ZONE COMPLETE` is active and "visible" all the time
+while showing nothing; so is a uGUI `Canvas/GenericUIPopup`. The general lessons are in
+the shared notes, note 20 (*Finding Besiege's menus on screen*) and note 09 (covering the
+game rather than disabling the EventSystem).
+
+With the eye cameras' viewport set to `Rect(0,0,0,0)` to hide the game view, Unity still
+lists them in `Camera.allCameras`, `Camera.main` still finds the main camera, and
+`Render()` into the eye texture still works: hiding the flat view costs nothing in the
+eyes and saves the third render of the world.
+
 ## The window
 
 - Unity sets **no WM_CLASS** on Besiege's X11 window (`resourceClass` empty in KWin); its

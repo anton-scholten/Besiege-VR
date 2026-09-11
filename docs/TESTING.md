@@ -72,7 +72,31 @@ editor, Monado's window at 60 Hz):
 If headset fps falls below the display's rate, the frame loop is waiting on something;
 it should only ever wait on the runtime.
 
-## 3. Controllers
+## 3. Menus and arrange mode
+
+With the helper on Monado (section 2) and the game in the level editor, `--verbose`
+reports `3 menus`: the top bar, the block bar and the Level Editor window. More than that
+usually means an invisible menu got through (see `looksEmpty` in `backend_gl_x11.cpp`);
+`vr dump` in the console lists every menu the mod found, with its rectangle.
+
+Monado's window stays behind a fullscreen Besiege: raise it before looking, and give
+Besiege focus back before pressing keys, or they go to Monado.
+
+What was checked, and how:
+
+- `Alt+A`, drag a menu with the mouse, `Alt+A`: its line in `~/.config/besiege-vr/panes.txt`
+  changes (yaw/pitch for a view-pinned menu, position for a space-pinned one), and it has
+  moved in Monado's window.
+- `Alt+P` over a menu: the helper logs `<name> pinned to the view` / `to space`, and the
+  menu does not jump when it switches.
+- `Alt+O`: the helper logs `menus reset to their default places`.
+- `grep -c NullReferenceException Player.log` stays 0 across all of it.
+- Closing Besiege leaves the helper running, with nothing on show until the game is back.
+
+Not checked: grabbing menus with a controller trigger (Monado's simulated controllers
+cannot press buttons).
+
+## 4. Controllers
 
 Add simulated controllers to the same setup:
 

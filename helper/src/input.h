@@ -19,6 +19,9 @@ public:
     virtual void button(int button, bool down) = 0;           // 1 left, 2 middle, 3 right
     virtual void key(const std::string& name, bool down) = 0; // X keysym names: "w", "space", "Escape", "Alt_L"
     virtual void wheel(int steps) = 0;                        // positive scrolls up
+
+    // Where the real mouse pointer is, in the window's pixels (may be outside it).
+    virtual bool pointer(uintptr_t window, int& x, int& y) = 0;
 };
 
 }  // namespace bvr

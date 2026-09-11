@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace bvr {
 
@@ -16,6 +18,7 @@ struct Rect {
     bool empty() const { return w <= 0 || h <= 0; }
     int right() const { return x + w; }
     int bottom() const { return y + h; }
+    bool contains(int px, int py) const { return px >= x && py >= y && px < right() && py < bottom(); }
 };
 
 inline Rect unite(const Rect& a, const Rect& b) {
@@ -27,14 +30,32 @@ inline Rect unite(const Rect& a, const Rect& b) {
     return Rect{x, y, r - x, btm - y};
 }
 
+// One of Besiege's menus, as the mod found it inside the panel.
+struct Pane {
+    std::string name;
+    Rect rect;
+    bool viewPinned = false;  // the mod's default: bars along the top or bottom edge
+    bool hidden = false;      // set by the capture: nothing of its own is drawn (see backend)
+};
+
 // Where the mod put each part of the VR frame in its window; sent with every request.
 struct Layout {
     int winW = 0, winH = 0;
     Rect left, right, panel;
     int stampX = 0, stampY = 0, cell = 8, bits = 64;
+    std::vector<Pane> panes;  // in drawing order, last on top
+    bool arrange = false;     // arrange mode: menus are being moved, not used
 
     bool valid() const { return winW > 0 && winH > 0 && !left.empty() && !right.empty() && cell > 0 && bits == 64; }
     Rect stamp() const { return Rect{stampX, stampY, cell * bits, cell}; }
+};
+
+// Something the player did to a menu in arrange mode, reported once.
+struct PaneEvent {
+    enum Kind { Drag, TogglePin, Reset };
+    Kind kind = Drag;
+    std::string name;
+    int dx = 0, dy = 0;  // window pixels, Drag only
 };
 
 // One eye as OpenXR reports it: pose in the LOCAL space, field of view as

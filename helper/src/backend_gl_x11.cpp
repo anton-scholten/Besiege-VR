@@ -35,6 +35,31 @@ double secondsSince(Clock::time_point t) {
     return std::chrono::duration<double>(Clock::now() - t).count();
 }
 
+// Besiege keeps some menus "shown" but invisible (ZONE COMPLETE covers the whole
+// screen all the time), in more ways than the mod can tell apart. With the game view
+// hidden the panel is cleared to black, so a menu whose own pixels -- not counting
+// smaller menus inside it -- are all black has nothing to show.
+bool looksEmpty(const uint8_t* pixels, int stride, const Rect& area, const std::vector<Pane>& panes, size_t index) {
+    constexpr int kGrid = 24;
+    const Rect& r = panes[index].rect;
+    long ownArea = long(r.w) * r.h;
+    int sampled = 0, black = 0;
+    for (int gy = 0; gy < kGrid; gy++) {
+        for (int gx = 0; gx < kGrid; gx++) {
+            int x = r.x + (2 * gx + 1) * r.w / (2 * kGrid);
+            int y = r.y + (2 * gy + 1) * r.h / (2 * kGrid);
+            bool inner = false;
+            for (size_t j = 0; j < panes.size() && !inner; j++)
+                inner = j != index && long(panes[j].rect.w) * panes[j].rect.h < ownArea && panes[j].rect.contains(x, y);
+            if (inner || !area.contains(x, y)) continue;
+            const uint8_t* p = pixels + (y - area.y) * stride + (x - area.x) * 4;
+            sampled++;
+            if (p[0] <= 3 && p[1] <= 3 && p[2] <= 3) black++;
+        }
+    }
+    return sampled == 0 || black * 100 >= sampled * 98;
+}
+
 // A captured region handed from the capture thread to the frame loop.
 struct Captured {
     std::vector<uint8_t> pixels;
@@ -147,6 +172,8 @@ struct GlX11Backend::Impl {
             if (!layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
                 const uint8_t* pixels = capture.grab(2, layout.panel, stride);
                 if (pixels) {
+                    for (size_t i = 0; i < layout.panes.size(); i++)
+                        layout.panes[i].hidden = looksEmpty(pixels, stride, layout.panel, layout.panes, i);
                     panelBuffer.assign(pixels, pixels + size_t(stride) * size_t(layout.panel.h));
                     std::lock_guard<std::mutex> lock(mutex);
                     sharedPanel.pixels.swap(panelBuffer);
@@ -200,16 +227,19 @@ struct GlX11Backend::Impl {
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     }
 
-    // A window rect of staging texture `slot` into a texture of the rect's size,
-    // flipped: captured rows run top-down, GL textures bottom-up.
-    void blit(int slot, const Rect& r, GLuint target) {
+    // A window rect of staging texture `slot` over the whole of a w x h texture,
+    // flipped: captured rows run top-down, GL textures bottom-up. Stretching rather
+    // than placing in a corner keeps the layer's imageRect the whole image, which
+    // sidesteps where GL puts the image origin.
+    void blit(int slot, const Rect& r, GLuint target, int w, int h) {
         const Rect& a = stagedArea[slot];
         int sx = r.x - a.x, sy = r.y - a.y;
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, staging[slot], 0);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
-        glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, 0, r.h, r.w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        bool exact = w == r.w && h == r.h;
+        glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, exact ? GL_NEAREST : GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 };
@@ -311,17 +341,22 @@ bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
     return true;
 }
 
-bool GlX11Backend::takePanel(Rect& rect) {
+bool GlX11Backend::takePanel(Layout& layout) {
     Impl& m = *impl_;
     if (!m.take(m.sharedPanel, m.workPanel)) return false;
     m.upload(1, m.workPanel);
-    rect = m.workPanel.area;
+    layout = m.workPanel.layout;
+    layout.panel = m.workPanel.area;
     return true;
 }
 
-void GlX11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->blit(0, rect, GLuint(image)); }
+void GlX11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->blit(0, rect, GLuint(image), rect.w, rect.h); }
 
-void GlX11Backend::copyPanel(const Rect& rect, uint64_t image) { impl_->blit(1, rect, GLuint(image)); }
+void GlX11Backend::copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) {
+    impl_->blit(1, rect, GLuint(image), imageW, imageH);
+}
+
+bool GlX11Backend::fillsWholeImage() const { return true; }
 
 void GlX11Backend::paintCursor(uint64_t image, int size) {
     // A dark ring with a bright centre reads on both light and dark UI.

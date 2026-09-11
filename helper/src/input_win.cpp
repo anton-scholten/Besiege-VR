@@ -71,6 +71,14 @@ void WinInput::key(const std::string& name, bool down) {
     send(in);
 }
 
+bool WinInput::pointer(uintptr_t window, int& x, int& y) {
+    POINT p;
+    if (!window || !GetCursorPos(&p) || !ScreenToClient(HWND(window), &p)) return false;
+    x = p.x;
+    y = p.y;
+    return true;
+}
+
 void WinInput::wheel(int steps) {
     INPUT in{};
     in.type = INPUT_MOUSE;

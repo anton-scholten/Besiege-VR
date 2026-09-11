@@ -330,19 +330,22 @@ bool D3D11Backend::takeEyes(uint32_t& id, Layout& layout) {
     return true;
 }
 
-bool D3D11Backend::takePanel(Rect& rect) {
+bool D3D11Backend::takePanel(Layout& layout) {
     Impl& m = *impl_;
     // From the frame takeEyes just grabbed, at about 30 Hz.
     if (m.frameSerial == m.panelSerial || m.layout.panel.empty() || secondsSince(m.lastPanel) < 0.033) return false;
     m.panelSerial = m.frameSerial;
     m.lastPanel = Clock::now();
-    rect = m.layout.panel;
+    layout = m.layout;
     return true;
 }
 
 void D3D11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->copy(rect, image); }
 
-void D3D11Backend::copyPanel(const Rect& rect, uint64_t image) { impl_->copy(rect, image); }
+// 1:1 into the top-left corner; D3D's image origin is top-left, so imageRect says it plainly.
+void D3D11Backend::copyPanel(const Rect& rect, uint64_t image, int, int) { impl_->copy(rect, image); }
+
+bool D3D11Backend::fillsWholeImage() const { return false; }
 
 void D3D11Backend::paintCursor(uint64_t image, int size) {
     // A dark ring with a bright centre, BGRA.

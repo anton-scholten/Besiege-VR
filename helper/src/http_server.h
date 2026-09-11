@@ -25,6 +25,7 @@ public:
     void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz);
 
     Layout layout();
+    std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call
     uint64_t requestCount();
     double secondsSinceRequest();
 
@@ -40,6 +41,7 @@ private:
     uint8_t payload_[kPayloadSize] = {};
     bool havePayload_ = false;
     Layout layout_;
+    std::vector<PaneEvent> events_;
     uint64_t requests_ = 0;
     std::chrono::steady_clock::time_point lastRequest_;
 };

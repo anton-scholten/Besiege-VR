@@ -79,6 +79,24 @@ namespace BesiegeVR
                            + " camera=" + (cv.worldCamera != null ? cv.worldCamera.name : "none"));
             }
 
+            // The menu inventory: every HUD child's screen rectangle, and the panes found.
+            GameObject hud = GameObject.Find("HUD");
+            if (hud != null)
+            {
+                foreach (Transform child in hud.transform)
+                {
+                    Rect r = new Rect();
+                    bool measured = child.gameObject.activeInHierarchy && VrPanes.MeshRect(child, out r);
+                    VrLog.Info("hud " + child.name + " active=" + child.gameObject.activeInHierarchy
+                               + (measured ? " rect=" + r : " (nothing drawn)"));
+                }
+            }
+            Rect whole = VrRig.Instance != null && VrRig.Instance.Active
+                ? VrRig.Instance.PanelRect
+                : new Rect(0f, 0f, Screen.width, Screen.height);
+            foreach (VrPane pane in VrPanes.Detect(whole, VrSettings.GameView))
+                VrLog.Info("pane " + pane.Name + " rect=" + pane.Rect + (pane.ViewPinned ? " view-pinned" : " space-pinned"));
+
             if (MouseOrbit.hasInstance())
             {
                 MouseOrbit o = MouseOrbit.Instance;

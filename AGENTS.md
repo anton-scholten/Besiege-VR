@@ -42,6 +42,8 @@ BesiegeVR/                    the folder Besiege loads (Workshop upload)
     VrLink.cs                 HTTP pose client, VrMath (handedness, projection)
     VrSettings.cs             settings.txt in the mod's data folder
     VrCommands.cs             `vr` console command and `vr dump`
+    VrPanes.cs                finds Besiege's menus on screen, one rectangle each
+    VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
 helper/                       C++17 OpenXR app
   src/main.cpp                options, picks the platform backend; --no-xr synthetic mode (Linux)
   src/xr_core.*               portable: session, swapchains, layers, frame loop, stats
@@ -52,8 +54,10 @@ helper/                       C++17 OpenXR app
   src/controllers.*           OpenXR actions; aim ray on the panel -> mouse, sticks/buttons -> keys
   src/input.h, input_x11.*,   injecting that input: XTest / SendInput
     input_win.*
-  src/http_server.*           pose endpoint (POSIX sockets / winsock)
+  src/http_server.*           pose endpoint (POSIX sockets / winsock), menu list and events
   src/stamp.*                 stamp decoder
+  src/xr_math.h               pose arithmetic for placing menus
+  src/x11_errors.*            one non-fatal X error handler for the whole process
 tools/build.sh                compiles the mod with Besiege's own compiler + blacklist check
 tools/verify-build.sh         run after editing any .cs
 tools/build-helper.sh         builds the Linux helper (CMake)
@@ -114,6 +118,31 @@ about GL, D3D, X11 or Win32; a new platform is a new backend and a new `Input`. 
 backend keeps pixels on the GPU: the desktop duplication frame is copied into
 B8G8R8A8 sRGB swapchain images with `CopySubresourceRegion` (same typeless family, so no
 conversion), and only the 512×8 stamp row is read back.
+
+**Menus: the mod finds them, the helper owns where they are.** `VrPanes` reports each
+menu's rectangle every frame (children of the scene's `HUD`, the block mapper, uGUI
+windows); the helper crops each into its own swapchain and quad, keeps its pin and place
+in `panes.txt` under its name, and applies arrange-mode events. Nothing about placement
+lives in the mod, so a restarted game keeps the layout, and the menus' 2D positions in
+Besiege can change without moving them in VR.
+
+**An invisible menu is found by its pixels.** Besiege keeps some menus active with
+renderers but invisible (`ZONE COMPLETE` covers the screen all the time); neither
+`Renderer.isVisible` nor material or CanvasGroup alpha rules them out. With the game view
+hidden the panel is cleared black, so the Linux capture marks a menu hidden when its own
+area, minus smaller menus inside it, is all black. The Windows backend does not do this
+yet (its pixels stay on the GPU). The mod's own mouse hit-test picks the *smallest* menu
+under the pointer for the same reason.
+
+**Arrange mode covers the game rather than switching things off.** A transparent
+full-screen raycast target stops uGUI and block placement; `eventMask = 0` stops the mesh
+interface. Disabling the EventSystem instead made Besiege throw every frame.
+
+**View-pinned menus are submitted in VIEW space**, so the runtime keeps them on the head
+with no frame of lag; space-pinned ones in LOCAL.
+
+**One X error handler, installed at startup.** Xlib's default handler exits the process;
+the game window vanishing mid-call (Besiege closed or restarted) used to kill the helper.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every
