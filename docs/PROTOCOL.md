@@ -1,0 +1,86 @@
+# Mod ↔ helper protocol
+
+Two halves, because Besiege's mod loader refuses native code (P/Invoke,
+`System.Diagnostics`, `System.IO.File` are all blacklisted) and the Linux
+Unity 5.4 player has no OpenVR device:
+
+- **The mod** renders both eyes through the game's own cameras, into the game
+  window, and asks the helper for the head pose.
+- **The helper** is an ordinary OpenXR app. It serves the pose, captures the
+  window, and submits what it captured to the runtime.
+
+## Pose channel: HTTP on localhost
+
+`UnityWebRequest` is the one network API the blacklist leaves alone. The mod
+keeps exactly one request in flight and starts the next as soon as one
+finishes, so it polls at the game's frame rate.
+
+```
+GET http://127.0.0.1:47811/frame?v=1&w=W&h=H&l=x,y,w,h&r=x,y,w,h&p=x,y,w,h&s=x,y,cell,bits
+```
+
+The query is the mod's current **layout**, in window pixels, top-left origin:
+`w`,`h` window size; `l`,`r` left and right eye; `p` UI panel; `s` stamp origin,
+cell size and bit count (always 64).
+
+Response `200`, `application/octet-stream`, 112 bytes, little-endian:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u32 | magic `0x31525642` ("BVR1") |
+| 4 | u32 | pose id, increments every headset frame |
+| 8 | u32 | flags: bit 0 = orientation tracking valid |
+| 12 | u32 | runtime's recommended eye width |
+| 16 | u32 | recommended eye height |
+| 20 | f32 | display refresh, Hz |
+| 24 | 44 bytes | left eye |
+| 68 | 44 bytes | right eye |
+
+Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
+(4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
+signs). OpenXR's `LOCAL` space, right-handed; the mod mirrors Z for Unity.
+
+The pose is predicted one display period beyond the headset's next frame
+(`--latency-ms` overrides), since that is roughly when the game's image of it
+reaches the headset.
+
+`503` until the helper has a first pose. Anything else, or no answer within a
+second, counts as a failure; three in a row and the mod stops rendering VR and
+restores the game's own view.
+
+## Frame channel: the window itself
+
+```
++-----------+-----------+
+| left eye  | right eye |
++-----------+-----------+
+| stamp               (64 cells × 8 px, one row)
++---------------+
+| UI panel      |   game view + interface, nested into this viewport
++---------------+
+```
+
+The helper reads the window over X11 (XShm), which XWayland also answers.
+Eyes are sized from the field of view's aspect and whatever fits beside the
+panel; `eyeScale` and `panelFraction` in the mod's settings trade between them.
+
+## The stamp: which pose a frame was rendered with
+
+64 black/white cells, least significant bit leftmost:
+
+| Bits | Value |
+| --- | --- |
+| 0–7 | `0xB2` start mark |
+| 8–39 | pose id |
+| 40–55 | check: `(id ^ (id >> 16) ^ 0x5A5A) & 0xFFFF` |
+| 56–63 | `0x4D` end mark |
+
+The helper keeps the last 512 poses it served. It reads the stamp from the
+**same** capture as the eyes, looks the id up, and submits the projection
+layer with *that* pose and field of view. The runtime then reprojects from
+the pose the image was rendered at to where the head is now, so the delay
+through game, capture and upload costs positional accuracy but not the
+rotational latency that makes people sick.
+
+A frame whose stamp has not changed since the last upload is not captured or
+uploaded again; the runtime keeps reprojecting the last one.

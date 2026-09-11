@@ -1,0 +1,91 @@
+# Testing without a headset
+
+## 1. The link and the window, no OpenXR at all
+
+```sh
+./tools/install.sh
+./tools/build-helper.sh
+./helper/build/besiege-vr-helper --no-xr --snapshot /tmp/bvr.ppm
+```
+
+Start Besiege, enable the mod, enter any level. `--no-xr` serves a synthetic head
+swaying ±25°, captures the window, and every 5 seconds prints how many game frames
+carried a readable stamp and how old their pose was. Three seconds after the first
+stamp it saves one captured frame to the `--snapshot` file (PPM; `convert` it to PNG).
+
+What good looks like:
+
+```
+[helper] found game window 0x4400002, 3840x2160, depth 24, XShm
+[helper] synthetic: 85 poses/s, ... requests total, 42 stamped game frames/s, pose age 6.6 frames
+```
+
+In `Player.log` (`~/.config/unity3d/Spiderling Games/Besiege/Player.log`), grep
+`BesiegeVR`: `helper connected`, `rendering VR`, the camera/canvas dump, and
+`first eyes: ... cameras: ...`.
+
+- **0 stamped frames, requests climbing**: the stamp is not reaching the window, or
+  the helper found the wrong window (its size is logged — compare with the mod's).
+- **Requests stop climbing**: Besiege is paused, usually because another window has
+  focus; see `Application.runInBackground` in `VrRig.SetActive`.
+
+The title screen's cameras are all orthographic, so eyes there are only a smoke test.
+
+## 2. A simulated headset with Monado
+
+Monado ships a simulated HMD and can show its compositor in a desktop window, which is
+exactly what a headset would be sent: both eyes, the floating panel, the cursor.
+
+Debian's package starts `monado-service` by **socket activation** (`monado.socket`, a
+systemd user unit). Running `monado-service` by hand collides with it ("Failed to init
+ipc main loop") and, on exit, deletes the socket file the unit is listening on — after
+which nothing can connect until `systemctl --user restart monado.socket`. So configure
+the unit instead of starting the service:
+
+```sh
+sudo apt install monado-service
+systemctl --user set-environment SIMULATED_ENABLE=1 XRT_COMPOSITOR_FORCE_XCB=1
+systemctl --user stop monado.service          # so the next client starts it with that environment
+./helper/build/besiege-vr-helper --verbose
+```
+
+`XRT_COMPOSITOR_NULL=1` instead of `XRT_COMPOSITOR_FORCE_XCB=1` runs the same with no
+window. Put things back afterwards:
+
+```sh
+systemctl --user stop monado.service
+systemctl --user unset-environment SIMULATED_ENABLE XRT_COMPOSITOR_FORCE_XCB XRT_COMPOSITOR_NULL
+```
+
+`--verbose` prints headset fps, game fps, requests, pose age, and capture/upload
+milliseconds every 5 seconds. What good looked like (GTX 1660 Ti, 4K window, level
+editor, Monado's window at 60 Hz):
+
+```
+[helper] OpenXR runtime: Monado(XRT) by Collabora et al '25.0.0+dfsg-2' 25.0.0
+[helper] headset: recommended eye 896x1007
+[helper] controllers drive the mouse on the panel
+[helper] session running
+[helper] 60 headset fps, 57 game fps, 145 requests/s, pose age 2.0 frames, grab 5.7 ms, upload 1.9 ms
+```
+
+If headset fps falls below the display's rate, the frame loop is waiting on something;
+it should only ever wait on the runtime.
+
+## 3. Controllers
+
+Add simulated controllers to the same setup:
+
+```sh
+systemctl --user set-environment SIMULATED_LEFT=simple SIMULATED_RIGHT=simple
+systemctl --user stop monado.service
+```
+
+Monado's log then lists `Simple Controller (Simulated)` for both hands. They hold still,
+pointing ahead; if the ray lands on the panel, Monado's window shows the cursor dot and
+**the desktop pointer jumps into the panel's region of the Besiege window** — that is the
+helper driving it through XTest. Start the helper with `--no-controllers` to keep your
+mouse while testing anything else.
+
+Anything drawn into the game window lands in the headset too — MangoHud's bar shows in
+the left eye.

@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+
+# Ignore screenshots in root used for debug
+/[0-9]*.jpg
+/[0-9]*.jpeg
+/[0-9]*.png
+
+# Helper build output (tools/build-helper.sh, tools/build-helper-windows.sh)
+/helper/build/
+/helper/build-windows/
+# Khronos' prebuilt Windows OpenXR loader, fetched by build-helper-windows.sh
+/helper/third_party/

@@ -1,0 +1,352 @@
+#include "backend_gl_x11.h"
+
+#include "stamp.h"
+
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#include <GL/glx.h>
+#include <X11/Xlib.h>
+
+#define XR_USE_PLATFORM_XLIB
+#define XR_USE_GRAPHICS_API_OPENGL
+#include <openxr/openxr_platform.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+namespace bvr {
+
+namespace {
+
+constexpr int64_t kGlSrgb8Alpha8 = 0x8C43;
+constexpr int64_t kGlRgba8 = 0x8058;
+
+using Clock = std::chrono::steady_clock;
+
+double msSince(Clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+}
+
+double secondsSince(Clock::time_point t) {
+    return std::chrono::duration<double>(Clock::now() - t).count();
+}
+
+// A captured region handed from the capture thread to the frame loop.
+struct Captured {
+    std::vector<uint8_t> pixels;
+    Rect area;
+    int stride = 0;
+    uint32_t id = 0;  // pose stamp, eyes only
+    Layout layout;
+    bool fresh = false;
+};
+
+}  // namespace
+
+struct GlX11Backend::Impl {
+    Display* display = nullptr;
+    GLXFBConfig fbConfig = nullptr;
+    GLXPbuffer pbuffer = 0;
+    GLXContext context = nullptr;
+    XrGraphicsBindingOpenGLXlibKHR bindingInfo{XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR};
+    GLuint staging[2] = {0, 0};  // [eyes, panel]
+    GLuint pbo[2] = {0, 0};
+    int stagingW[2] = {0, 0}, stagingH[2] = {0, 0};
+    Rect stagedArea[2];
+    GLuint readFbo = 0, drawFbo = 0;
+
+    // Capture runs on its own thread so a slow grab never costs a headset frame;
+    // the frame loop only swaps buffers and uploads what is new.
+    X11Capture capture;
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    std::atomic<uintptr_t> windowId{0};
+    std::mutex mutex;
+    Captured sharedEyes, sharedPanel;  // guarded by mutex
+    Captured workEyes, workPanel;      // frame loop only
+    double grabTotal = 0;              // guarded by mutex
+    int grabCount = 0;                 // guarded by mutex
+
+    ~Impl() {
+        stopThread();
+        if (context) {
+            glDeleteTextures(2, staging);
+            glDeleteBuffers(2, pbo);
+            glDeleteFramebuffers(1, &readFbo);
+            glDeleteFramebuffers(1, &drawFbo);
+            glXMakeContextCurrent(display, None, None, nullptr);
+            glXDestroyContext(display, context);
+        }
+        if (pbuffer) glXDestroyPbuffer(display, pbuffer);
+        if (display) XCloseDisplay(display);
+    }
+
+    void stopThread() {
+        if (!thread.joinable()) return;
+        stop = true;
+        thread.join();
+    }
+
+    // Polls the window: a cheap read of the stamp row, and only when it names a new
+    // pose the eyes (with the stamp, in one grab, so pixels and pose agree). The
+    // panel is refreshed at about 30 Hz. Owns the X11Capture while it runs.
+    void captureLoop(HttpServer* http, std::string match) {
+        Clock::time_point lastAttach = Clock::now() - std::chrono::seconds(10);
+        Clock::time_point lastPanel = Clock::now();
+        std::vector<uint8_t> eyesBuffer, panelBuffer;
+        uint32_t lastId = 0;
+        bool warnedSize = false;
+
+        while (!stop) {
+            if (secondsSince(lastAttach) > 1.0) {
+                capture.attach(match);
+                windowId = capture.window();
+                lastAttach = Clock::now();
+            }
+            Layout layout = http->layout();
+            if (!layout.valid() || !capture.attached()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                continue;
+            }
+            if ((capture.width() != layout.winW || capture.height() != layout.winH) && !warnedSize) {
+                fprintf(stderr, "[helper] window is %dx%d but the mod reports %dx%d; is it the right window?\n",
+                        capture.width(), capture.height(), layout.winW, layout.winH);
+                warnedSize = true;
+            }
+
+            bool gotEyes = false;
+            int stride = 0;
+            uint32_t id = 0;
+            Rect stampRect = layout.stamp();
+            auto t0 = Clock::now();
+            const uint8_t* stamp = capture.grab(0, stampRect, stride);
+            if (stamp && decodeStamp(stamp, stampRect.w, stampRect.h, stride, stampRect.x, stampRect.y, layout, id) &&
+                id != lastId) {
+                Rect area = unite(unite(layout.left, layout.right), stampRect);
+                const uint8_t* pixels = capture.grab(1, area, stride);
+                if (pixels && decodeStamp(pixels, area.w, area.h, stride, area.x, area.y, layout, id)) {
+                    eyesBuffer.assign(pixels, pixels + size_t(stride) * size_t(area.h));
+                    std::lock_guard<std::mutex> lock(mutex);
+                    sharedEyes.pixels.swap(eyesBuffer);
+                    sharedEyes.area = area;
+                    sharedEyes.stride = stride;
+                    sharedEyes.id = id;
+                    sharedEyes.layout = layout;
+                    sharedEyes.fresh = true;
+                    grabTotal += msSince(t0);
+                    grabCount++;
+                    lastId = id;
+                    gotEyes = true;
+                }
+            }
+
+            if (!layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
+                const uint8_t* pixels = capture.grab(2, layout.panel, stride);
+                if (pixels) {
+                    panelBuffer.assign(pixels, pixels + size_t(stride) * size_t(layout.panel.h));
+                    std::lock_guard<std::mutex> lock(mutex);
+                    sharedPanel.pixels.swap(panelBuffer);
+                    sharedPanel.area = layout.panel;
+                    sharedPanel.stride = stride;
+                    sharedPanel.layout = layout;
+                    sharedPanel.fresh = true;
+                }
+                lastPanel = Clock::now();
+            }
+
+            if (!gotEyes) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    bool take(Captured& shared, Captured& work) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!shared.fresh) return false;
+        std::swap(work, shared);
+        shared.fresh = false;
+        return true;
+    }
+
+    // Captured pixels (top row first) into staging texture `slot`, through a pixel
+    // buffer object: filling it is a plain memcpy, and the texture update from it
+    // does not stall on the driver the way uploading from client memory does.
+    void upload(int slot, const Captured& c) {
+        const int w = c.area.w, h = c.area.h;
+        const size_t size = size_t(c.stride) * size_t(h);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo[slot]);
+        glBufferData(GL_PIXEL_UNPACK_BUFFER, GLsizeiptr(size), nullptr, GL_STREAM_DRAW);  // orphan the old one
+        void* dst = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, GLsizeiptr(size),
+                                     GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+        if (dst) {
+            memcpy(dst, c.pixels.data(), size);
+            glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+            glBindTexture(GL_TEXTURE_2D, staging[slot]);
+            if (c.stride != w * 4) glPixelStorei(GL_UNPACK_ROW_LENGTH, c.stride / 4);
+            if (stagingW[slot] != w || stagingH[slot] != h) {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+                stagingW[slot] = w;
+                stagingH[slot] = h;
+            } else {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+            }
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            stagedArea[slot] = c.area;
+        }
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+
+    // A window rect of staging texture `slot` into a texture of the rect's size,
+    // flipped: captured rows run top-down, GL textures bottom-up.
+    void blit(int slot, const Rect& r, GLuint target) {
+        const Rect& a = stagedArea[slot];
+        int sx = r.x - a.x, sy = r.y - a.y;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, staging[slot], 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+        glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, 0, r.h, r.w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+};
+
+GlX11Backend::GlX11Backend() : impl_(new Impl) {}
+GlX11Backend::~GlX11Backend() = default;
+
+const char* GlX11Backend::extension() const { return XR_KHR_OPENGL_ENABLE_EXTENSION_NAME; }
+
+bool GlX11Backend::createDevice(XrInstance instance, XrSystemId system) {
+    Impl& m = *impl_;
+    // Required before a session, and extension functions come from the runtime,
+    // not the loader's exports.
+    XrGraphicsRequirementsOpenGLKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR};
+    PFN_xrVoidFunction fn = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", &fn)) || !fn ||
+        XR_FAILED(((PFN_xrGetOpenGLGraphicsRequirementsKHR)fn)(instance, system, &req))) {
+        fprintf(stderr, "[helper] runtime gave no OpenGL requirements\n");
+        return false;
+    }
+
+    m.display = XOpenDisplay(nullptr);
+    if (!m.display) {
+        fprintf(stderr, "[helper] cannot open X display for OpenGL\n");
+        return false;
+    }
+    int attributes[] = {GLX_DRAWABLE_TYPE, GLX_PBUFFER_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT,
+                        GLX_RED_SIZE, 8, GLX_GREEN_SIZE, 8, GLX_BLUE_SIZE, 8, GLX_ALPHA_SIZE, 8, None};
+    int count = 0;
+    GLXFBConfig* configs = glXChooseFBConfig(m.display, DefaultScreen(m.display), attributes, &count);
+    if (!configs || count == 0) {
+        fprintf(stderr, "[helper] no GLX framebuffer config\n");
+        return false;
+    }
+    m.fbConfig = configs[0];
+    XFree(configs);
+    uint32_t visualId = 0;
+    XVisualInfo* visual = glXGetVisualFromFBConfig(m.display, m.fbConfig);
+    if (visual) {
+        visualId = uint32_t(visual->visualid);
+        XFree(visual);
+    }
+    int pbufferAttributes[] = {GLX_PBUFFER_WIDTH, 16, GLX_PBUFFER_HEIGHT, 16, None};
+    m.pbuffer = glXCreatePbuffer(m.display, m.fbConfig, pbufferAttributes);
+    m.context = glXCreateNewContext(m.display, m.fbConfig, GLX_RGBA_TYPE, nullptr, True);
+    if (!m.pbuffer || !m.context || !glXMakeContextCurrent(m.display, m.pbuffer, m.pbuffer, m.context)) {
+        fprintf(stderr, "[helper] cannot create an OpenGL context\n");
+        return false;
+    }
+    fprintf(stderr, "[helper] OpenGL: %s\n", (const char*)glGetString(GL_RENDERER));
+
+    m.bindingInfo.xDisplay = m.display;
+    m.bindingInfo.visualid = visualId;
+    m.bindingInfo.glxFBConfig = m.fbConfig;
+    m.bindingInfo.glxDrawable = m.pbuffer;
+    m.bindingInfo.glxContext = m.context;
+
+    glGenTextures(2, m.staging);
+    glGenBuffers(2, m.pbo);
+    glGenFramebuffers(1, &m.readFbo);
+    glGenFramebuffers(1, &m.drawFbo);
+    glDisable(GL_FRAMEBUFFER_SRGB);  // copy bytes as they are: the game's pixels are already sRGB
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    return m.capture.open();
+}
+
+const XrBaseInStructure* GlX11Backend::binding() const {
+    return (const XrBaseInStructure*)&impl_->bindingInfo;
+}
+
+std::vector<int64_t> GlX11Backend::formats() const { return {kGlSrgb8Alpha8, kGlRgba8}; }
+
+bool GlX11Backend::images(XrSwapchain swapchain, std::vector<uint64_t>& out) {
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateSwapchainImages(swapchain, 0, &count, nullptr))) return false;
+    std::vector<XrSwapchainImageOpenGLKHR> images(count, XrSwapchainImageOpenGLKHR{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+    if (XR_FAILED(xrEnumerateSwapchainImages(swapchain, count, &count, (XrSwapchainImageBaseHeader*)images.data())))
+        return false;
+    out.clear();
+    for (const auto& image : images) out.push_back(image.image);
+    return true;
+}
+
+void GlX11Backend::startCapture(HttpServer& http, const std::string& windowMatch) {
+    impl_->stop = false;
+    impl_->thread = std::thread(&Impl::captureLoop, impl_.get(), &http, windowMatch);
+}
+
+void GlX11Backend::stopCapture() { impl_->stopThread(); }
+
+uintptr_t GlX11Backend::window() const { return impl_->windowId.load(); }
+
+bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
+    Impl& m = *impl_;
+    if (!m.take(m.sharedEyes, m.workEyes)) return false;
+    m.upload(0, m.workEyes);
+    id = m.workEyes.id;
+    layout = m.workEyes.layout;
+    return true;
+}
+
+bool GlX11Backend::takePanel(Rect& rect) {
+    Impl& m = *impl_;
+    if (!m.take(m.sharedPanel, m.workPanel)) return false;
+    m.upload(1, m.workPanel);
+    rect = m.workPanel.area;
+    return true;
+}
+
+void GlX11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->blit(0, rect, GLuint(image)); }
+
+void GlX11Backend::copyPanel(const Rect& rect, uint64_t image) { impl_->blit(1, rect, GLuint(image)); }
+
+void GlX11Backend::paintCursor(uint64_t image, int size) {
+    // A dark ring with a bright centre reads on both light and dark UI.
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.05f, 0.05f, 0.05f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(4, 4, size - 8, size - 8);
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+}
+
+double GlX11Backend::grabMs() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    double mean = impl_->grabCount ? impl_->grabTotal / impl_->grabCount : 0.0;
+    impl_->grabTotal = 0;
+    impl_->grabCount = 0;
+    return mean;
+}
+
+}  // namespace bvr

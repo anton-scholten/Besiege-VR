@@ -1,0 +1,45 @@
+﻿<Mod>
+
+	<Name>Besiege VR</Name>
+	<Author>wizz6rd</Author>
+	<Version>0.1.0</Version>
+
+	<Description>
+Play Besiege in a VR headset. Needs the Besiege VR helper app running beside the game
+(OpenXR: SteamVR, Steam Frame, Monado, WiVRn). See the mod's README.
+	</Description>
+
+	<Icon name="bvr-icon" />
+	<Debug>false</Debug>
+
+	<!-- Draws only on this player's screen; never touches the machine, level or
+	     network, so it is safe in multiplayer. -->
+	<MultiplayerCompatible>true</MultiplayerCompatible>
+
+	<!-- No <LoadInTitleScreen />: a fatal error here must not lock anyone out of
+	     the game. The mod loads on first level entry and stays loaded. -->
+
+	<Assemblies>
+		<Assembly path="BesiegeVR.dll" />
+	</Assemblies>
+
+	<!-- LeftAlt: unused by Besiege's own default bindings, so no key fires twice. -->
+	<Keys>
+		<Key name="vr-toggle" defaultModifier="LeftAlt" defaultTrigger="V" />
+		<Key name="vr-recenter" defaultModifier="LeftAlt" defaultTrigger="R" />
+		<Key name="vr-mode" defaultModifier="LeftAlt" defaultTrigger="M" />
+		<Key name="vr-scale-up" defaultModifier="LeftAlt" defaultTrigger="Equals" />
+		<Key name="vr-scale-down" defaultModifier="LeftAlt" defaultTrigger="Minus" />
+		<Key name="vr-turn-left" defaultModifier="LeftAlt" defaultTrigger="Q" />
+		<Key name="vr-turn-right" defaultModifier="LeftAlt" defaultTrigger="E" />
+	</Keys>
+
+	<Resources>
+		<Texture name="bvr-icon" path="icon.png" />
+	</Resources>
+
+
+
+<!-- This value is automatically generated. Do not change it or you may break machine&level save files. -->
+<ID>c9e69ec2-69a6-4b3d-a63f-7292d208d90c</ID>
+</Mod>
