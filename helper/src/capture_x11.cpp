@@ -35,7 +35,7 @@ struct X11Capture::Impl {
     Visual* visual = nullptr;
     int depth = 0;
     int w = 0, h = 0;
-    Slot slots[4];
+    Slot slots[X11Capture::kSlots];
 
     void freeSlot(Slot& s) {
         if (!s.image) return;
@@ -176,7 +176,7 @@ bool X11Capture::attach(const std::string& match) {
 
 const uint8_t* X11Capture::grab(int slot, const Rect& r, int& stride) {
     Impl& m = *impl_;
-    if (!m.window || slot < 0 || slot >= 4 || r.empty() || r.x < 0 || r.y < 0 || r.right() > m.w || r.bottom() > m.h)
+    if (!m.window || slot < 0 || slot >= kSlots || r.empty() || r.x < 0 || r.y < 0 || r.right() > m.w || r.bottom() > m.h)
         return nullptr;
     Slot& s = m.slots[slot];
     if ((s.w != r.w || s.h != r.h) && !m.allocSlot(s, r.w, r.h)) return nullptr;

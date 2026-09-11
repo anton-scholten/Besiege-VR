@@ -27,11 +27,30 @@ namespace BesiegeVR
         public static float TableHeight = -0.35f;
         public static float TableDistance = 0.6f;
 
-        /// <summary>Share of the window width given to the flat UI panel.</summary>
-        public static float PanelFraction = 1f / 3f;
+        /// <summary>Share of the window height kept below the eyes for menus. More: sharper menus, smaller eyes.</summary>
+        public static float UiReserve = 0.25f;
 
         /// <summary>Fraction of the largest eye size the window allows.</summary>
         public static float EyeScale = 1f;
+
+        /// <summary>Eyes are never rendered bigger than the headset's recommended size times this.</summary>
+        public static float Supersample = 1f;
+
+        /// <summary>Render the interface texture every this many frames (the helper takes menus at ~30 Hz).</summary>
+        public static int UiRate = 2;
+
+        /// <summary>
+        /// While VR is on, collapse the game's screen-effect cameras (culling mask 0, like the
+        /// level editor's blur): their output is painted over and never seen.
+        /// </summary>
+        public static bool HideEffects = true;
+
+        /// <summary>
+        /// Let the interface cameras draw to the window as well as into the interface texture.
+        /// Off: they still receive the mouse, but draw nothing there, since the window is
+        /// painted over anyway.
+        /// </summary>
+        public static bool ScreenInterface = false;
 
         /// <summary>Comma-separated camera names never rendered into the eyes.</summary>
         public static string ExcludeCameras = "";
@@ -70,7 +89,11 @@ namespace BesiegeVR
             Line(sb, "tableScale", F(TableScale));
             Line(sb, "tableHeight", F(TableHeight));
             Line(sb, "tableDistance", F(TableDistance));
-            Line(sb, "panelFraction", F(PanelFraction));
+            Line(sb, "uiReserve", F(UiReserve));
+            Line(sb, "supersample", F(Supersample));
+            Line(sb, "uiRate", UiRate.ToString(CultureInfo.InvariantCulture));
+            Line(sb, "hideEffects", HideEffects ? "true" : "false");
+            Line(sb, "screenInterface", ScreenInterface ? "true" : "false");
             Line(sb, "eyeScale", F(EyeScale));
             Line(sb, "excludeCameras", ExcludeCameras);
             Line(sb, "gameView", GameView ? "true" : "false");
@@ -95,7 +118,11 @@ namespace BesiegeVR
                 case "tableScale": TableScale = Parse(value, TableScale); break;
                 case "tableHeight": TableHeight = Parse(value, TableHeight); break;
                 case "tableDistance": TableDistance = Parse(value, TableDistance); break;
-                case "panelFraction": PanelFraction = Parse(value, PanelFraction); break;
+                case "uiReserve": UiReserve = Parse(value, UiReserve); break;
+                case "supersample": Supersample = Parse(value, Supersample); break;
+                case "uiRate": UiRate = ParseInt(value, UiRate); break;
+                case "hideEffects": HideEffects = value == "true"; break;
+                case "screenInterface": ScreenInterface = value == "true"; break;
                 case "eyeScale": EyeScale = Parse(value, EyeScale); break;
                 case "excludeCameras": ExcludeCameras = value; break;
                 case "gameView": GameView = value == "true"; break;

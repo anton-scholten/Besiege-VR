@@ -24,8 +24,11 @@ public:
     int width() const;
     int height() const;
 
-    // Copies a window region into slot `slot` (0..3) and returns its BGRA
+    // Copies a window region into slot `slot` (0..kSlots-1) and returns its BGRA
     // pixels, or null. `stride` is bytes per row. Valid until the next grab of that slot.
+    // A slot keeps its shared memory while the region's size stays the same, so give
+    // each regularly grabbed region its own.
+    static constexpr int kSlots = 16;
     const uint8_t* grab(int slot, const Rect& region, int& stride);
 
 private:

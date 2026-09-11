@@ -68,7 +68,7 @@ void parseRect(const std::string& s, Rect& r) {
     if (sscanf(s.c_str(), "%d,%d,%d,%d", &r.x, &r.y, &r.w, &r.h) != 4) r = Rect{};
 }
 
-// "Name,x,y,w,h,v;Name,x,y,w,h,v"
+// "Name,x,y,w,h,v,ax,ay,aw,ah;..." (or without the atlas rect, from protocol v1)
 void parsePanes(const std::string& v, std::vector<Pane>& panes) {
     size_t pos = 0;
     while (pos < v.size()) {
@@ -81,9 +81,10 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
         Pane p;
         p.name = item.substr(0, comma);
         int pinned = 0;
-        if (sscanf(item.c_str() + comma + 1, "%d,%d,%d,%d,%d", &p.rect.x, &p.rect.y, &p.rect.w, &p.rect.h, &pinned) != 5 ||
-            p.rect.empty())
-            continue;
+        int n = sscanf(item.c_str() + comma + 1, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &p.rect.x, &p.rect.y, &p.rect.w, &p.rect.h,
+                       &pinned, &p.atlas.x, &p.atlas.y, &p.atlas.w, &p.atlas.h);
+        if ((n != 5 && n != 9) || p.rect.empty()) continue;
+        if (n == 5 || p.atlas.empty()) p.atlas = p.rect;
         p.viewPinned = pinned != 0;
         panes.push_back(p);
     }
@@ -110,6 +111,8 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
             parsePanes(v, l.panes);
         } else if (k == "a") {
             l.arrange = v == "1";
+        } else if (k == "m") {
+            if (sscanf(v.c_str(), "%d,%d", &l.pointerX, &l.pointerY) != 2) l.pointerX = l.pointerY = -1;
         } else if (k == "d") {
             size_t comma = v.find(',');
             PaneEvent e;
@@ -170,11 +173,16 @@ void HttpServer::stop() {
     listenFd_ = -1;
 }
 
-void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz) {
+void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
+                         const WirePose* aim) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
-    put32(p + 8, tracking ? kFlagTracking : 0);
+    put32(p + 8, (tracking ? kFlagTracking : 0) | (aim ? kFlagPointer : 0));
+    if (aim) {
+        for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);
+        for (int k = 0; k < 4; k++) putF(p + 124 + 4 * k, aim->ori[k]);
+    }
     put32(p + 12, eyeWidth);
     put32(p + 16, eyeHeight);
     putF(p + 20, refreshHz);

@@ -96,7 +96,29 @@ What was checked, and how:
 Not checked: grabbing menus with a controller trigger (Monado's simulated controllers
 cannot press buttons).
 
-## 4. Controllers
+## 4. World pointing and frame rate
+
+Without controllers, `--test-pointer` makes the helper point into the world where the
+(simulated) head looks. In the console:
+
+- `vr pick` logs the ray the game itself picks with and the controller's; `angle 0.00 deg`
+  with matching origins means every world click follows the controller.
+- `vr stats` twice, some seconds apart, reports the mod's frame rate, CPU time for menus,
+  eyes and interface, the eye size, the menu scale, and which menus were seen in how many
+  frames. Run it with the console closed in between: an open console is a menu too, and
+  shrinks the others while it is open.
+
+What good looked like (GTX 1660 Ti, 4K window, level editor, Monado at 60 Hz):
+
+```
+[BesiegeVR] stats over 2163 frames: 132 fps, ... eyes 935 px, 4 menus at 1.00
+[helper] 60 headset fps, 55 game fps, 134 requests/s, pose age 3.2 frames, grab 5.7 ms, upload 2.6 ms, 3 menus
+```
+
+`vr eyescale`, `vr uirate`, `vr effects` and `vr screenui` switch the costly parts at run
+time for comparisons; `--no-menus` on the helper captures the eyes only.
+
+## 5. Controllers
 
 Add simulated controllers to the same setup:
 

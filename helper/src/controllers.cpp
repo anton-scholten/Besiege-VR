@@ -289,8 +289,13 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
     return true;
 }
 
+bool Controllers::aim(int hand, XrTime time, XrSpace space, XrPosef& pose) {
+    return impl_->ready && hand >= 0 && hand < 2 && impl_->locateAim(hand, time, space, pose);
+}
+
 void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
-                         uintptr_t window, bool focused, bool arrange, ControllerResult& out) {
+                         uintptr_t window, bool focused, bool arrange, int pointerX, int pointerY,
+                         ControllerResult& out) {
     Impl& m = *impl_;
     if (!m.ready) return;
     if (!focused || !window) {
@@ -351,38 +356,50 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         }
     }
 
-    // Pointer: the right hand when it is on a menu, else the left.
-    int pointing = hit[kRight].pane >= 0 ? kRight : hit[kLeft].pane >= 0 ? kLeft : -1;
-    if (pointing != m.pointingHand) {
-        for (int h = 0; h < 2; h++) {  // buttons held by a hand that left the menus must not stay held
-            if (h == pointing) continue;
+    // The hand that drives the mouse: the right one on a menu, else the left one on a
+    // menu, else -- outside arrange mode -- the right (or left) hand pointing into the
+    // world, through the pixel the mod aims its picking cameras through.
+    int onMenu = hit[kRight].pane >= 0 ? kRight : hit[kLeft].pane >= 0 ? kLeft : -1;
+    int world = -1;
+    if (onMenu < 0 && !arrange && pointerX >= 0) world = located[kRight] ? kRight : located[kLeft] ? kLeft : -1;
+    int driving = onMenu >= 0 ? onMenu : world;
+    if (driving != m.pointingHand) {
+        for (int h = 0; h < 2; h++) {  // buttons held by a hand that stopped driving must not stay held
+            if (h == driving) continue;
             m.setButton(m.triggerDown[h], 1, false);
             m.setButton(m.squeezeDown[h], 3, false);
         }
-        m.pointingHand = pointing;
+        m.pointingHand = driving;
     }
-    if (pointing >= 0) {
-        const Hit& ht = hit[pointing];
+
+    int x = -1, y = -1;
+    if (onMenu >= 0) {
+        const Hit& ht = hit[onMenu];
         const PaneTarget& p = panes[size_t(ht.pane)];
-        int x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
-        int y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
+        x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
+        y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
+        V3 normal = rotate(p.pose.orientation, {0, 0, 1});
+        out.cursor = true;
+        out.cursorPose.orientation = p.pose.orientation;
+        out.cursorPose.position = xr(add(ht.point, mul(normal, 0.004f)));
+    } else if (world >= 0) {
+        x = pointerX;
+        y = pointerY;
+        out.worldHand = world;
+    }
+    if (driving >= 0) {
         if (m.input && (x != m.lastX || y != m.lastY)) {
             m.input->moveTo(window, x, y);
             m.lastX = x;
             m.lastY = y;
         }
-        V3 normal = rotate(p.pose.orientation, {0, 0, 1});
-        out.cursor = true;
-        out.cursorPose.orientation = p.pose.orientation;
-        out.cursorPose.position = xr(add(ht.point, mul(normal, 0.004f)));
-
         if (!arrange) {
-            float t = m.getFloat(m.trigger, pointing);
-            if (t > kPressAt) m.setButton(m.triggerDown[pointing], 1, true);
-            else if (t < kReleaseAt) m.setButton(m.triggerDown[pointing], 1, false);
-            float g = m.getFloat(m.squeeze, pointing);
-            if (g > kPressAt) m.setButton(m.squeezeDown[pointing], 3, true);
-            else if (g < kReleaseAt) m.setButton(m.squeezeDown[pointing], 3, false);
+            float t = m.getFloat(m.trigger, driving);
+            if (t > kPressAt) m.setButton(m.triggerDown[driving], 1, true);
+            else if (t < kReleaseAt) m.setButton(m.triggerDown[driving], 1, false);
+            float g = m.getFloat(m.squeeze, driving);
+            if (g > kPressAt) m.setButton(m.squeezeDown[driving], 3, true);
+            else if (g < kReleaseAt) m.setButton(m.squeezeDown[driving], 3, false);
         }
     }
 

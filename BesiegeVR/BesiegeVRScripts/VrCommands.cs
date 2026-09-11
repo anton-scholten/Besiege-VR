@@ -40,6 +40,32 @@ namespace BesiegeVR
                 case "dump":
                     Dump();
                     return;
+                case "pick":
+                    rig.LogPick();
+                    return;
+                case "stats":
+                    rig.LogStats();
+                    return;
+                case "eyescale":
+                    VrSettings.EyeScale = Mathf.Clamp(VrSettings.Parse(value, VrSettings.EyeScale), 0.25f, 1f);
+                    VrSettings.Save();
+                    break;
+                case "reserve":
+                    VrSettings.UiReserve = Mathf.Clamp(VrSettings.Parse(value, VrSettings.UiReserve), 0.1f, 0.6f);
+                    VrSettings.Save();
+                    break;
+                case "uirate":
+                    VrSettings.UiRate = Mathf.Max(0, VrSettings.ParseInt(value, VrSettings.UiRate));
+                    VrSettings.Save();
+                    break;
+                case "effects":
+                    VrSettings.HideEffects = value != "on";
+                    VrSettings.Save();
+                    break;
+                case "screenui":
+                    VrSettings.ScreenInterface = value == "on";
+                    VrSettings.Save();
+                    break;
             }
             VrLog.Info("enabled=" + VrSettings.Enabled + " helper=" + (rig.Link.Connected ? "connected" : "not connected")
                        + " port=" + VrSettings.Port + " active=" + rig.Active
@@ -91,9 +117,7 @@ namespace BesiegeVR
                                + (measured ? " rect=" + r : " (nothing drawn)"));
                 }
             }
-            Rect whole = VrRig.Instance != null && VrRig.Instance.Active
-                ? VrRig.Instance.PanelRect
-                : new Rect(0f, 0f, Screen.width, Screen.height);
+            Rect whole = new Rect(0f, 0f, Screen.width, Screen.height);
             foreach (VrPane pane in VrPanes.Detect(whole, VrSettings.GameView))
                 VrLog.Info("pane " + pane.Name + " rect=" + pane.Rect + (pane.ViewPinned ? " view-pinned" : " space-pinned"));
 

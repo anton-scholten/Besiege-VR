@@ -8,8 +8,9 @@ namespace BesiegeVR
     public class VrPane
     {
         public string Name;
-        public Rect Rect;        // window pixels, top-left origin
-        public bool ViewPinned;  // default pin: bars along the panel's top or bottom edge
+        public Rect Rect;        // window pixels, top-left origin, at the game's full size
+        public bool ViewPinned;  // default pin: bars along the screen's top or bottom edge
+        public Rect Atlas;       // its tile in the window (VrAtlas); empty when it did not fit
     }
 
     /// <summary>
@@ -76,7 +77,9 @@ namespace BesiegeVR
             // menu across the screen and beyond.
             Bounds2 box = new Bounds2();
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(false))
-                if (r.enabled && r.isVisible && !Transparent(r)) AddRenderer(r, ref box);
+                // Not Renderer.isVisible: the interface renders only into a texture, every other
+                // frame, so it is "not visible" half the time. Off-screen parts are clipped instead.
+                if (r.enabled && !Transparent(r)) AddRenderer(r, ref box);
             return box.ToRect(out rect);
         }
 
@@ -174,6 +177,9 @@ namespace BesiegeVR
             float xMin = Mathf.Max(r.xMin, clip.xMin), yMin = Mathf.Max(r.yMin, clip.yMin);
             float xMax = Mathf.Min(r.xMax, clip.xMax), yMax = Mathf.Min(r.yMax, clip.yMax);
             if (xMax - xMin < MinSize || yMax - yMin < MinSize) return;
+            // Whole-screen "menus" are overlays Besiege keeps shown but invisible (ZONE COMPLETE);
+            // one would shrink every real menu to fit it in.
+            if (name != "GameView" && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return;
 
             string id = Sanitize(name);
             string unique = id;

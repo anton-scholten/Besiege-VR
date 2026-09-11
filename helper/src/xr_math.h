@@ -62,6 +62,31 @@ inline XrQuaternionf facing(V3 from, V3 to) {
     return multiply(qy, qx);
 }
 
+inline V3 normalize(V3 a) {
+    float len = length(a);
+    return len > 1e-6f ? mul(a, 1.0f / len) : V3{0, 0, 0};
+}
+
+// The rotation taking the unit axes to three orthonormal ones (right-handed: x = y cross z).
+inline XrQuaternionf fromBasis(V3 x, V3 y, V3 z) {
+    float trace = x.x + y.y + z.z;
+    XrQuaternionf q;
+    if (trace > 0) {
+        float s = 0.5f / std::sqrt(trace + 1.0f);
+        q = {(y.z - z.y) * s, (z.x - x.z) * s, (x.y - y.x) * s, 0.25f / s};
+    } else if (x.x > y.y && x.x > z.z) {
+        float s = 2.0f * std::sqrt(1.0f + x.x - y.y - z.z);
+        q = {0.25f * s, (x.y + y.x) / s, (z.x + x.z) / s, (y.z - z.y) / s};
+    } else if (y.y > z.z) {
+        float s = 2.0f * std::sqrt(1.0f + y.y - x.x - z.z);
+        q = {(x.y + y.x) / s, 0.25f * s, (y.z + z.y) / s, (z.x - x.z) / s};
+    } else {
+        float s = 2.0f * std::sqrt(1.0f + z.z - x.x - y.y);
+        q = {(z.x + x.z) / s, (y.z + z.y) / s, 0.25f * s, (x.y - y.x) / s};
+    }
+    return q;
+}
+
 // A point `dist` ahead of a viewer, turned `yaw` right and `pitch` up (radians).
 inline V3 ahead(float yaw, float pitch, float dist) {
     return {std::sin(yaw) * std::cos(pitch) * dist, std::sin(pitch) * dist, -std::cos(yaw) * std::cos(pitch) * dist};

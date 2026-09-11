@@ -56,6 +56,45 @@ lists them in `Camera.allCameras`, `Camera.main` still finds the main camera, an
 `Render()` into the eye texture still works: hiding the flat view costs nothing in the
 eyes and saves the third render of the world.
 
+## Sharp menus and what they cost
+
+The interface cannot simply render into a texture: Unity's `SendMouseEvents` skips any
+camera with a `targetTexture` (Besiege's mesh menus answer only legacy mouse events), and
+wants the mouse inside the camera's `pixelRect`. So the interface cameras keep the whole
+window as viewport — the mouse works at full-size coordinates — and are rendered a second
+time into a window-sized texture at end of frame, from which the compositor packs each menu
+into the space beside and below the eyes (`VrAtlas`).
+
+Measured on a GTX 1660 Ti, 4K window, level editor, Monado at 60 Hz (game fps is the mod's
+own, `vr stats`):
+
+| Change | Game fps | Pose age |
+| --- | --- | --- |
+| menus in a 1280×720 panel (before) | ~145 | 2 frames |
+| menus packed at full size, interface also drawn to the window | 61 | 7.8 |
+| same, interface cameras cull nothing for their window render | 90–95 | 2.5–4.3 |
+| screen-effect cameras hidden or not; interface texture every frame or never | ±5 | — |
+
+The cull-nothing trick: `Camera.onPreCull` sets an interface camera's `cullingMask` to 0,
+`Camera.onPostRender` puts it back. Legacy mouse events read the mask outside rendering,
+so clicks still work, and the window render costs a clear. Renders into the interface
+texture are skipped by the hook (they have a `targetTexture`).
+
+`Renderer.isVisible` must not be used to find menus once they only render into a texture
+every other frame: they are "invisible" on alternate frames and the helper churns.
+
+On the helper's side, the eyes are captured from the window through XShm and uploaded
+again. Zero-copy was tried and is not available here: `GLX_EXT_texture_from_pixmap` is
+advertised by both XWayland and NVIDIA's client GLX, but `glXCreatePixmap` on the game
+window's composite pixmap fails with `GLXBadPixmap` ("extension NV-GLX missing") — NVIDIA's
+path exists only on its own X server. Uploading from a second, shared GL context on the
+capture thread was also tried and was slower (27–35 headset fps against 44): waiting for
+each upload to finish stalls capture on a GPU the game already saturates. A zero-copy
+Linux capture would need DRI3 dma-buf export imported into Vulkan or EGL.
+
+Eyes are therefore capped at the runtime's recommended size (`supersample`, default 1): no
+point capturing 1493×1608 for a display that asks for 896×1007.
+
 ## The window
 
 - Unity sets **no WM_CLASS** on Besiege's X11 window (`resourceClass` empty in KWin); its

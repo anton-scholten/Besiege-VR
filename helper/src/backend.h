@@ -33,7 +33,8 @@ public:
     // A swapchain's images as backend handles (GL texture names, ID3D11Texture2D pointers).
     virtual bool images(XrSwapchain swapchain, std::vector<uint64_t>& out) = 0;
 
-    virtual void startCapture(HttpServer& http, const std::string& windowMatch) = 0;
+    // `menus` false: capture the eyes only.
+    virtual void startCapture(HttpServer& http, const std::string& windowMatch, bool menus = true) = 0;
     virtual void stopCapture() = 0;
 
     // The game window's native handle, for input; 0 when not found.

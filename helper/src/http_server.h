@@ -21,8 +21,10 @@ public:
     bool start(int port);
     void stop();
 
-    // Called by the frame loop with each newly predicted pose.
-    void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz);
+    // Called by the frame loop with each newly predicted pose. `aim`, if not null: a
+    // controller points into the world along it.
+    void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
+                 const WirePose* aim = nullptr);
 
     Layout layout();
     std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call

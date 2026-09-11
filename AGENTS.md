@@ -144,6 +144,23 @@ with no frame of lag; space-pinned ones in LOCAL.
 **One X error handler, installed at startup.** Xlib's default handler exits the process;
 the game window vanishing mid-call (Besiege closed or restarted) used to kill the helper.
 
+**World pointing aims the game's own picking.** Every world pick in Besiege is
+`ScreenPointToRay(mouse)`. `VrPointer` gives the eye cameras a small viewport at a pixel no
+menu covers, a view matrix down the controller ray (stood back by `nearClipPlane`, where
+Unity starts the ray) and culling mask 0; the helper parks the mouse on that pixel. The
+override is released before the eyes render and re-applied after. `vr pick` proves it.
+
+**Menus render at full size, into a texture, and are packed.** The interface cameras keep
+the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
+nothing for that render (`QuietPreCull`); at end of frame they render again into a
+window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
+finds beside and below the eyes (MaxRects over two overlapping free rectangles).
+Measured costs and the dead ends (texture-from-pixmap, shared upload context) are in
+[docs/MODDING-NOTES.md](docs/MODDING-NOTES.md); do not try them again without a new reason.
+
+**Eyes are capped at the headset's recommended size.** Rendering and capturing more than
+the display uses was the largest single cost on the test machine.
+
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every
 menu work with no change to the mod. The bindings in `controllers.cpp` mirror

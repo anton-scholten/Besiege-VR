@@ -96,19 +96,23 @@ To move them, enter **arrange mode**. The game ignores clicks while you do.
 Where each menu goes is remembered between sessions (`~/.config/besiege-vr/panes.txt`,
 `%APPDATA%\besiege-vr\panes.txt` on Windows).
 
-The flat game view is hidden by default, so clicking on the world itself — placing and
-picking blocks — has nowhere to happen yet. Until you can point at the world directly,
-set `gameView=true` in `settings.txt`: the flat view then floats as one more menu, and
-clicking on it works as on a monitor.
+The flat game view is hidden by default: you place and pick blocks by pointing a
+controller at the world (below). To use a mouse instead, set `gameView=true` in
+`settings.txt`: the flat view then floats as one more menu, and clicking on it works as
+on a monitor.
 
 ## Motion controllers
 
-Point at the floating panel and the helper moves the game's mouse there; it is Besiege's
-ordinary interface, so everything on it works.
+Point at a menu and the helper moves the game's mouse there; it is Besiege's ordinary
+interface, so everything on it works. Point anywhere else and you point into the world:
+a short laser shows the ray, the block you are about to place follows it, and the
+trigger places it — or picks, selects and drags, whatever a click on the world does in
+the tool you have.
 
 | Control | What it does |
 | --- | --- |
-| Aim at the panel | Mouse pointer (a dot shows where) |
+| Aim at a menu | Mouse pointer on it (a dot shows where) |
+| Aim at the world | The game's own mouse picking follows the controller |
 | Trigger | Left click |
 | Grip | Right click |
 | Left stick | `W` `A` `S` `D` — move the camera |
@@ -132,7 +136,14 @@ Press `Ctrl+K`:
 | `vr mode follow` / `vr mode table` | Pick a mode |
 | `vr scale <n>` | World units per metre in the current mode |
 | `vr port <n>` | Helper port, if 47811 is taken (start the helper with `--port` too) |
-| `vr dump` | List the scene's cameras and canvases to the log |
+| `vr dump` | List the scene's cameras, canvases and menus to the log |
+| `vr stats` | Frame rate and where the time goes, since the last `vr stats` |
+| `vr pick` | Log the ray the game picks with, beside the controller's |
+| `vr eyescale <n>` | Eye resolution, 0.25–1 of what the window and headset allow |
+| `vr reserve <n>` | Share of the window height kept for menus (sharper menus, smaller eyes) |
+| `vr uirate <n>` | Redraw the menus every n frames |
+| `vr effects on\|off` | Let Besiege's screen effects (blur behind panels) run while in VR |
+| `vr screenui on\|off` | Let the interface also draw to the monitor (costs frame rate) |
 
 Settings are kept in `Besiege_Data/Mods/Data/BesiegeVR_<id>/settings.txt`.
 
@@ -148,8 +159,11 @@ headset, for checking the game side; see [docs/TESTING.md](docs/TESTING.md).
 
 ## Notes
 
-- **Performance.** Besiege draws the world three times (two eyes and the panel). If
-  it struggles, lower `eyeScale` in `settings.txt` (e.g. `0.7`).
+- **Performance.** Besiege draws the world twice (two eyes) and its interface twice.
+  Eyes are never bigger than your headset asks for (`supersample` in `settings.txt`
+  raises that); if the game struggles, lower `eyeScale` (e.g. `vr eyescale 0.7`). On the
+  monitor you see the eyes and the packed menus, not the normal game view — that is what
+  the helper reads.
 - **Linux and Windows.** On Linux the helper captures the game window over X11 (which
   also covers Wayland desktops, where Besiege runs under XWayland). On Windows it
   duplicates the monitor Besiege is on, so the game must be on a monitor driven by the

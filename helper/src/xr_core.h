@@ -21,6 +21,8 @@ struct XrOptions {
     float panelTilt = 20.0f;     // degrees, top leaning away
     std::string windowMatch = "besiege";
     bool controllers = true;     // tracked controllers drive the mouse and keys
+    bool testPointer = false;    // no controllers: point into the world where the head looks
+    bool menus = true;           // capture menu tiles (off: eyes only, for measuring)
     bool verbose = false;
 };
 

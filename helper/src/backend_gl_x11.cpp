@@ -24,6 +24,7 @@ namespace {
 
 constexpr int64_t kGlSrgb8Alpha8 = 0x8C43;
 constexpr int64_t kGlRgba8 = 0x8058;
+constexpr int kFirstTileSlot = 4;  // capture slots 0-3: stamp, eyes, spare, --no-xr snapshot
 
 using Clock = std::chrono::steady_clock;
 
@@ -35,34 +36,34 @@ double secondsSince(Clock::time_point t) {
     return std::chrono::duration<double>(Clock::now() - t).count();
 }
 
-// Besiege keeps some menus "shown" but invisible (ZONE COMPLETE covers the whole
-// screen all the time), in more ways than the mod can tell apart. With the game view
-// hidden the panel is cleared to black, so a menu whose own pixels -- not counting
-// smaller menus inside it -- are all black has nothing to show.
-bool looksEmpty(const uint8_t* pixels, int stride, const Rect& area, const std::vector<Pane>& panes, size_t index) {
+// One menu tile's pixels.
+struct Tile {
+    Rect rect;  // window pixels
+    int stride = 0;
+    std::vector<uint8_t> pixels;
+};
+
+// Besiege keeps some menus "shown" but invisible, in more ways than the mod can tell
+// apart. With the game view hidden the interface is drawn over black, so a tile that is
+// all black has nothing to show.
+bool looksEmpty(const uint8_t* pixels, int stride, int w, int h) {
     constexpr int kGrid = 24;
-    const Rect& r = panes[index].rect;
-    long ownArea = long(r.w) * r.h;
-    int sampled = 0, black = 0;
+    int black = 0, sampled = 0;
     for (int gy = 0; gy < kGrid; gy++) {
         for (int gx = 0; gx < kGrid; gx++) {
-            int x = r.x + (2 * gx + 1) * r.w / (2 * kGrid);
-            int y = r.y + (2 * gy + 1) * r.h / (2 * kGrid);
-            bool inner = false;
-            for (size_t j = 0; j < panes.size() && !inner; j++)
-                inner = j != index && long(panes[j].rect.w) * panes[j].rect.h < ownArea && panes[j].rect.contains(x, y);
-            if (inner || !area.contains(x, y)) continue;
-            const uint8_t* p = pixels + (y - area.y) * stride + (x - area.x) * 4;
+            const uint8_t* p = pixels + ((2 * gy + 1) * h / (2 * kGrid)) * stride + ((2 * gx + 1) * w / (2 * kGrid)) * 4;
             sampled++;
             if (p[0] <= 3 && p[1] <= 3 && p[2] <= 3) black++;
         }
     }
-    return sampled == 0 || black * 100 >= sampled * 98;
+    return black * 100 >= sampled * 98;
 }
 
-// A captured region handed from the capture thread to the frame loop.
+// A capture handed from the capture thread to the frame loop: one region (the eyes),
+// or separate tiles within an area (the menus).
 struct Captured {
     std::vector<uint8_t> pixels;
+    std::vector<Tile> tiles;
     Rect area;
     int stride = 0;
     uint32_t id = 0;  // pose stamp, eyes only
@@ -72,13 +73,17 @@ struct Captured {
 
 }  // namespace
 
+// Why not zero-copy: GLX_EXT_texture_from_pixmap is advertised under XWayland, but with
+// NVIDIA's GLX binding the game window's pixmap fails (GLXBadPixmap, "NV-GLX missing").
+// Pixels therefore come through XShm and go back up through pixel buffer objects; see
+// docs/MODDING-NOTES.md for the numbers.
 struct GlX11Backend::Impl {
     Display* display = nullptr;
     GLXFBConfig fbConfig = nullptr;
     GLXPbuffer pbuffer = 0;
     GLXContext context = nullptr;
     XrGraphicsBindingOpenGLXlibKHR bindingInfo{XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR};
-    GLuint staging[2] = {0, 0};  // [eyes, panel]
+    GLuint staging[2] = {0, 0};  // [eyes, menus]
     GLuint pbo[2] = {0, 0};
     int stagingW[2] = {0, 0}, stagingH[2] = {0, 0};
     Rect stagedArea[2];
@@ -90,6 +95,7 @@ struct GlX11Backend::Impl {
     std::thread thread;
     std::atomic<bool> stop{false};
     std::atomic<uintptr_t> windowId{0};
+    bool menus = true;
     std::mutex mutex;
     Captured sharedEyes, sharedPanel;  // guarded by mutex
     Captured workEyes, workPanel;      // frame loop only
@@ -117,12 +123,14 @@ struct GlX11Backend::Impl {
     }
 
     // Polls the window: a cheap read of the stamp row, and only when it names a new
-    // pose the eyes (with the stamp, in one grab, so pixels and pose agree). The
-    // panel is refreshed at about 30 Hz. Owns the X11Capture while it runs.
+    // pose the eyes (with the stamp, in one grab, so pixels and pose agree). Menu tiles
+    // about 30 times a second, each on its own: reading back the area around them all
+    // (most of a 4K window) stalls the X server and the game with it.
     void captureLoop(HttpServer* http, std::string match) {
         Clock::time_point lastAttach = Clock::now() - std::chrono::seconds(10);
         Clock::time_point lastPanel = Clock::now();
-        std::vector<uint8_t> eyesBuffer, panelBuffer;
+        std::vector<uint8_t> eyesBuffer;
+        std::vector<Tile> tiles;
         uint32_t lastId = 0;
         bool warnedSize = false;
 
@@ -169,19 +177,31 @@ struct GlX11Backend::Impl {
                 }
             }
 
-            if (!layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
-                const uint8_t* pixels = capture.grab(2, layout.panel, stride);
-                if (pixels) {
-                    for (size_t i = 0; i < layout.panes.size(); i++)
-                        layout.panes[i].hidden = looksEmpty(pixels, stride, layout.panel, layout.panes, i);
-                    panelBuffer.assign(pixels, pixels + size_t(stride) * size_t(layout.panel.h));
-                    std::lock_guard<std::mutex> lock(mutex);
-                    sharedPanel.pixels.swap(panelBuffer);
-                    sharedPanel.area = layout.panel;
-                    sharedPanel.stride = stride;
-                    sharedPanel.layout = layout;
-                    sharedPanel.fresh = true;
+            if (menus && !layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
+                const Rect& a = layout.panel;
+                tiles.resize(layout.panes.size());
+                for (size_t i = 0; i < layout.panes.size(); i++) {
+                    Pane& p = layout.panes[i];
+                    Tile& t = tiles[i];
+                    int slot = kFirstTileSlot + int(i);
+                    const uint8_t* pixels = nullptr;
+                    if (slot < X11Capture::kSlots && p.atlas.x >= a.x && p.atlas.y >= a.y && p.atlas.right() <= a.right() &&
+                        p.atlas.bottom() <= a.bottom())
+                        pixels = capture.grab(slot, p.atlas, stride);
+                    p.hidden = !pixels || looksEmpty(pixels, stride, p.atlas.w, p.atlas.h);
+                    if (p.hidden) {
+                        t.rect = Rect{};
+                        continue;
+                    }
+                    t.rect = p.atlas;
+                    t.stride = stride;
+                    t.pixels.assign(pixels, pixels + size_t(stride) * size_t(p.atlas.h));
                 }
+                std::lock_guard<std::mutex> lock(mutex);
+                sharedPanel.tiles.swap(tiles);
+                sharedPanel.area = a;
+                sharedPanel.layout = layout;
+                sharedPanel.fresh = true;
                 lastPanel = Clock::now();
             }
 
@@ -197,32 +217,31 @@ struct GlX11Backend::Impl {
         return true;
     }
 
-    // Captured pixels (top row first) into staging texture `slot`, through a pixel
-    // buffer object: filling it is a plain memcpy, and the texture update from it
-    // does not stall on the driver the way uploading from client memory does.
-    void upload(int slot, const Captured& c) {
-        const int w = c.area.w, h = c.area.h;
-        const size_t size = size_t(c.stride) * size_t(h);
+    void ensureStaging(int slot, int w, int h) {
+        glBindTexture(GL_TEXTURE_2D, staging[slot]);
+        if (stagingW[slot] == w && stagingH[slot] == h) return;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+        stagingW[slot] = w;
+        stagingH[slot] = h;
+    }
+
+    // Pixels (top row first) into texture `slot` at (x, y), through a pixel buffer object:
+    // filling it is a plain memcpy, and the texture update from it does not stall on the
+    // driver the way uploading from client memory does.
+    void put(int slot, int x, int y, int w, int h, const uint8_t* pixels, int stride) {
+        const size_t size = size_t(stride) * size_t(h);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo[slot]);
         glBufferData(GL_PIXEL_UNPACK_BUFFER, GLsizeiptr(size), nullptr, GL_STREAM_DRAW);  // orphan the old one
-        void* dst = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, GLsizeiptr(size),
-                                     GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+        void* dst = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, GLsizeiptr(size), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
         if (dst) {
-            memcpy(dst, c.pixels.data(), size);
+            memcpy(dst, pixels, size);
             glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
             glBindTexture(GL_TEXTURE_2D, staging[slot]);
-            if (c.stride != w * 4) glPixelStorei(GL_UNPACK_ROW_LENGTH, c.stride / 4);
-            if (stagingW[slot] != w || stagingH[slot] != h) {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
-                stagingW[slot] = w;
-                stagingH[slot] = h;
-            } else {
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
-            }
+            if (stride != w * 4) glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-            stagedArea[slot] = c.area;
         }
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     }
@@ -323,7 +342,8 @@ bool GlX11Backend::images(XrSwapchain swapchain, std::vector<uint64_t>& out) {
     return true;
 }
 
-void GlX11Backend::startCapture(HttpServer& http, const std::string& windowMatch) {
+void GlX11Backend::startCapture(HttpServer& http, const std::string& windowMatch, bool menus) {
+    impl_->menus = menus;
     impl_->stop = false;
     impl_->thread = std::thread(&Impl::captureLoop, impl_.get(), &http, windowMatch);
 }
@@ -335,18 +355,25 @@ uintptr_t GlX11Backend::window() const { return impl_->windowId.load(); }
 bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
     Impl& m = *impl_;
     if (!m.take(m.sharedEyes, m.workEyes)) return false;
-    m.upload(0, m.workEyes);
-    id = m.workEyes.id;
-    layout = m.workEyes.layout;
+    const Captured& c = m.workEyes;
+    m.ensureStaging(0, c.area.w, c.area.h);
+    m.put(0, 0, 0, c.area.w, c.area.h, c.pixels.data(), c.stride);
+    m.stagedArea[0] = c.area;
+    id = c.id;
+    layout = c.layout;
     return true;
 }
 
 bool GlX11Backend::takePanel(Layout& layout) {
     Impl& m = *impl_;
     if (!m.take(m.sharedPanel, m.workPanel)) return false;
-    m.upload(1, m.workPanel);
-    layout = m.workPanel.layout;
-    layout.panel = m.workPanel.area;
+    const Captured& c = m.workPanel;
+    m.ensureStaging(1, c.area.w, c.area.h);
+    for (const Tile& t : c.tiles)
+        if (!t.rect.empty()) m.put(1, t.rect.x - c.area.x, t.rect.y - c.area.y, t.rect.w, t.rect.h, t.pixels.data(), t.stride);
+    m.stagedArea[1] = c.area;
+    layout = c.layout;
+    layout.panel = c.area;
     return true;
 }
 

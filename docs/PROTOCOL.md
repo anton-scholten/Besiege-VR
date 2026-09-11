@@ -20,14 +20,16 @@ GET http://127.0.0.1:47811/frame?v=1&w=W&h=H&l=x,y,w,h&r=x,y,w,h&p=x,y,w,h&s=x,y
 ```
 
 The query is the mod's current **layout**, in window pixels, top-left origin:
-`w`,`h` window size; `l`,`r` left and right eye; `p` UI panel; `s` stamp origin,
-cell size and bit count (always 64).
+`w`,`h` window size; `l`,`r` left and right eye; `p` the region holding the menu tiles
+(what the helper captures besides the eyes); `s` stamp origin, cell size and bit count
+(always 64).
 
 Optional parameters, all about Besiege's menus:
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `n` | `Name,x,y,w,h,v;Name,x,y,w,h,v;…` | The menus found inside the panel, in drawing order (last on top). `v` = 1: by default pin it to the view. Names are `[A-Za-z0-9_]`, stable across frames. |
+| `m` | `x,y` | The window pixel the mod's picking cameras aim through; the helper parks the mouse there to point into the world. |
+| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window beside and below the eyes at up to full size — what to capture. Names are `[A-Za-z0-9_]`, stable across frames. (Protocol v1 sent only the first five; the tile was the same rectangle.) |
 | `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
 | `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
 | `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
@@ -57,6 +59,14 @@ Response `200`, `application/octet-stream`, 112 bytes, little-endian:
 | 20 | f32 | display refresh, Hz |
 | 24 | 44 bytes | left eye |
 | 68 | 44 bytes | right eye |
+
+| 112 | 28 bytes | aim pose, if flags bit 1: position (3 × f32), orientation (4 × f32) |
+
+Flags bit 1 means a controller points into the world, not at a menu. The aim pose is in
+the same space, and predicted for the same moment, as the eyes. The mod then aims its
+picking cameras down that ray through the pixel it sent as `m`, and the helper keeps
+the mouse on that pixel (see `VrPointer`). A 112-byte answer is an older helper with no
+pointer.
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR

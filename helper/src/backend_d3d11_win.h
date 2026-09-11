@@ -18,7 +18,7 @@ public:
     const XrBaseInStructure* binding() const override;
     std::vector<int64_t> formats() const override;
     bool images(XrSwapchain swapchain, std::vector<uint64_t>& out) override;
-    void startCapture(HttpServer& http, const std::string& windowMatch) override;
+    void startCapture(HttpServer& http, const std::string& windowMatch, bool menus = true) override;
     void stopCapture() override;
     uintptr_t window() const override;
     bool takeEyes(uint32_t& id, Layout& layout) override;

@@ -28,6 +28,7 @@ struct PaneTarget {
 };
 
 struct ControllerResult {
+    int worldHand = -1;   // 0 left, 1 right: that hand's ray is on no menu and points into the world
     bool cursor = false;  // a ray is on a menu: draw the dot at cursorPose
     XrPosef cursorPose{{0, 0, 0, 1}, {0, 0, 0}};
     std::vector<std::pair<std::string, XrPosef>> moves;  // menus dragged to a new pose
@@ -44,8 +45,12 @@ public:
     void shutdown();
 
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.
+    // `pointerX/Y`: the window pixel the mod aims its picking cameras through; -1 when it can't.
     void update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
-                uintptr_t window, bool focused, bool arrange, ControllerResult& out);
+                uintptr_t window, bool focused, bool arrange, int pointerX, int pointerY, ControllerResult& out);
+
+    // A hand's aim pose at another time, e.g. the time the eyes are predicted for.
+    bool aim(int hand, XrTime time, XrSpace space, XrPosef& pose);
 
 private:
     struct Impl;

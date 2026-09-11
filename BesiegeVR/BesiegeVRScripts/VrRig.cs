@@ -5,14 +5,18 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Owns the VR frame. Each frame: poll the helper for eye poses, render both
-    /// eyes through the game's own camera stack, and have the compositor draw eyes,
-    /// pose stamp and UI panel into the window for the helper to capture (VrLayout).
+    /// Owns the VR frame. Each frame: poll the helper for poses, render both eyes through the
+    /// game's own camera stack, render the game's interface into a full-size texture, and have
+    /// the compositor paint the window with the eyes, the pose stamp and each menu packed into
+    /// the space left over (VrLayout, VrAtlas), for the helper to capture.
     ///
-    /// Eyes render at end of frame, after the game has placed its cameras, by posing
-    /// each game camera at the eye and calling Render into a texture; the cameras
-    /// are put back at once, so the game never sees the change. The compositor
-    /// shows them during the next frame, stamped with the pose they were rendered at.
+    /// Eyes and interface render at end of frame, after the game has placed its cameras, by
+    /// pointing each camera at a texture and calling Render; the cameras are put back at once,
+    /// so the game never sees the change. The compositor shows them during the next frame, the
+    /// eyes stamped with the pose they were rendered at.
+    ///
+    /// The interface keeps rendering to the whole window as well, underneath: Unity sends
+    /// legacy mouse events (Besiege's mesh menus) only through cameras rendering to the screen.
     /// </summary>
     public class VrRig : MonoBehaviour
     {
@@ -20,19 +24,30 @@ namespace BesiegeVR
 
         public VrLink Link;
         public bool Active { get { return active; } }
-        public Rect PanelRect { get { return layout.Panel; } }
 
         VrPanel panel;
         VrStamp stamp;
         VrLayout layout;
         VrArrange arrange;
+        readonly VrPointer pointer = new VrPointer();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
         readonly RenderTexture[] eyeTextures = new RenderTexture[2];
         readonly Rect[] eyeRects = new Rect[2];
+        RenderTexture uiTexture;
+        bool haveUi;
+        int uiFrame;
+
+        // `vr stats`: CPU milliseconds per part, averaged since the last call.
+        readonly System.Diagnostics.Stopwatch timer = new System.Diagnostics.Stopwatch();
+        double eyesMs, uiMs, detectMs, frameSeconds;
+        int statFrames, uiRenders;
+        readonly Dictionary<string, int> paneFrames = new Dictionary<string, int>();
+        readonly List<string> paneNames = new List<string>();
         uint renderedPoseId;
         bool haveEyes;
         readonly List<Camera> stack = new List<Camera>();
+        readonly List<Camera> uiStack = new List<Camera>();
         readonly List<Vector3> savedPosition = new List<Vector3>();
         readonly List<Quaternion> savedRotation = new List<Quaternion>();
         readonly List<Rect> savedRect = new List<Rect>();
@@ -52,6 +67,12 @@ namespace BesiegeVR
         bool tableYawSet;
         float tableYaw;
 
+        // The world pointer's ray as last applied, for `vr pick`.
+        Vector3 aimOrigin;
+        Quaternion aimRotation = Quaternion.identity;
+
+        static readonly Rect Whole = new Rect(0f, 0f, 1f, 1f);
+
         /// <summary>Cameras this mod adds, which must never be posed, nested or rendered as eyes.</summary>
         public static bool IsOwnCamera(Camera c)
         {
@@ -64,8 +85,16 @@ namespace BesiegeVR
         /// </summary>
         public static bool IsEyeCamera(Camera c)
         {
-            return c.targetTexture == null && !c.orthographic && c.cullingMask != 0 && !IsOwnCamera(c)
+            // A camera the world pointer holds has mask 0 between frames but is still an eye camera.
+            bool draws = c.cullingMask != 0 || (Instance != null && Instance.pointer.Holds(c));
+            return c.targetTexture == null && !c.orthographic && draws && !IsOwnCamera(c)
                    && !VrSettings.IsExcluded(c.name);
+        }
+
+        /// <summary>Picking follows a controller: only with the flat game view hidden, which it replaces.</summary>
+        bool Pointing()
+        {
+            return active && !VrSettings.GameView && Link.PointerActive;
         }
 
         void Awake()
@@ -76,14 +105,45 @@ namespace BesiegeVR
             stamp = new VrStamp();
             layout = new VrLayout();
             arrange = new VrArrange();
+            Camera.onPreCull += QuietPreCull;
+            Camera.onPostRender += QuietPostRender;
             StartCoroutine(EndOfFrame());
+        }
+
+        // Interface cameras drawing to the window: everything they draw there is painted over
+        // by the compositor. Unity's legacy mouse events need them enabled, on the screen, with
+        // their own culling mask -- but only outside rendering. So cull nothing for the render
+        // itself and put the mask straight back. Renders into the interface texture are untouched.
+        readonly List<Camera> quieted = new List<Camera>();
+        readonly List<int> quietedMasks = new List<int>();
+
+        void QuietPreCull(Camera c)
+        {
+            if (!active || VrSettings.ScreenInterface || c.targetTexture != null || c.cullingMask == 0) return;
+            if (c == compositor || IsEyeCamera(c)) return;
+            if (VrSettings.GameView && !panel.IsOwn(c)) return;
+            quieted.Add(c);
+            quietedMasks.Add(c.cullingMask);
+            c.cullingMask = 0;
+        }
+
+        void QuietPostRender(Camera c)
+        {
+            int i = quieted.IndexOf(c);
+            if (i < 0) return;
+            c.cullingMask = quietedMasks[i];
+            quieted.RemoveAt(i);
+            quietedMasks.RemoveAt(i);
         }
 
         void OnDestroy()
         {
+            Camera.onPreCull -= QuietPreCull;
+            Camera.onPostRender -= QuietPostRender;
+            pointer.Release();
             arrange.SetActive(false);
             panel.Restore();
-            ReleaseEyes();
+            ReleaseTextures();
             stamp.Destroy();
             if (compositor != null) Destroy(compositor.gameObject);
             if (Instance == this) Instance = null;
@@ -92,12 +152,27 @@ namespace BesiegeVR
         void Update()
         {
             HandleKeys();
-            layout.Compute(Screen.width, Screen.height, Link.EyeAspect(), VrSettings.PanelFraction, VrSettings.EyeScale);
+            int recommended = Mathf.RoundToInt(Mathf.Max(Link.RecommendedWidth, Link.RecommendedHeight) * VrSettings.Supersample);
+            layout.Compute(Screen.width, Screen.height, Link.EyeAspect(), VrSettings.UiReserve, VrSettings.EyeScale, recommended);
             if (active)
             {
                 if (!haveOrigin) Recenter();
-                panel.Reconcile(layout.PanelViewport(), !VrSettings.GameView);
-                panes = VrPanes.Detect(layout.Panel, VrSettings.GameView);
+                timer.Reset();
+                timer.Start();
+                panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), VrSettings.GameView);
+                layout.PlacePointer(panes);
+                VrAtlas.Pack(panes, layout);
+                detectMs += timer.Elapsed.TotalMilliseconds;
+                frameSeconds += Time.unscaledDeltaTime;
+                statFrames++;
+                foreach (VrPane p in panes)
+                {
+                    int seen;
+                    paneFrames.TryGetValue(p.Name, out seen);
+                    if (seen == 0) paneNames.Add(p.Name);
+                    paneFrames[p.Name] = seen + 1;
+                }
+                panel.Reconcile(!VrSettings.GameView, Pointing(), layout.PointerViewport());
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
             }
             else
@@ -125,7 +200,20 @@ namespace BesiegeVR
                 if (!active) continue;
                 try
                 {
+                    // The helper takes menus about 30 times a second; drawing the whole
+                    // interface again at full size costs the GPU every time.
+                    timer.Reset();
+                    timer.Start();
                     RenderEyes();
+                    eyesMs += timer.Elapsed.TotalMilliseconds;
+                    if (!haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
+                    {
+                        timer.Reset();
+                        timer.Start();
+                        RenderUi();
+                        uiMs += timer.Elapsed.TotalMilliseconds;
+                        uiRenders++;
+                    }
                 }
                 catch (System.Exception e)
                 {
@@ -206,19 +294,21 @@ namespace BesiegeVR
                 // it usually has: without this the game freezes and the link times out.
                 runInBackgroundBefore = Application.runInBackground;
                 Application.runInBackground = true;
-                VrCommands.Dump();   // what the eyes and the panel have to work with, once per start
+                VrCommands.Dump();   // what the eyes and the menus have to work with, once per start
                 return;
             }
             Application.runInBackground = runInBackgroundBefore;
+            pointer.Release();
             arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
-            ReleaseEyes();
+            ReleaseTextures();
             VrLog.Info("VR stopped, game view restored");
         }
 
         void RenderEyes()
         {
+            pointer.Release();   // the eyes need the cameras' own masks and matrices
             CollectStack();
             if (stack.Count == 0)
             {
@@ -248,6 +338,16 @@ namespace BesiegeVR
             renderedPoseId = Link.PoseId;
             haveEyes = true;
 
+            // For the next frame's picking: the controller ray, mapped into the world the
+            // same way the eyes were.
+            if (Pointing())
+            {
+                Vector3 aimLocal = unturn * (Link.AimPos - originPosition);
+                aimOrigin = anchorPosition + anchorRotation * (aimLocal * scale);
+                aimRotation = anchorRotation * (unturn * Link.AimRot);
+                pointer.Apply(stack, aimOrigin, aimRotation);
+            }
+
             if (!loggedFirstFrame)
             {
                 string names = "";
@@ -260,42 +360,74 @@ namespace BesiegeVR
             }
         }
 
-        /// <summary>Called from the compositor camera's OnPostRender.</summary>
+        /// <summary>
+        /// The interface, again, into a texture the size of the window: every camera that draws
+        /// it -- not the eyes, not screen effects, not cameras painting a backdrop -- in depth
+        /// order. With the game view shown, the world goes in as well.
+        /// </summary>
+        void RenderUi()
+        {
+            if (uiTexture == null || uiTexture.width != Screen.width || uiTexture.height != Screen.height)
+            {
+                if (uiTexture != null)
+                {
+                    uiTexture.Release();
+                    Destroy(uiTexture);
+                }
+                uiTexture = new RenderTexture(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+                uiTexture.name = "BesiegeVR interface";
+                uiTexture.Create();
+            }
+
+            uiStack.Clear();
+            foreach (Camera c in Camera.allCameras)
+            {
+                if (c.targetTexture != null || c == compositor) continue;
+                if (IsEyeCamera(c))
+                {
+                    if (VrSettings.GameView) uiStack.Add(c);
+                    continue;
+                }
+                bool backdrop = c.clearFlags == CameraClearFlags.SolidColor || c.clearFlags == CameraClearFlags.Skybox;
+                if (!panel.IsOwn(c) && (c.cullingMask == 0 || (backdrop && !VrSettings.GameView))) continue;
+                uiStack.Add(c);
+            }
+            uiStack.Sort(CompareDepth);
+            foreach (Camera c in uiStack)
+            {
+                c.targetTexture = uiTexture;
+                c.Render();
+                c.targetTexture = null;
+            }
+            haveUi = true;
+        }
+
+        /// <summary>Called from the compositor camera's OnPostRender: paints the whole window.</summary>
         public void Composite()
         {
             if (!active || !haveEyes) return;
             GL.PushMatrix();
             GL.LoadPixelMatrix();
-            ClearOutsidePanel();
-            DrawOpaque(FromTop(eyeRects[0]), eyeTextures[0]);
-            DrawOpaque(FromTop(eyeRects[1]), eyeTextures[1]);
+            DrawOpaque(FromTop(new Rect(0f, 0f, Screen.width, Screen.height)), Texture2D.blackTexture, Whole);
+            DrawOpaque(FromTop(eyeRects[0]), eyeTextures[0], Whole);
+            DrawOpaque(FromTop(eyeRects[1]), eyeTextures[1], Whole);
+            if (haveUi)
+            {
+                foreach (VrPane p in panes)
+                    if (p.Atlas.width > 0f) DrawOpaque(FromTop(p.Atlas), uiTexture, TextureRect(p.Rect));
+            }
             stamp.Draw(FromTop(layout.Stamp), renderedPoseId);
             GL.PopMatrix();
         }
 
         /// <summary>
-        /// Nothing else draws outside the panel once the game's cameras are nested
-        /// into it, so the window keeps whatever it last showed there -- the full-size
-        /// HUD from before VR, old eye sizes. Black it out.
+        /// DrawTexture's default material alpha-blends, and a camera texture's alpha is whatever
+        /// the cameras left there (deferred lighting leaves it partial), so stale window content
+        /// shows through. Hidden/BlitCopy writes colour as is; it is on the player's always-included
+        /// shader list. It samples the texture the other way up from DrawTexture's own material,
+        /// hence the flipped rect.
         /// </summary>
-        void ClearOutsidePanel()
-        {
-            float w = Screen.width, h = Screen.height;
-            Rect p = layout.Panel;
-            Texture black = Texture2D.blackTexture;
-            DrawOpaque(FromTop(new Rect(0f, 0f, w, p.y)), black);
-            DrawOpaque(FromTop(new Rect(p.xMax, p.y, w - p.xMax, h - p.y)), black);
-            DrawOpaque(FromTop(new Rect(0f, p.yMax, p.xMax, h - p.yMax)), black);
-        }
-
-        /// <summary>
-        /// DrawTexture's default material alpha-blends, and an eye texture's alpha is
-        /// whatever the cameras left there (deferred lighting leaves it partial), so
-        /// stale window content shows through. Hidden/BlitCopy writes colour as is;
-        /// it is on the player's always-included shader list. It samples the texture
-        /// the other way up from DrawTexture's own material, hence the flipped rect.
-        /// </summary>
-        void DrawOpaque(Rect rect, Texture texture)
+        void DrawOpaque(Rect rect, Texture texture, Rect source)
         {
             if (opaque == null && !warnedNoOpaque)
             {
@@ -304,13 +436,70 @@ namespace BesiegeVR
                 else VrLog.Warn("Hidden/BlitCopy not found; eyes may show old window content through them");
                 warnedNoOpaque = true;
             }
-            if (opaque != null) Graphics.DrawTexture(new Rect(rect.x, rect.yMax, rect.width, -rect.height), texture, opaque);
-            else Graphics.DrawTexture(rect, texture);
+            if (opaque != null)
+                Graphics.DrawTexture(new Rect(rect.x, rect.yMax, rect.width, -rect.height), texture, source, 0, 0, 0, 0, opaque);
+            else
+                Graphics.DrawTexture(rect, texture, source, 0, 0, 0, 0);
         }
 
         static Rect FromTop(Rect r)
         {
             return new Rect(r.x, Screen.height - r.y - r.height, r.width, r.height);
+        }
+
+        /// <summary>A window rectangle (top-left) as texture coordinates of a window-sized texture.</summary>
+        static Rect TextureRect(Rect r)
+        {
+            return new Rect(r.x / Screen.width, (Screen.height - r.y - r.height) / Screen.height,
+                            r.width / Screen.width, r.height / Screen.height);
+        }
+
+        /// <summary>
+        /// `vr pick`: the ray the game itself would pick with right now, beside the ray the
+        /// pointer meant, and what it hits. Proves ScreenPointToRay follows the controller.
+        /// </summary>
+        public void LogPick()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+            {
+                VrLog.Info("pick: no main camera");
+                return;
+            }
+            Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+            RaycastHit hit;
+            string hits = Physics.Raycast(ray, out hit) ? hit.collider.name + " at " + hit.distance.ToString("F2") : "nothing";
+            Vector3 aimDirection = aimRotation * Vector3.forward;
+            VrLog.Info("pick: pointer " + (Pointing() ? "on" : "off") + ", mouse " + V(Input.mousePosition)
+                       + ", game ray " + V(ray.origin) + " -> " + V(ray.direction)
+                       + ", aim " + V(aimOrigin) + " -> " + V(aimDirection)
+                       + ", angle " + Vector3.Angle(ray.direction, aimDirection).ToString("F2") + " deg, hits " + hits
+                       + ", menus at " + VrAtlas.Scale.ToString("F2") + " of full size");
+        }
+
+        /// <summary>`vr stats`: where the frame goes, since the last call.</summary>
+        public void LogStats()
+        {
+            int n = Mathf.Max(statFrames, 1);
+            VrLog.Info("stats over " + statFrames + " frames: " + (n / Mathf.Max((float)frameSeconds, 1e-3f)).ToString("F0") + " fps"
+                       + ", menus " + (detectMs / n).ToString("F2") + " ms, eyes " + (eyesMs / n).ToString("F2") + " ms"
+                       + ", interface " + (uiMs / Mathf.Max(uiRenders, 1)).ToString("F2") + " ms x " + uiRenders
+                       + ", eyes " + (int)layout.LeftEye.width + " px, " + panes.Count + " menus at "
+                       + VrAtlas.Scale.ToString("F2") + ", uirate " + VrSettings.UiRate + ", effects "
+                       + (VrSettings.HideEffects ? "hidden" : "shown") + ", screen interface "
+                       + (VrSettings.ScreenInterface ? "on" : "off"));
+            string seen = "";
+            foreach (string name in paneNames) seen += " " + name + "=" + paneFrames[name];
+            VrLog.Info("stats menus seen (frames):" + (seen.Length > 0 ? seen : " none"));
+            eyesMs = uiMs = detectMs = frameSeconds = 0;
+            statFrames = uiRenders = 0;
+            paneFrames.Clear();
+            paneNames.Clear();
+        }
+
+        static string V(Vector3 v)
+        {
+            return "(" + v.x.ToString("F3") + ", " + v.y.ToString("F3") + ", " + v.z.ToString("F3") + ")";
         }
 
         /// <summary>
@@ -387,7 +576,7 @@ namespace BesiegeVR
                 c.transform.position = position;
                 c.transform.rotation = rotation;
                 c.targetTexture = target;
-                c.rect = new Rect(0f, 0f, 1f, 1f);
+                c.rect = Whole;
                 c.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], c.nearClipPlane, c.farClipPlane);
                 c.Render();
             }
@@ -421,15 +610,22 @@ namespace BesiegeVR
             return rt;
         }
 
-        void ReleaseEyes()
+        void ReleaseTextures()
         {
             haveEyes = false;
+            haveUi = false;
             for (int e = 0; e < 2; e++)
             {
                 if (eyeTextures[e] == null) continue;
                 eyeTextures[e].Release();
                 Destroy(eyeTextures[e]);
                 eyeTextures[e] = null;
+            }
+            if (uiTexture != null)
+            {
+                uiTexture.Release();
+                Destroy(uiTexture);
+                uiTexture = null;
             }
         }
     }

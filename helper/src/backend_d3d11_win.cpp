@@ -298,7 +298,7 @@ bool D3D11Backend::images(XrSwapchain swapchain, std::vector<uint64_t>& out) {
     return true;
 }
 
-void D3D11Backend::startCapture(HttpServer& http, const std::string& windowMatch) {
+void D3D11Backend::startCapture(HttpServer& http, const std::string& windowMatch, bool) {
     impl_->http = &http;
     // The window is matched by title: Unity's is exactly the product name.
     std::wstring title(windowMatch.begin(), windowMatch.end());

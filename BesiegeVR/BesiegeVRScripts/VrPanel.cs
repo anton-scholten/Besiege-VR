@@ -4,18 +4,20 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Squeezes the game's interface into the layout's panel, so the eyes get the rest of
-    /// the window and the mouse still works on it:
+    /// Readies the game's cameras and canvases for VR, and puts them back after:
     ///
-    /// - every game camera's viewport is nested inside the panel -- except, with the game
-    ///   view hidden, the eye cameras, whose viewport collapses to nothing (they still
-    ///   render the eyes; see VrRig.RenderEye) while a camera of ours clears the panel;
-    /// - every Screen Space - Overlay canvas becomes Screen Space - Camera on a camera of
-    ///   ours with the panel as viewport (an overlay canvas always covers the whole
-    ///   window and cannot be moved).
+    /// - with the flat game view hidden, the eye cameras' viewport collapses to nothing
+    ///   (they still render the eyes, see VrRig.RenderEye) -- or, while a controller points
+    ///   into the world, to the pointer's square (VrPointer) -- and a camera of ours clears
+    ///   the window under the interface;
+    /// - every Screen Space - Overlay canvas becomes Screen Space - Camera on a full-screen
+    ///   camera of ours, so the interface can also be rendered into a texture (an overlay
+    ///   canvas draws straight to the window and nowhere else).
     ///
-    /// Reconciled every frame, because cameras and canvases come and go with scenes,
-    /// and all of it is put back when VR stops.
+    /// Every other camera keeps its viewport: Unity sends legacy mouse events -- Besiege's
+    /// mesh menus -- only through cameras rendering to the screen, over their viewport.
+    ///
+    /// Reconciled every frame, because cameras and canvases come and go with scenes.
     /// </summary>
     public class VrPanel
     {
@@ -28,6 +30,7 @@ namespace BesiegeVR
 
         const int UiLayer = 5;
         static readonly Rect Nothing = new Rect(0f, 0f, 0f, 0f);
+        static readonly Rect Whole = new Rect(0f, 0f, 1f, 1f);
 
         // Lookups plus plain lists to walk: Besiege's compiler dies with an internal
         // error on `foreach` over Dictionary.Values.
@@ -44,16 +47,21 @@ namespace BesiegeVR
             return camera != null && (camera == uiCamera || camera == clearCamera);
         }
 
-        public void Reconcile(Rect viewport, bool hideWorld)
+        /// <param name="pointing">A controller points into the world: with the world hidden, eye
+        /// cameras take `pointerViewport` instead of nothing, for VrPointer.</param>
+        public void Reconcile(bool hideWorld, bool pointing, Rect pointerViewport)
         {
             EnsureCameras();
-            uiCamera.rect = viewport;
-            clearCamera.rect = viewport;
             clearCamera.enabled = hideWorld;
 
             foreach (Camera c in Camera.allCameras)
             {
                 if (c.targetTexture != null || VrRig.IsOwnCamera(c)) continue;
+                bool eye = VrRig.IsEyeCamera(c);
+                // A mask-0 camera only runs a screen effect over what is already there, and
+                // everything on screen is painted over: collapse it rather than pay for it.
+                bool effect = !eye && c.cullingMask == 0 && VrSettings.HideEffects;
+                if (!eye && !effect) continue;
                 int id = c.GetInstanceID();
                 CameraEntry entry;
                 if (!cameras.TryGetValue(id, out entry))
@@ -68,7 +76,8 @@ namespace BesiegeVR
                 {
                     entry.Original = c.rect;   // the game moved it since
                 }
-                entry.Applied = hideWorld && VrRig.IsEyeCamera(c) ? Nothing : Nest(viewport, entry.Original);
+                if (effect) entry.Applied = Nothing;
+                else entry.Applied = !hideWorld ? entry.Original : pointing ? pointerViewport : Nothing;
                 if (!Same(c.rect, entry.Applied)) c.rect = entry.Applied;
             }
 
@@ -133,11 +142,12 @@ namespace BesiegeVR
                 uiCamera.nearClipPlane = 0.3f;
                 uiCamera.farClipPlane = 1000f;
                 uiCamera.useOcclusionCulling = false;
+                uiCamera.rect = Whole;
             }
             if (clearCamera == null)
             {
-                // Paints the panel black before the interface, when no world is drawn under it.
-                GameObject go = new GameObject("BesiegeVR Panel Clear");
+                // Black under the interface when no world is drawn there.
+                GameObject go = new GameObject("BesiegeVR Clear");
                 Object.DontDestroyOnLoad(go);
                 go.transform.position = new Vector3(0f, -25000f, 0f);
                 clearCamera = go.AddComponent<Camera>();
@@ -147,14 +157,9 @@ namespace BesiegeVR
                 clearCamera.depth = -1000f;
                 clearCamera.orthographic = true;
                 clearCamera.useOcclusionCulling = false;
+                clearCamera.rect = Whole;
             }
             uiCamera.enabled = true;
-        }
-
-        static Rect Nest(Rect outer, Rect inner)
-        {
-            return new Rect(outer.x + inner.x * outer.width, outer.y + inner.y * outer.height,
-                            inner.width * outer.width, inner.height * outer.height);
         }
 
         static bool Same(Rect a, Rect b)

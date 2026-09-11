@@ -17,7 +17,8 @@ namespace BesiegeVR
             go.AddComponent<VrRig>();
 
             Modding.ModConsole.RegisterCommand("vr", VrCommands.Run,
-                "Besiege VR. vr [status | on | off | recenter | mode follow|table | scale <n> | port <n> | dump]");
+                "Besiege VR. vr [status | on | off | recenter | mode follow|table | scale <n> | port <n> | dump | pick"
+                + " | stats | eyescale <n> | reserve <n> | uirate <n> | effects on|off | screenui on|off]");
             VrLog.Info("loaded; waiting for the helper on port " + VrSettings.Port);
         }
 

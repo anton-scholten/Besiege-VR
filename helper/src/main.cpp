@@ -47,6 +47,8 @@ void usage() {
             "  --panel-width M     UI panel width, metres (default 1.0)\n"
             "  --panel-tilt DEG    UI panel tilt (default 20)\n"
             "  --no-controllers    don't let tracked controllers move the mouse or press keys\n"
+            "  --test-pointer      no controllers: point into the world where you look (testing)\n"
+            "  --no-menus          capture the eyes only (measuring)\n"
             "  --verbose           print timing every 5 seconds\n"
 #ifndef _WIN32
             "  --no-xr             no headset: serve a synthetic swaying head, check the game's\n"
@@ -156,6 +158,8 @@ int main(int argc, char** argv) {
         else if (a == "--snapshot" && hasValue) snapshot = argv[++i];
         else if (a == "--verbose") options.verbose = true;
         else if (a == "--no-controllers") options.controllers = false;
+        else if (a == "--test-pointer") options.testPointer = true;
+        else if (a == "--no-menus") options.menus = false;
         else if (a == "--no-xr") synthetic = true;
         else {
             usage();

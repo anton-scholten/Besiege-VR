@@ -14,7 +14,9 @@ namespace BesiegeVR
     {
         public const uint Magic = 0x31525642u;   // "BVR1", little-endian
         public const int Size = 112;
+        public const int SizeWithPointer = 140;
         public const uint FlagTracking = 1u;
+        public const uint FlagPointer = 2u;
 
         public bool Connected;
         public bool TrackingValid;
@@ -30,6 +32,11 @@ namespace BesiegeVR
 
         /// <summary>Per eye: tangents of the left, right, up and down half-angles.</summary>
         public readonly float[][] EyeTan = { new float[] { -1f, 1f, 1f, -1f }, new float[] { -1f, 1f, 1f, -1f } };
+
+        /// <summary>A controller points into the world, along this ray (tracking space, same time as the eyes).</summary>
+        public bool PointerActive;
+        public Vector3 AimPos;
+        public Quaternion AimRot = Quaternion.identity;
 
         UnityWebRequest request;
         float requestStart;
@@ -114,6 +121,12 @@ namespace BesiegeVR
                 for (int k = 0; k < 4; k++)
                     EyeTan[e][k] = Mathf.Tan(F32(d, o + 28 + 4 * k));
             }
+            PointerActive = (Flags & FlagPointer) != 0 && d.Length >= SizeWithPointer;
+            if (PointerActive)
+            {
+                AimPos = VrMath.XrToUnity(F32(d, 112), F32(d, 116), F32(d, 120));
+                AimRot = VrMath.XrToUnity(F32(d, 124), F32(d, 128), F32(d, 132), F32(d, 136));
+            }
             return true;
         }
 
@@ -156,6 +169,12 @@ namespace BesiegeVR
             m.m23 = -2f * far * near / (far - near);
             m.m32 = -1f;
             return m;
+        }
+
+        /// <summary>Unity's worldToCameraMatrix for a camera at this pose: camera space looks down -Z.</summary>
+        public static Matrix4x4 View(Vector3 position, Quaternion rotation)
+        {
+            return Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.TRS(position, rotation, Vector3.one).inverse;
         }
 
         /// <summary>Heading in degrees, ignoring pitch and roll.</summary>

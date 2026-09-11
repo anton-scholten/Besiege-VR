@@ -32,6 +32,7 @@ constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
+constexpr float kLaserLength = 1.0f;     // metres of visible ray from a hand pointing into the world
 
 using Clock = std::chrono::steady_clock;
 
@@ -59,7 +60,8 @@ struct PaneState {
 
 struct PaneLive {
     Swapchain swapchain;
-    Rect rect;           // what was copied into it
+    Rect rect;           // its place in the game's full-size interface, for input and size
+    Rect atlas;          // the window tile that was copied into the swapchain
     bool ready = false;
     uint64_t lastSeen = 0;
 };
@@ -119,7 +121,7 @@ struct XrHelper::Impl {
     // Menus
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};
     bool headValid = false;
-    Rect panelArea;
+    Rect screen;                   // the game's full-size interface: the window, from the last layout
     std::vector<Pane> shownPanes;  // the menus in the last captured panel, drawing order
     std::map<std::string, PaneLive> live;
     std::map<std::string, PaneState> states;
@@ -360,9 +362,9 @@ struct XrHelper::Impl {
     // --- menus ----------------------------------------------------------------
 
     float metresPerPixel() const {
-        // The whole interface, at scale 1, is 1.4 panel-widths of a metre: about the
-        // field of view a monitor fills at arm's length.
-        return 1.4f * opt.panelWidth / float(std::max(panelArea.w, 1));
+        // The whole interface, at scale 1, is 1.4 metres wide: about the field of view a
+        // monitor fills at arm's length.
+        return 1.4f * opt.panelWidth / float(std::max(screen.w, 1));
     }
 
     static XrPosef viewPose(const PaneState& s) {
@@ -388,8 +390,8 @@ struct XrHelper::Impl {
     PaneState defaultState(const Pane& p) const {
         PaneState s;
         s.view = p.viewPinned;
-        float fx = (float(p.rect.x - panelArea.x) + p.rect.w * 0.5f) / float(std::max(panelArea.w, 1)) - 0.5f;
-        float fy = 0.5f - (float(p.rect.y - panelArea.y) + p.rect.h * 0.5f) / float(std::max(panelArea.h, 1));
+        float fx = (float(p.rect.x - screen.x) + p.rect.w * 0.5f) / float(std::max(screen.w, 1)) - 0.5f;
+        float fy = 0.5f - (float(p.rect.y - screen.y) + p.rect.h * 0.5f) / float(std::max(screen.h, 1));
         s.yaw = fx * 70.0f * kPi / 180.0f;
         s.pitch = fy * 45.0f * kPi / 180.0f;
         s.dist = opt.panelDistance;
@@ -499,28 +501,30 @@ struct XrHelper::Impl {
 
         Layout panelLayout;
         if (!backend.takePanel(panelLayout)) return;
-        panelArea = panelLayout.panel;
+        screen = Rect{0, 0, panelLayout.winW, panelLayout.winH};
         bool reported = !panelLayout.panes.empty();
         shownPanes.clear();
         for (const Pane& p : panelLayout.panes)
             if (!p.hidden) shownPanes.push_back(p);
-        if (!reported) {  // a mod that reports no menus: the whole panel is one
+        if (!reported && !panelLayout.panel.empty()) {  // a mod that reports no menus: the whole panel is one
             Pane whole;
             whole.name = "Panel";
-            whole.rect = panelArea;
+            whole.rect = whole.atlas = panelLayout.panel;
+            screen = panelLayout.panel;
             shownPanes.push_back(whole);
         }
         for (const Pane& p : shownPanes) {
             PaneLive& pane = live[p.name];
             Swapchain& sc = pane.swapchain;
-            if (sc.handle == XR_NULL_HANDLE || sc.w < p.rect.w || sc.h < p.rect.h) {
-                int w = (p.rect.w + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
-                int h = (p.rect.h + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
+            if (sc.handle == XR_NULL_HANDLE || sc.w < p.atlas.w || sc.h < p.atlas.h) {
+                int w = (p.atlas.w + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
+                int h = (p.atlas.h + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
                 pane.ready = false;
                 if (!ensureSwapchain(sc, w, h)) continue;
             }
-            pane.ready = fill(sc, [&](uint64_t image) { backend.copyPanel(p.rect, image, sc.w, sc.h); });
+            pane.ready = fill(sc, [&](uint64_t image) { backend.copyPanel(p.atlas, image, sc.w, sc.h); });
             pane.rect = p.rect;
+            pane.atlas = p.atlas;
             pane.lastSeen = frameCount;
             if (headValid && states.find(p.name) == states.end()) states[p.name] = defaultState(p);
         }
@@ -588,13 +592,14 @@ struct XrHelper::Impl {
         lastRequests = requests;
     }
 
-    void submit(const XrFrameState& frame, const std::vector<PaneTarget>& panes, bool drawCursor, const XrPosef& cursorPose) {
+    void submit(const XrFrameState& frame, const std::vector<PaneTarget>& panes, bool drawCursor, const XrPosef& cursorPose,
+                bool drawLaser, const XrPosef& laserPose) {
         std::vector<XrCompositionLayerBaseHeader*> layers;
         XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         std::vector<XrCompositionLayerQuad> quads;
-        quads.reserve(panes.size() + 1);
+        quads.reserve(panes.size() + 2);
 
         if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
             for (int e = 0; e < 2; e++) {
@@ -623,7 +628,7 @@ struct XrHelper::Impl {
                     q.subImage.swapchain = pane.swapchain.handle;
                     q.subImage.imageRect = backend.fillsWholeImage()
                                                ? XrRect2Di{{0, 0}, {pane.swapchain.w, pane.swapchain.h}}
-                                               : XrRect2Di{{0, 0}, {pane.rect.w, pane.rect.h}};
+                                               : XrRect2Di{{0, 0}, {pane.atlas.w, pane.atlas.h}};
                     // View-pinned menus are submitted in VIEW space, so the runtime keeps
                     // them locked to the head without a frame of lag.
                     q.space = s.view ? view : local;
@@ -632,6 +637,17 @@ struct XrHelper::Impl {
                     quads.push_back(q);
                     layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
                 }
+            }
+            if (drawLaser && cursor.released) {
+                XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = local;
+                q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                q.subImage.swapchain = cursor.handle;
+                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.pose = laserPose;
+                q.size = {0.003f, kLaserLength};
+                quads.push_back(q);
+                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
             }
             if (drawCursor && cursor.released) {
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -654,13 +670,16 @@ struct XrHelper::Impl {
         check(xrEndFrame(session, &end), "xrEndFrame");
     }
 
-    void frame(HttpServer& http, const XrFrameState& frame) {
+    // `eyeTime`: when the pose just predicted for the game will be seen; the world pointer
+    // is located for the same moment, so the ray matches the picture it picks in.
+    void frame(HttpServer& http, const XrFrameState& frame, const PoseRecord& record, bool tracking, XrTime eyeTime) {
         frameCount++;
         locateHead(frame.predictedDisplayTime);
         if (frame.shouldRender) uploadPending();
         forgetOldPanes();
 
-        bool nowArranging = http.layout().arrange;
+        Layout latest = http.layout();
+        bool nowArranging = latest.arrange;
         if (nowArranging != arrange) {
             arrange = nowArranging;
             if (!arrange && statesDirty) saveStates();
@@ -670,7 +689,33 @@ struct XrHelper::Impl {
         std::vector<PaneTarget> panes = targets();
         ControllerResult result;
         if (haveControllers)
-            controllers.update(frame.predictedDisplayTime, local, panes, head, backend.window(), focused, arrange, result);
+            controllers.update(frame.predictedDisplayTime, local, panes, head, backend.window(), focused, arrange,
+                               latest.pointerX, latest.pointerY, result);
+
+        // The pose for the game, with the world pointer when there is one.
+        WirePose aimWire;
+        bool pointing = false;
+        XrPosef aimPose;
+        if (result.worldHand >= 0 && controllers.aim(result.worldHand, eyeTime, local, aimPose)) {
+            pointing = true;
+        } else if (opt.testPointer && !arrange && latest.pointerX >= 0 && !result.cursor) {
+            XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+            if (XR_SUCCEEDED(xrLocateSpace(view, local, eyeTime, &loc)) &&
+                (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                aimPose = loc.pose;
+                pointing = true;
+                int x = 0, y = 0;
+                if (input && canClick && (!input->pointer(backend.window(), x, y) || x != latest.pointerX || y != latest.pointerY))
+                    input->moveTo(backend.window(), latest.pointerX, latest.pointerY);
+            }
+        }
+        if (pointing) {
+            aimWire.pos[0] = aimPose.position.x, aimWire.pos[1] = aimPose.position.y, aimWire.pos[2] = aimPose.position.z;
+            aimWire.ori[0] = aimPose.orientation.x, aimWire.ori[1] = aimPose.orientation.y;
+            aimWire.ori[2] = aimPose.orientation.z, aimWire.ori[3] = aimPose.orientation.w;
+        }
+        float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
+        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr);
         for (const auto& move : result.moves) {
             auto it = states.find(move.first);
             if (it == states.end()) continue;
@@ -694,7 +739,25 @@ struct XrHelper::Impl {
 
         XrPosef cursorPose = result.cursorPose;
         bool drawCursor = gameAlive && (result.cursor || mouseCursor(panes, cursorPose));
-        submit(frame, panes, drawCursor, cursorPose);
+
+        // A laser along a controller pointing into the world: a thin strip from the hand,
+        // turned about its own length to face the head.
+        bool drawLaser = false;
+        XrPosef laserPose;
+        XrPosef handPose;
+        if (gameAlive && result.worldHand >= 0 &&
+            controllers.aim(result.worldHand, frame.predictedDisplayTime, local, handPose)) {
+            V3 along = rotate(handPose.orientation, {0, 0, -1});
+            V3 origin = of(handPose.position);
+            V3 toHead = sub(of(head.position), origin);
+            V3 facingHead = normalize(sub(toHead, mul(along, dot(toHead, along))));
+            if (length(facingHead) < 0.5f) facingHead = normalize(cross(along, {1, 0, 0}));
+            V3 across = cross(along, facingHead);
+            laserPose.orientation = fromBasis(across, along, facingHead);
+            laserPose.position = xr(add(origin, mul(along, kLaserLength / 2)));
+            drawLaser = true;
+        }
+        submit(frame, panes, drawCursor, cursorPose, drawLaser, laserPose);
 
         if (statesDirty && std::chrono::duration<double>(Clock::now() - lastSave).count() > 2.0) saveStates();
     }
@@ -722,7 +785,7 @@ bool XrHelper::init(const XrOptions& options) {
 
 void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
     Impl& m = *impl_;
-    m.backend.startCapture(http, m.opt.windowMatch);
+    m.backend.startCapture(http, m.opt.windowMatch, m.opt.menus);
 
     while (!quit && !m.exitRequested) {
         m.pollEvents();
@@ -744,10 +807,7 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
         record.id = ++m.nextId;
         bool tracking = m.locate(frame.predictedDisplayTime + extra, record);
         m.ring[record.id % kRing] = record;
-        float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
-        http.publish(record, tracking, m.recW, m.recH, hz);
-
-        m.frame(http, frame);
+        m.frame(http, frame, record, tracking, frame.predictedDisplayTime + extra);
         m.xrFrames++;
         if (m.opt.verbose) m.report(http);
     }

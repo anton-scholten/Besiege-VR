@@ -9,8 +9,9 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 112;
+inline constexpr size_t kPayloadSize = 140;
 inline constexpr uint32_t kFlagTracking = 1;
+inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -33,7 +34,8 @@ inline Rect unite(const Rect& a, const Rect& b) {
 // One of Besiege's menus, as the mod found it inside the panel.
 struct Pane {
     std::string name;
-    Rect rect;
+    Rect rect;                // in the game's full-size interface: where input goes
+    Rect atlas;               // its tile in the window: what to capture (== rect from an older mod)
     bool viewPinned = false;  // the mod's default: bars along the top or bottom edge
     bool hidden = false;      // set by the capture: nothing of its own is drawn (see backend)
 };
@@ -45,6 +47,7 @@ struct Layout {
     int stampX = 0, stampY = 0, cell = 8, bits = 64;
     std::vector<Pane> panes;  // in drawing order, last on top
     bool arrange = false;     // arrange mode: menus are being moved, not used
+    int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
 
     bool valid() const { return winW > 0 && winH > 0 && !left.empty() && !right.empty() && cell > 0 && bits == 64; }
     Rect stamp() const { return Rect{stampX, stampY, cell * bits, cell}; }
@@ -69,6 +72,12 @@ struct EyeView {
 struct PoseRecord {
     uint32_t id = 0;
     EyeView eye[2];
+};
+
+// A pose as sent on the wire: position x y z, orientation x y z w.
+struct WirePose {
+    float pos[3] = {0, 0, 0};
+    float ori[4] = {0, 0, 0, 1};
 };
 
 }  // namespace bvr
