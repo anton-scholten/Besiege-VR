@@ -111,7 +111,11 @@ the blacklist allows; one request in flight at a time keeps pace with the frame 
 (Linux) or is a GPU copy (Windows); the loop only takes what is new, and otherwise
 resubmits the last eyes for the runtime to reproject. With capture and upload inside the
 loop the headset held 48 fps against a 60 Hz display; with them out, 60, and upload fell
-from 8 ms to 2-3 ms through a pixel buffer object.
+from 8 ms to 2-3 ms through a pixel buffer object. At 90 Hz (HP Reverb G2) even that
+memcpy, about 20 MB of eyes, cost 5-6 ms of an 11 ms frame and held the headset at 60 fps:
+the eyes now go from the capture thread straight into persistently mapped PBOs, and the
+frame loop only starts the GPU copy and fences it (0.3 ms, 90 fps). No GL call is made on
+the capture thread.
 
 **`backend.h` is the whole platform boundary.** `xr_core.cpp` knows OpenXR and nothing
 about GL, D3D, X11 or Win32; a new platform is a new backend and a new `Input`. The Windows

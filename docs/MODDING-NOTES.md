@@ -92,6 +92,13 @@ capture thread was also tried and was slower (27–35 headset fps against 44): w
 each upload to finish stalls capture on a GPU the game already saturates. A zero-copy
 Linux capture would need DRI3 dma-buf export imported into Vulkan or EGL.
 
+What does work is sharing memory instead of a context: three PBOs made with
+`glBufferStorage(... GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT)` and mapped once. The
+capture thread copies the eyes from XShm into a free one (the copy it made anyway), the
+frame loop issues `glTexSubImage2D` from it and a `glFenceSync`, and frees the buffer when
+the fence has passed. On a TITAN Xp with the G2 at 90 Hz, 4K window, eyes 1608x1608: upload
+5.7 ms, 60 headset fps, 48 game fps before; 0.3 ms, 90 and 81 after.
+
 Eyes are therefore capped at the runtime's recommended size (`supersample`, default 1): no
 point capturing 1493×1608 for a display that asks for 896×1007.
 

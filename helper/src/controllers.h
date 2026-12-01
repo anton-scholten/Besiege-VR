@@ -41,7 +41,8 @@ public:
     ~Controllers();
 
     // Before the session's first frame. `input` null: point only, no clicks or keys.
-    bool init(XrInstance instance, XrSession session, Input* input);
+    // `hpProfile`: XR_EXT_hp_mixed_reality_controller is enabled, so its profile may be suggested.
+    bool init(XrInstance instance, XrSession session, Input* input, bool hpProfile = false);
     void shutdown();
 
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.
@@ -51,6 +52,8 @@ public:
 
     // A hand's aim pose at another time, e.g. the time the eyes are predicted for.
     bool aim(int hand, XrTime time, XrSpace space, XrPosef& pose);
+    // Where a hand holds its controller (OpenXR's grip pose), for drawing it in the game.
+    bool grip(int hand, XrTime time, XrSpace space, XrPosef& pose);
 
 private:
     struct Impl;

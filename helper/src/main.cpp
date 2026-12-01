@@ -27,6 +27,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace bvr;
 
@@ -35,6 +36,102 @@ namespace {
 std::atomic<bool> g_quit{false};
 
 void onSignal(int) { g_quit = true; }
+
+bool fileExists(const std::string& path) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (f) fclose(f);
+    return f != nullptr;
+}
+
+std::string envOr(const char* name, const char* fallback) {
+    const char* v = getenv(name);
+    return v && *v ? v : fallback;
+}
+
+// The SteamVR folders Steam keeps its library in, most likely first. A second library
+// is listed in libraryfolders.vdf; reading its "path" lines is enough.
+std::string findSteamVrRuntime() {
+#ifdef _WIN32
+    const char* manifest = "steamxr_win64.json";
+    std::vector<std::string> steams = {envOr("ProgramFiles(x86)", "C:\\Program Files (x86)") + "\\Steam"};
+    const char sep = '\\';
+#else
+    const char* manifest = "steamxr_linux64.json";
+    std::string home = envOr("HOME", "");
+    std::vector<std::string> steams = {home + "/.local/share/Steam", home + "/.steam/steam",
+                                       home + "/.var/app/com.valvesoftware.Steam/.local/share/Steam"};
+    const char sep = '/';
+#endif
+    std::vector<std::string> libraries;
+    for (const std::string& steam : steams) {
+        libraries.push_back(steam);
+        FILE* f = fopen((steam + sep + "steamapps" + sep + "libraryfolders.vdf").c_str(), "rb");
+        if (!f) continue;
+        char line[1024];
+        while (fgets(line, sizeof line, f)) {
+            const char* key = strstr(line, "\"path\"");
+            if (!key) continue;
+            const char* open = strchr(key + 6, '"');
+            const char* close = open ? strchr(open + 1, '"') : nullptr;
+            if (!close) continue;
+            std::string path;
+            for (const char* c = open + 1; c < close; c++) {
+                if (*c == '\\' && c[1] == '\\') c++;  // vdf escapes backslashes
+                path += *c;
+            }
+            libraries.push_back(path);
+        }
+        fclose(f);
+    }
+    for (const std::string& lib : libraries) {
+        std::string candidate = lib + sep + "steamapps" + sep + "common" + sep + "SteamVR" + sep + manifest;
+        if (fileExists(candidate)) return candidate;
+    }
+    return "";
+}
+
+// --runtime: which OpenXR runtime the loader picks, instead of the system's active one.
+// The loader reads XR_RUNTIME_JSON, so setting it before the instance is made is all it takes.
+bool selectRuntime(const std::string& which) {
+    std::string manifest = which;
+    if (which == "steamvr") {
+        manifest = findSteamVrRuntime();
+        if (manifest.empty()) {
+            fprintf(stderr, "[helper] --runtime steamvr: SteamVR not found in any Steam library\n");
+            return false;
+        }
+    } else if (which == "monado") {
+#ifdef _WIN32
+        fprintf(stderr, "[helper] --runtime monado: give the path of Monado's manifest (.json) instead\n");
+        return false;
+#else
+        const std::string home = envOr("HOME", "");
+        const std::string candidates[] = {home + "/.local/share/besiege-vr-xr/prefix/share/openxr/1/openxr_monado.json",
+                                          "/usr/local/share/openxr/1/openxr_monado.json",
+                                          "/usr/share/openxr/1/openxr_monado.json"};
+        manifest.clear();
+        for (const std::string& c : candidates)
+            if (fileExists(c)) {
+                manifest = c;
+                break;
+            }
+        if (manifest.empty()) {
+            fprintf(stderr, "[helper] --runtime monado: no openxr_monado.json found\n");
+            return false;
+        }
+#endif
+    } else if (!fileExists(manifest)) {
+        fprintf(stderr, "[helper] --runtime: %s does not exist\n", manifest.c_str());
+        return false;
+    }
+#ifdef _WIN32
+    _putenv_s("XR_RUNTIME_JSON", manifest.c_str());
+#else
+    setenv("XR_RUNTIME_JSON", manifest.c_str(), 1);
+#endif
+    fprintf(stderr, "[helper] OpenXR runtime manifest: %s\n", manifest.c_str());
+    return true;
+}
 
 void usage() {
     fprintf(stderr,
@@ -46,6 +143,8 @@ void usage() {
             "  --panel-drop M      UI panel height below eye level, metres (default 0.35)\n"
             "  --panel-width M     UI panel width, metres (default 1.0)\n"
             "  --panel-tilt DEG    UI panel tilt (default 20)\n"
+            "  --runtime R         OpenXR runtime: steamvr, monado, or a manifest .json path\n"
+            "                      (default: the system's active runtime)\n"
             "  --no-controllers    don't let tracked controllers move the mouse or press keys\n"
             "  --test-pointer      no controllers: point into the world where you look (testing)\n"
             "  --no-menus          capture the eyes only (measuring)\n"
@@ -144,6 +243,7 @@ int main(int argc, char** argv) {
     int port = 47811;
     bool synthetic = false;
     const char* snapshot = nullptr;
+    std::string runtime;
 
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -156,6 +256,7 @@ int main(int argc, char** argv) {
         else if (a == "--panel-width" && hasValue) options.panelWidth = float(atof(argv[++i]));
         else if (a == "--panel-tilt" && hasValue) options.panelTilt = float(atof(argv[++i]));
         else if (a == "--snapshot" && hasValue) snapshot = argv[++i];
+        else if (a == "--runtime" && hasValue) runtime = argv[++i];
         else if (a == "--verbose") options.verbose = true;
         else if (a == "--no-controllers") options.controllers = false;
         else if (a == "--test-pointer") options.testPointer = true;
@@ -166,6 +267,8 @@ int main(int argc, char** argv) {
             return a == "--help" || a == "-h" ? 0 : 2;
         }
     }
+
+    if (!runtime.empty() && !synthetic && !selectRuntime(runtime)) return 2;
 
     signal(SIGINT, onSignal);
     signal(SIGTERM, onSignal);

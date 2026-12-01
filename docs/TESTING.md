@@ -135,3 +135,27 @@ mouse while testing anything else.
 
 Anything drawn into the game window lands in the headset too — MangoHud's bar shows in
 the left eye.
+
+## 6. HP Reverb G2 on Monado
+
+Debian's Monado 25 finds the G2 (`wmr` builder) but fails to create it: SLAM tracking
+wants `libbasalt.so`, which Debian does not ship, and a failed tracker aborts the whole
+headset (`Failed to create WMR HMD device`). Turn SLAM off for rotation-only tracking:
+
+```sh
+systemctl --user set-environment WMR_SLAM=FALSE WMR_HANDTRACKING=FALSE
+systemctl --user reset-failed monado.service
+```
+
+Monado then powers the headset display (it appears as `DP-3`, `HP Inc. 0x36C1`), leases it
+from KWin on Wayland with the NVIDIA driver, and the helper reports
+`recommended eye 3024x3024` and 90 headset fps. In the level editor (TITAN Xp, 4K window,
+eyes 1608x1608, window-limited):
+
+```
+[helper] 90 headset fps, 81 game fps, 143 requests/s, pose age 3.0 frames, grab 6.9 ms, upload 0.3 ms, 3 menus
+```
+
+Monado still logs `Frame late by 0.8ms` a few times a second at that rate. Positional tracking needs Monado's Basalt
+fork built from source. The G2 controllers were not found (`Failed to request controller
+status from HMD`).

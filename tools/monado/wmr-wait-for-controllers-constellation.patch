@@ -1,0 +1,25 @@
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index 6aed630..99df4c0 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -2101,7 +2101,19 @@ wmr_hmd_create(enum wmr_headset_type hmd_type,
+ 		os_mutex_unlock(&wh->controller_status_lock);
+ 
+ 		if (!have_controller_status) {
+-			WMR_WARN(wh, "Failed to request controller status from HMD");
++			/* Besiege VR patch: the request write can fail while the controllers still
++			 * announce themselves a moment later, after the roles were assigned without
++			 * them. Wait up to 3 s for their status reports anyway. */
++			WMR_WARN(wh, "Failed to request controller status from HMD; waiting for controllers to announce");
++			for (int i = 0; i < 60; i++) {
++				os_mutex_lock(&wh->controller_status_lock);
++				bool done = wh->have_left_controller_status && wh->have_right_controller_status;
++				os_mutex_unlock(&wh->controller_status_lock);
++				if (done) {
++					break;
++				}
++				os_nanosleep(50 * U_TIME_1MS_IN_NS);
++			}
+ 		}
+ 	}
+ 

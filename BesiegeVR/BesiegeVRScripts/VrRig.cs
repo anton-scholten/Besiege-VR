@@ -30,6 +30,7 @@ namespace BesiegeVR
         VrLayout layout;
         VrArrange arrange;
         readonly VrPointer pointer = new VrPointer();
+        readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
         readonly RenderTexture[] eyeTextures = new RenderTexture[2];
@@ -141,6 +142,7 @@ namespace BesiegeVR
             Camera.onPreCull -= QuietPreCull;
             Camera.onPostRender -= QuietPostRender;
             pointer.Release();
+            hands.Destroy();
             arrange.SetActive(false);
             panel.Restore();
             ReleaseTextures();
@@ -299,6 +301,7 @@ namespace BesiegeVR
             }
             Application.runInBackground = runInBackgroundBefore;
             pointer.Release();
+            hands.Destroy();
             arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
@@ -326,6 +329,7 @@ namespace BesiegeVR
             ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
 
             Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
+            hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
             for (int e = 0; e < 2; e++)
             {
                 Rect r = e == 0 ? layout.LeftEye : layout.RightEye;
@@ -335,6 +339,7 @@ namespace BesiegeVR
                 RenderEye(EyeTexture(e, (int)r.width, (int)r.height), position, rotation, Link.EyeTan[e]);
                 eyeRects[e] = r;
             }
+            hands.Hide();
             renderedPoseId = Link.PoseId;
             haveEyes = true;
 

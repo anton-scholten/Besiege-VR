@@ -4,8 +4,10 @@
 #pragma once
 
 #include "common.h"
+#include "render_models.h"
 
 #include <atomic>
+#include <functional>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -24,7 +26,12 @@ public:
     // Called by the frame loop with each newly predicted pose. `aim`, if not null: a
     // controller points into the world along it.
     void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                 const WirePose* aim = nullptr);
+                 const WirePose* aim = nullptr, const WirePose* const* hands = nullptr);
+
+    // The runtime's controller models this frame: appended to every pose answer.
+    void publishModels(const ModelFrame models[2]);
+    // Where `/model?hand=N` gets a hand's model asset from.
+    void setModelSource(std::function<std::vector<uint8_t>(int)> source);
 
     Layout layout();
     std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call
@@ -42,6 +49,8 @@ private:
     std::mutex mutex_;
     uint8_t payload_[kPayloadSize] = {};
     bool havePayload_ = false;
+    std::vector<uint8_t> modelTrailer_;
+    std::function<std::vector<uint8_t>(int)> modelSource_;
     Layout layout_;
     std::vector<PaneEvent> events_;
     uint64_t requests_ = 0;

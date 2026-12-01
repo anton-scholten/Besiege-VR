@@ -1,0 +1,38 @@
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index 1049bbf..5799063 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -2028,7 +2028,19 @@ wmr_hmd_create(enum wmr_headset_type hmd_type,
+ 		os_mutex_unlock(&wh->controller_status_lock);
+ 
+ 		if (!have_controller_status) {
+-			WMR_WARN(wh, "Failed to request controller status from HMD");
++			/* Besiege VR patch: the request write can fail while the controllers still
++			 * announce themselves a moment later, after the roles were assigned without
++			 * them. Wait up to 3 s for their status reports anyway. */
++			WMR_WARN(wh, "Failed to request controller status from HMD; waiting for controllers to announce");
++			for (int i = 0; i < 60; i++) {
++				os_mutex_lock(&wh->controller_status_lock);
++				bool done = wh->have_left_controller_status && wh->have_right_controller_status;
++				os_mutex_unlock(&wh->controller_status_lock);
++				if (done) {
++					break;
++				}
++				os_nanosleep(50 * U_TIME_1MS_IN_NS);
++			}
+ 		}
+ 	}
+ 
+@@ -2059,6 +2071,12 @@ wmr_hmd_send_controller_packet(struct wmr_hmd *hmd, const uint8_t *buffer, uint3
+ 	int ret = h_hid_write(hmd->hid_hololens_sensors_dev, buffer, buf_size);
+ 	os_mutex_unlock(&hmd->hid_lock);
+ 
++	if (ret != -1 && (uint32_t)(ret) != buf_size) {
++		WMR_WARN(hmd, "Controller packet write: %d of %u bytes", ret, buf_size);
++	} else if (ret == -1) {
++		WMR_WARN(hmd, "Controller packet write failed");
++	}
++
+ 	return ret != -1 && (uint32_t)(ret) == buf_size;
+ }
+ 

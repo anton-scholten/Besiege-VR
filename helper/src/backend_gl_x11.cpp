@@ -69,7 +69,22 @@ struct Captured {
     uint32_t id = 0;  // pose stamp, eyes only
     Layout layout;
     bool fresh = false;
+    int buffer = -1;  // eyes: which EyeBuffer holds the pixels, or -1 for `pixels`
 };
+
+// A pixel buffer object mapped once and kept mapped, so the capture thread can copy the
+// eyes straight into it and the frame loop only starts the GPU's copy into a texture.
+// Copying ~20 MB into an ordinary PBO on the frame loop took 5-6 ms of a 90 Hz frame.
+// No GL call is made off the frame loop's thread; only the memory is shared.
+enum EyeBufferState { kFree, kWriting, kFilled, kOnGpu, kResizing };
+struct EyeBuffer {
+    GLuint pbo = 0;
+    uint8_t* ptr = nullptr;
+    size_t size = 0;
+    GLsync fence = nullptr;  // frame loop only: set while the GPU still reads it
+    EyeBufferState state = kFree;  // guarded by the backend's mutex
+};
+constexpr int kEyeBuffers = 3;
 
 }  // namespace
 
@@ -101,10 +116,13 @@ struct GlX11Backend::Impl {
     Captured workEyes, workPanel;      // frame loop only
     double grabTotal = 0;              // guarded by mutex
     int grabCount = 0;                 // guarded by mutex
+    EyeBuffer eyeBuffers[kEyeBuffers];
+    size_t eyeBytesWanted = 0;         // guarded by mutex: what the capture needs
 
     ~Impl() {
         stopThread();
         if (context) {
+            for (EyeBuffer& b : eyeBuffers) releaseEyeBuffer(b);
             glDeleteTextures(2, staging);
             glDeleteBuffers(2, pbo);
             glDeleteFramebuffers(1, &readFbo);
@@ -162,9 +180,17 @@ struct GlX11Backend::Impl {
                 Rect area = unite(unite(layout.left, layout.right), stampRect);
                 const uint8_t* pixels = capture.grab(1, area, stride);
                 if (pixels && decodeStamp(pixels, area.w, area.h, stride, area.x, area.y, layout, id)) {
-                    eyesBuffer.assign(pixels, pixels + size_t(stride) * size_t(area.h));
+                    const size_t bytes = size_t(stride) * size_t(area.h);
+                    int buffer = claimEyeBuffer(bytes);
+                    if (buffer >= 0)
+                        memcpy(eyeBuffers[buffer].ptr, pixels, bytes);
+                    else
+                        eyesBuffer.assign(pixels, pixels + bytes);
                     std::lock_guard<std::mutex> lock(mutex);
-                    sharedEyes.pixels.swap(eyesBuffer);
+                    if (sharedEyes.fresh && sharedEyes.buffer >= 0) eyeBuffers[sharedEyes.buffer].state = kFree;  // never taken
+                    if (buffer >= 0) eyeBuffers[buffer].state = kFilled;
+                    else sharedEyes.pixels.swap(eyesBuffer);
+                    sharedEyes.buffer = buffer;
                     sharedEyes.area = area;
                     sharedEyes.stride = stride;
                     sharedEyes.id = id;
@@ -207,6 +233,83 @@ struct GlX11Backend::Impl {
 
             if (!gotEyes) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+    }
+
+    // Capture thread: a mapped buffer big enough for `bytes`, marked as being written,
+    // or -1 (the frame loop is asked to make one; the pixels go the slow way meanwhile).
+    int claimEyeBuffer(size_t bytes) {
+        std::lock_guard<std::mutex> lock(mutex);
+        eyeBytesWanted = bytes;
+        for (int i = 0; i < kEyeBuffers; i++) {
+            EyeBuffer& b = eyeBuffers[i];
+            if (b.state == kFree && b.ptr && b.size >= bytes) {
+                b.state = kWriting;
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    void releaseEyeBuffer(EyeBuffer& b) {
+        if (b.fence) glDeleteSync(b.fence);
+        b.fence = nullptr;
+        if (b.pbo) {
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, b.pbo);
+            glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            glDeleteBuffers(1, &b.pbo);
+        }
+        b.pbo = 0;
+        b.ptr = nullptr;
+        b.size = 0;
+    }
+
+    // Frame loop: free the buffers the GPU has finished reading, and (re)make free ones
+    // that are smaller than the capture now needs.
+    void serviceEyeBuffers() {
+        for (EyeBuffer& b : eyeBuffers) {
+            if (!b.fence) continue;
+            if (glClientWaitSync(b.fence, 0, 0) == GL_TIMEOUT_EXPIRED) continue;
+            glDeleteSync(b.fence);
+            b.fence = nullptr;
+            std::lock_guard<std::mutex> lock(mutex);
+            b.state = kFree;
+        }
+        for (EyeBuffer& b : eyeBuffers) {
+            size_t want;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                want = eyeBytesWanted;
+                if (b.state != kFree || want == 0 || (b.ptr && b.size >= want)) continue;
+                b.state = kResizing;
+            }
+            releaseEyeBuffer(b);
+            const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+            glGenBuffers(1, &b.pbo);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, b.pbo);
+            glBufferStorage(GL_PIXEL_UNPACK_BUFFER, GLsizeiptr(want), nullptr, flags);
+            b.ptr = (uint8_t*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, GLsizeiptr(want), flags);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            if (b.ptr) b.size = want;
+            else releaseEyeBuffer(b);
+            std::lock_guard<std::mutex> lock(mutex);
+            b.state = kFree;
+        }
+    }
+
+    // Frame loop: the GPU copies buffer `index` into the eyes' staging texture; a fence
+    // says when the buffer may be written again.
+    void putFromEyeBuffer(int index, int w, int h, int stride) {
+        EyeBuffer& b = eyeBuffers[index];
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, b.pbo);
+        glBindTexture(GL_TEXTURE_2D, staging[0]);
+        if (stride != w * 4) glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        b.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        std::lock_guard<std::mutex> lock(mutex);
+        b.state = kOnGpu;
     }
 
     bool take(Captured& shared, Captured& work) {
@@ -354,10 +457,14 @@ uintptr_t GlX11Backend::window() const { return impl_->windowId.load(); }
 
 bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
     Impl& m = *impl_;
+    m.serviceEyeBuffers();
     if (!m.take(m.sharedEyes, m.workEyes)) return false;
     const Captured& c = m.workEyes;
     m.ensureStaging(0, c.area.w, c.area.h);
-    m.put(0, 0, 0, c.area.w, c.area.h, c.pixels.data(), c.stride);
+    if (c.buffer >= 0)
+        m.putFromEyeBuffer(c.buffer, c.area.w, c.area.h, c.stride);
+    else
+        m.put(0, 0, 0, c.area.w, c.area.h, c.pixels.data(), c.stride);
     m.stagedArea[0] = c.area;
     id = c.id;
     layout = c.layout;

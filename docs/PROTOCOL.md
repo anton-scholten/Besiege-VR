@@ -47,7 +47,7 @@ from the head; a space-pinned one in `LOCAL`. Space-pinned menus are drawn first
 view-pinned ones, then the cursor. Places are kept per menu name in
 `~/.config/besiege-vr/panes.txt` (`%APPDATA%\besiege-vr\panes.txt` on Windows).
 
-Response `200`, `application/octet-stream`, 112 bytes, little-endian:
+Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -61,6 +61,14 @@ Response `200`, `application/octet-stream`, 112 bytes, little-endian:
 | 68 | 44 bytes | right eye |
 
 | 112 | 28 bytes | aim pose, if flags bit 1: position (3 × f32), orientation (4 × f32) |
+| 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
+| 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
+
+Flags bits 2 and 3: that hand's controller is tracked, and its grip pose (where the hand
+holds it, OpenXR's `input/grip/pose`) follows, in the same space and for the same moment
+as the eyes. The mod draws a controller there in the eyes (`VrHands`). Older helpers
+answer 112 or 140 bytes and older mods read only the first 140, so the two still work
+together in either direction.
 
 Flags bit 1 means a controller points into the world, not at a menu. The aim pose is in
 the same space, and predicted for the same moment, as the eyes. The mod then aims its

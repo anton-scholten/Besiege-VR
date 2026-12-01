@@ -19,11 +19,17 @@ add_executable(besiege-vr-helper
     src/stamp.cpp
     src/xr_core.cpp
     src/controllers.cpp
+    src/render_models.cpp
     src/backend_gl_x11.cpp
     src/input_x11.cpp
 )
 # OpenXR structs are initialised as {XR_TYPE_...}; that is the idiom, not a bug.
 target_compile_options(besiege-vr-helper PRIVATE -Wall -Wextra -Wno-missing-field-initializers ${DEPS_CFLAGS_OTHER})
+# The OpenXR headers come from the vendored SDK, ahead of the system's: distributions ship
+# older ones, without XR_EXT_render_model. Headers only; the system loader is still used,
+# and extension functions are looked up through xrGetInstanceProcAddr.
+target_include_directories(besiege-vr-helper BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openxr_loader_windows-1.1.63/include)
 target_include_directories(besiege-vr-helper PRIVATE ${DEPS_INCLUDE_DIRS})
 # XTest is linked by soname: its header is only in libxtst-dev, and input_x11.cpp
 # declares the four calls it uses itself.

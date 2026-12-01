@@ -1,6 +1,7 @@
 #include "xr_core.h"
 
 #include "controllers.h"
+#include "render_models.h"
 #include "xr_math.h"
 
 #ifdef _WIN32
@@ -109,7 +110,11 @@ struct XrHelper::Impl {
     bool exitRequested = false;
 
     Controllers controllers;
+    RenderModels renderModels;
+    bool haveRenderModels = false;  // the runtime offers its controller models
+    std::chrono::steady_clock::time_point lastModelRefresh;
     bool haveControllers = false;
+    bool hpControllers = false;  // XR_EXT_hp_mixed_reality_controller enabled
     bool canClick = false;
 
     Swapchain eyes[2], cursor;
@@ -146,6 +151,7 @@ struct XrHelper::Impl {
         for (auto& kv : live) destroySwapchain(kv.second.swapchain);
         destroySwapchain(cursor);
         controllers.shutdown();
+        renderModels.shutdown();  // before the instance goes: its functions live in the runtime
         if (view != XR_NULL_HANDLE) xrDestroySpace(view);
         if (local != XR_NULL_HANDLE) xrDestroySpace(local);
         if (session != XR_NULL_HANDLE) xrDestroySession(session);
@@ -162,15 +168,37 @@ struct XrHelper::Impl {
 
     // --- setup ----------------------------------------------------------------
 
+    // Optional extensions the runtime offers; each adds controller bindings when present.
+    static bool runtimeHas(const char* name) {
+        uint32_t count = 0;
+        if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr))) return false;
+        std::vector<XrExtensionProperties> props(count, XrExtensionProperties{XR_TYPE_EXTENSION_PROPERTIES});
+        if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, props.data()))) return false;
+        for (const auto& p : props)
+            if (strcmp(p.extensionName, name) == 0) return true;
+        return false;
+    }
+
     bool createInstance() {
-        const char* extensions[] = {backend.extension()};
+        // The HP Reverb G2's controllers bind through their own profile only (Monado has no
+        // fallback to the Microsoft one), and that profile is behind an extension.
+        std::vector<const char*> extensions = {backend.extension()};
+        hpControllers = runtimeHas("XR_EXT_hp_mixed_reality_controller");
+        if (hpControllers) extensions.push_back("XR_EXT_hp_mixed_reality_controller");
+        if (opt.verbose) fprintf(stderr, "[helper] HP controller profile %s\n", hpControllers ? "available" : "not offered");
+        // The runtime's own controller models (SteamVR has them), all or none.
+        size_t modelExtCount = 0;
+        const char* const* modelExts = RenderModels::extensions(modelExtCount);
+        haveRenderModels = true;
+        for (size_t i = 0; i < modelExtCount; i++) haveRenderModels = haveRenderModels && runtimeHas(modelExts[i]);
+        if (haveRenderModels) extensions.insert(extensions.end(), modelExts, modelExts + modelExtCount);
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
         strncpy(ci.applicationInfo.applicationName, "Besiege VR helper", XR_MAX_APPLICATION_NAME_SIZE - 1);
         strncpy(ci.applicationInfo.engineName, "BesiegeVR", XR_MAX_ENGINE_NAME_SIZE - 1);
         ci.applicationInfo.applicationVersion = 1;
         ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
-        ci.enabledExtensionCount = 1;
-        ci.enabledExtensionNames = extensions;
+        ci.enabledExtensionCount = uint32_t(extensions.size());
+        ci.enabledExtensionNames = extensions.data();
         if (!check(xrCreateInstance(&ci, &instance), "xrCreateInstance")) {
             fprintf(stderr, "[helper] is an OpenXR runtime installed and active (SteamVR, Monado, WiVRn)?\n");
             return false;
@@ -252,6 +280,7 @@ struct XrHelper::Impl {
             } else if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
                 auto* changed = (XrEventDataSessionStateChanged*)&event;
                 focused = changed->state == XR_SESSION_STATE_FOCUSED;
+                if (opt.verbose) fprintf(stderr, "[helper] session state %d\n", int(changed->state));
                 switch (changed->state) {
                     case XR_SESSION_STATE_READY: {
                         XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
@@ -272,7 +301,32 @@ struct XrHelper::Impl {
                         break;
                 }
             }
+            if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) logProfiles();
+            if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_RENDER_MODELS_CHANGED_EXT && haveRenderModels)
+                refreshModels();
             event = XrEventDataBuffer{XR_TYPE_EVENT_DATA_BUFFER};
+        }
+    }
+
+    void refreshModels() {
+        renderModels.refresh();
+        lastModelRefresh = std::chrono::steady_clock::now();
+    }
+
+    // Which controller profile the runtime bound for each hand: the first thing to check
+    // when a controller is on but nothing follows it.
+    void logProfiles() {
+        const char* hands[2] = {"/user/hand/left", "/user/hand/right"};
+        for (const char* h : hands) {
+            XrPath path = XR_NULL_PATH;
+            xrStringToPath(instance, h, &path);
+            XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+            if (XR_FAILED(xrGetCurrentInteractionProfile(session, path, &state))) continue;
+            char name[XR_MAX_PATH_LENGTH] = "none";
+            uint32_t n = 0;
+            if (state.interactionProfile != XR_NULL_PATH)
+                xrPathToString(instance, state.interactionProfile, sizeof name, &n, name);
+            fprintf(stderr, "[helper] %s: %s\n", h + 11, name);
         }
     }
 
@@ -581,6 +635,9 @@ struct XrHelper::Impl {
         double seconds = std::chrono::duration<double>(Clock::now() - statsStart).count();
         if (seconds < 5) return;
         uint64_t requests = http.requestCount();
+        static bool profilesLogged = false;
+        if (!profilesLogged) logProfiles();
+        profilesLogged = true;
         fprintf(stderr,
                 "[helper] %.0f headset fps, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms, %zu menus%s\n",
                 xrFrames / seconds, gameFrames / seconds, double(requests - lastRequests) / seconds,
@@ -714,8 +771,31 @@ struct XrHelper::Impl {
             aimWire.ori[0] = aimPose.orientation.x, aimWire.ori[1] = aimPose.orientation.y;
             aimWire.ori[2] = aimPose.orientation.z, aimWire.ori[3] = aimPose.orientation.w;
         }
+        // Both controllers, for the game to draw where the hands are, at the eyes' moment.
+        WirePose handWire[2];
+        const WirePose* hands[2] = {nullptr, nullptr};
+        for (int h = 0; h < 2 && haveControllers; h++) {
+            XrPosef g;
+            if (!controllers.grip(h, eyeTime, local, g)) continue;
+            handWire[h].pos[0] = g.position.x, handWire[h].pos[1] = g.position.y, handWire[h].pos[2] = g.position.z;
+            handWire[h].ori[0] = g.orientation.x, handWire[h].ori[1] = g.orientation.y;
+            handWire[h].ori[2] = g.orientation.z, handWire[h].ori[3] = g.orientation.w;
+            hands[h] = &handWire[h];
+        }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
-        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr);
+        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands);
+
+        // The runtime's controller models, posed for the same moment as the eyes. Models can
+        // appear late (controllers switched on, profiles bound after the first sync), so look
+        // again every few seconds while a hand has none.
+        if (haveRenderModels) {
+            ModelFrame models[2];
+            renderModels.locate(eyeTime, local, models);
+            if ((!models[0].version || !models[1].version) &&
+                std::chrono::steady_clock::now() - lastModelRefresh > std::chrono::seconds(3))
+                refreshModels();
+            http.publishModels(models);
+        }
         for (const auto& move : result.moves) {
             auto it = states.find(move.first);
             if (it == states.end()) continue;
@@ -775,9 +855,16 @@ bool XrHelper::init(const XrOptions& options) {
     m.loadStates();
     m.canClick = options.controllers && m.input && m.input->open();
     if (options.controllers) {
-        m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr);
+        m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr, m.hpControllers);
         fprintf(stderr, "[helper] controllers %s\n",
                 !m.haveControllers ? "unavailable" : m.canClick ? "drive the mouse on the menus" : "point, but cannot click");
+    }
+    if (m.haveRenderModels) {
+        m.haveRenderModels = m.renderModels.init(m.instance, m.session);
+        if (m.haveRenderModels) {
+            m.refreshModels();
+            fprintf(stderr, "[helper] the runtime provides controller models\n");
+        }
     }
     m.makeCursor();
     return true;
@@ -786,6 +873,7 @@ bool XrHelper::init(const XrOptions& options) {
 void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
     Impl& m = *impl_;
     m.backend.startCapture(http, m.opt.windowMatch, m.opt.menus);
+    if (m.haveRenderModels) http.setModelSource([&m](int hand) { return m.renderModels.asset(hand); });
 
     while (!quit && !m.exitRequested) {
         m.pollEvents();
