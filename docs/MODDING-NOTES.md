@@ -115,6 +115,17 @@ GTX 1660 Ti, 4K window, level editor, helper `--no-xr` at 85 poses/s: 68 stamped
 frames a second reached the helper, pose age 2 frames (about 22 ms). On the title screen
 (all orthographic, bloom and edge detection on the main camera) it was 42 and 6.6.
 
+## SteamVR on Linux
+
+The headset itself: [HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux). What matters to the mod:
+
+- SteamVR on NVIDIA runs without async reprojection, so the game's frame rate shows in the
+  headset: `VrPace` holds it to the display rate or half of it.
+- Started by Steam, `%command%` for Besiege is `steam-launch-wrapper -- reaper ... --
+  SteamLinuxRuntime_soldier/_v2-entry-point ... -- Besiege.x86_64`: the game runs in the
+  soldier container, the helper prefixed to it outside, on the host. X11 capture, XTest and
+  localhost HTTP all cross that boundary.
+
 ## Driving the game for tests
 
 With nobody at the keyboard, XTest through ctypes (`libXtst.so.6`, no packages) reaches

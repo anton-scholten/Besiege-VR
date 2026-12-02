@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace BesiegeVR
@@ -62,6 +63,15 @@ namespace BesiegeVR
                     VrSettings.HideEffects = value != "on";
                     VrSettings.Save();
                     break;
+                case "framerate":
+                    if (VrSettings.ValidFrameRate(value))
+                    {
+                        VrSettings.FrameRate = value;
+                        VrSettings.Save();
+                    }
+                    VrLog.Info("framerate " + VrSettings.FrameRate + ": game held to " + rig.PaceTarget() + " fps"
+                               + " (auto, full, half or off)");
+                    return;
                 case "screenui":
                     VrSettings.ScreenInterface = value == "on";
                     VrSettings.Save();
@@ -74,6 +84,31 @@ namespace BesiegeVR
         }
 
         /// <summary>Every scene camera and root canvas, for deciding what goes in the eyes and what in the panel.</summary>
+        /// <summary>
+        /// Scene roots holding renderers on the given layers (title screen: HUD 13, logo 19),
+        /// with their children: what the title's interface is made of.
+        /// </summary>
+        public static void DumpLayers(int mask)
+        {
+            Dictionary<Transform, List<string>> roots = new Dictionary<Transform, List<string>>();
+            List<Transform> order = new List<Transform>();
+            foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+            {
+                if (((1 << r.gameObject.layer) & mask) == 0) continue;
+                Transform root = r.transform.root;
+                List<string> list;
+                if (!roots.TryGetValue(root, out list))
+                {
+                    list = new List<string>();
+                    roots[root] = list;
+                    order.Add(root);
+                }
+                if (list.Count < 40) list.Add(Path(r.transform) + "[L" + r.gameObject.layer + (r.gameObject.activeInHierarchy ? "" : ",off") + "]");
+            }
+            foreach (Transform root in order)
+                VrLog.Info("layer root " + root.name + ": " + string.Join(" | ", roots[root].ToArray()));
+        }
+
         public static void Dump()
         {
             VrLog.Info("screen " + Screen.width + "x" + Screen.height + " fullscreen=" + Screen.fullScreen
@@ -90,6 +125,8 @@ namespace BesiegeVR
                            + " active=" + c.gameObject.activeInHierarchy + " enabled=" + c.enabled
                            + " depth=" + c.depth + " mask=0x" + c.cullingMask.ToString("X8")
                            + " clear=" + c.clearFlags + " ortho=" + c.orthographic
+                           + (c.orthographic ? " size=" + c.orthographicSize : "")
+                           + " pos=" + c.transform.position + " rot=" + c.transform.eulerAngles
                            + " fov=" + c.fieldOfView + " clip=" + c.nearClipPlane + ".." + c.farClipPlane
                            + " rect=" + c.rect + " target=" + (c.targetTexture != null ? c.targetTexture.name : "screen")
                            + " path=" + c.actualRenderingPath + " hdr=" + c.hdr
@@ -112,13 +149,13 @@ namespace BesiegeVR
                 foreach (Transform child in hud.transform)
                 {
                     Rect r = new Rect();
-                    bool measured = child.gameObject.activeInHierarchy && VrPanes.MeshRect(child, out r);
+                    bool measured = child.gameObject.activeInHierarchy && VrPanes.MeshRect(child, new Rect(0f, 0f, Screen.width, Screen.height), out r);
                     VrLog.Info("hud " + child.name + " active=" + child.gameObject.activeInHierarchy
                                + (measured ? " rect=" + r : " (nothing drawn)"));
                 }
             }
             Rect whole = new Rect(0f, 0f, Screen.width, Screen.height);
-            foreach (VrPane pane in VrPanes.Detect(whole, VrSettings.GameView))
+            foreach (VrPane pane in VrPanes.Detect(whole, VrSettings.GameView, false))
                 VrLog.Info("pane " + pane.Name + " rect=" + pane.Rect + (pane.ViewPinned ? " view-pinned" : " space-pinned"));
 
             if (MouseOrbit.hasInstance())

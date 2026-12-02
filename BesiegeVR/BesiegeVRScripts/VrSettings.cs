@@ -61,6 +61,26 @@ namespace BesiegeVR
         /// </summary>
         public static bool GameView = false;
 
+        /// <summary>
+        /// The title screen in stereo 3D (its orthographic camera drawn in perspective, the
+        /// planets around you). Off: shown as a flat screen like the other menu scenes.
+        /// </summary>
+        public static bool Title3D = true;
+
+        /// <summary>Metres the title's planets view spans in height, and how far away it sits.</summary>
+        public static float TitleSize = 1.6f;
+        public static float TitleDistance = 0.9f;
+
+        /// <summary>The title's logo and buttons: a nearer layer, this high and this far away, metres.</summary>
+        public static float MenuSize = 0.5f;
+        public static float MenuDistance = 0.7f;
+
+        /// <summary>
+        /// The game's frame rate while VR is on: auto (the headset's rate, or half of it when the
+        /// game cannot keep up), full, half, or off (the game's own cap). VrPace.
+        /// </summary>
+        public static string FrameRate = "auto";
+
         public static void Load()
         {
             try
@@ -97,6 +117,12 @@ namespace BesiegeVR
             Line(sb, "eyeScale", F(EyeScale));
             Line(sb, "excludeCameras", ExcludeCameras);
             Line(sb, "gameView", GameView ? "true" : "false");
+            Line(sb, "title3d", Title3D ? "true" : "false");
+            Line(sb, "titleSize", F(TitleSize));
+            Line(sb, "titleDistance", F(TitleDistance));
+            Line(sb, "menuSize", F(MenuSize));
+            Line(sb, "menuDistance", F(MenuDistance));
+            Line(sb, "frameRate", FrameRate);
             try
             {
                 Modding.ModIO.WriteAllText(FileName, sb.ToString(), true);
@@ -126,7 +152,18 @@ namespace BesiegeVR
                 case "eyeScale": EyeScale = Parse(value, EyeScale); break;
                 case "excludeCameras": ExcludeCameras = value; break;
                 case "gameView": GameView = value == "true"; break;
+                case "title3d": Title3D = value == "true"; break;
+                case "titleSize": TitleSize = Parse(value, TitleSize); break;
+                case "titleDistance": TitleDistance = Parse(value, TitleDistance); break;
+                case "menuSize": MenuSize = Parse(value, MenuSize); break;
+                case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
+                case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
             }
+        }
+
+        public static bool ValidFrameRate(string v)
+        {
+            return v == "auto" || v == "full" || v == "half" || v == "off";
         }
 
         public static bool IsExcluded(string cameraName)

@@ -69,22 +69,26 @@ struct Captured {
     uint32_t id = 0;  // pose stamp, eyes only
     Layout layout;
     bool fresh = false;
-    int buffer = -1;  // eyes: which EyeBuffer holds the pixels, or -1 for `pixels`
+    // Which PixelBuffer holds the pixels, or -1: in `pixels` (eyes) or the tiles' own (menus).
+    // A menu buffer holds the whole panel area, each tile at its place, rows `stride` apart.
+    int buffer = -1;
 };
 
-// A pixel buffer object mapped once and kept mapped, so the capture thread can copy the
-// eyes straight into it and the frame loop only starts the GPU's copy into a texture.
-// Copying ~20 MB into an ordinary PBO on the frame loop took 5-6 ms of a 90 Hz frame.
+// A pixel buffer object mapped once and kept mapped, so the capture thread can copy pixels
+// straight into it and the frame loop only starts the GPU's copy into a texture. Copying
+// ~20 MB of eyes into an ordinary PBO on the frame loop took 5-6 ms of a 90 Hz frame, and a
+// full-window menu (the title screen shown as a screen) ~30 MB, 30 times a second.
 // No GL call is made off the frame loop's thread; only the memory is shared.
-enum EyeBufferState { kFree, kWriting, kFilled, kOnGpu, kResizing };
-struct EyeBuffer {
+enum BufferState { kFree, kWriting, kFilled, kOnGpu, kResizing };
+struct PixelBuffer {
     GLuint pbo = 0;
     uint8_t* ptr = nullptr;
     size_t size = 0;
     GLsync fence = nullptr;  // frame loop only: set while the GPU still reads it
-    EyeBufferState state = kFree;  // guarded by the backend's mutex
+    BufferState state = kFree;  // guarded by the backend's mutex
 };
-constexpr int kEyeBuffers = 3;
+constexpr int kBuffers = 3;           // per pool
+constexpr int kEyePool = 0, kMenuPool = 1;
 
 }  // namespace
 
@@ -116,13 +120,14 @@ struct GlX11Backend::Impl {
     Captured workEyes, workPanel;      // frame loop only
     double grabTotal = 0;              // guarded by mutex
     int grabCount = 0;                 // guarded by mutex
-    EyeBuffer eyeBuffers[kEyeBuffers];
-    size_t eyeBytesWanted = 0;         // guarded by mutex: what the capture needs
+    PixelBuffer buffers[2][kBuffers];  // [eyes, menus]
+    size_t bytesWanted[2] = {0, 0};    // guarded by mutex: what the capture needs, per pool
 
     ~Impl() {
         stopThread();
         if (context) {
-            for (EyeBuffer& b : eyeBuffers) releaseEyeBuffer(b);
+            for (auto& pool : buffers)
+                for (PixelBuffer& b : pool) releaseBuffer(b);
             glDeleteTextures(2, staging);
             glDeleteBuffers(2, pbo);
             glDeleteFramebuffers(1, &readFbo);
@@ -181,14 +186,14 @@ struct GlX11Backend::Impl {
                 const uint8_t* pixels = capture.grab(1, area, stride);
                 if (pixels && decodeStamp(pixels, area.w, area.h, stride, area.x, area.y, layout, id)) {
                     const size_t bytes = size_t(stride) * size_t(area.h);
-                    int buffer = claimEyeBuffer(bytes);
+                    int buffer = claimBuffer(kEyePool, bytes);
                     if (buffer >= 0)
-                        memcpy(eyeBuffers[buffer].ptr, pixels, bytes);
+                        memcpy(buffers[kEyePool][buffer].ptr, pixels, bytes);
                     else
                         eyesBuffer.assign(pixels, pixels + bytes);
                     std::lock_guard<std::mutex> lock(mutex);
-                    if (sharedEyes.fresh && sharedEyes.buffer >= 0) eyeBuffers[sharedEyes.buffer].state = kFree;  // never taken
-                    if (buffer >= 0) eyeBuffers[buffer].state = kFilled;
+                    if (sharedEyes.fresh && sharedEyes.buffer >= 0) buffers[kEyePool][sharedEyes.buffer].state = kFree;  // never taken
+                    if (buffer >= 0) buffers[kEyePool][buffer].state = kFilled;
                     else sharedEyes.pixels.swap(eyesBuffer);
                     sharedEyes.buffer = buffer;
                     sharedEyes.area = area;
@@ -205,6 +210,9 @@ struct GlX11Backend::Impl {
 
             if (menus && !layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
                 const Rect& a = layout.panel;
+                const int panelStride = a.w * 4;
+                int buffer = claimBuffer(kMenuPool, size_t(panelStride) * size_t(a.h));
+                uint8_t* panelBytes = buffer >= 0 ? buffers[kMenuPool][buffer].ptr : nullptr;
                 tiles.resize(layout.panes.size());
                 for (size_t i = 0; i < layout.panes.size(); i++) {
                     Pane& p = layout.panes[i];
@@ -220,10 +228,24 @@ struct GlX11Backend::Impl {
                         continue;
                     }
                     t.rect = p.atlas;
-                    t.stride = stride;
-                    t.pixels.assign(pixels, pixels + size_t(stride) * size_t(p.atlas.h));
+                    if (panelBytes) {
+                        // Into the mapped buffer at the tile's place in the panel area.
+                        const size_t row = size_t(p.atlas.w) * 4;
+                        uint8_t* dst = panelBytes + size_t(p.atlas.y - a.y) * size_t(panelStride) + size_t(p.atlas.x - a.x) * 4;
+                        for (int y = 0; y < p.atlas.h; y++)
+                            memcpy(dst + size_t(y) * size_t(panelStride), pixels + size_t(y) * size_t(stride), row);
+                        t.stride = panelStride;
+                        t.pixels.clear();
+                    } else {
+                        t.stride = stride;
+                        t.pixels.assign(pixels, pixels + size_t(stride) * size_t(p.atlas.h));
+                    }
                 }
                 std::lock_guard<std::mutex> lock(mutex);
+                if (sharedPanel.fresh && sharedPanel.buffer >= 0) buffers[kMenuPool][sharedPanel.buffer].state = kFree;  // never taken
+                if (buffer >= 0) buffers[kMenuPool][buffer].state = kFilled;
+                sharedPanel.buffer = buffer;
+                sharedPanel.stride = panelStride;
                 sharedPanel.tiles.swap(tiles);
                 sharedPanel.area = a;
                 sharedPanel.layout = layout;
@@ -237,11 +259,11 @@ struct GlX11Backend::Impl {
 
     // Capture thread: a mapped buffer big enough for `bytes`, marked as being written,
     // or -1 (the frame loop is asked to make one; the pixels go the slow way meanwhile).
-    int claimEyeBuffer(size_t bytes) {
+    int claimBuffer(int pool, size_t bytes) {
         std::lock_guard<std::mutex> lock(mutex);
-        eyeBytesWanted = bytes;
-        for (int i = 0; i < kEyeBuffers; i++) {
-            EyeBuffer& b = eyeBuffers[i];
+        bytesWanted[pool] = bytes;
+        for (int i = 0; i < kBuffers; i++) {
+            PixelBuffer& b = buffers[pool][i];
             if (b.state == kFree && b.ptr && b.size >= bytes) {
                 b.state = kWriting;
                 return i;
@@ -250,7 +272,7 @@ struct GlX11Backend::Impl {
         return -1;
     }
 
-    void releaseEyeBuffer(EyeBuffer& b) {
+    void releaseBuffer(PixelBuffer& b) {
         if (b.fence) glDeleteSync(b.fence);
         b.fence = nullptr;
         if (b.pbo) {
@@ -266,8 +288,8 @@ struct GlX11Backend::Impl {
 
     // Frame loop: free the buffers the GPU has finished reading, and (re)make free ones
     // that are smaller than the capture now needs.
-    void serviceEyeBuffers() {
-        for (EyeBuffer& b : eyeBuffers) {
+    void serviceBuffers(int pool) {
+        for (PixelBuffer& b : buffers[pool]) {
             if (!b.fence) continue;
             if (glClientWaitSync(b.fence, 0, 0) == GL_TIMEOUT_EXPIRED) continue;
             glDeleteSync(b.fence);
@@ -275,15 +297,15 @@ struct GlX11Backend::Impl {
             std::lock_guard<std::mutex> lock(mutex);
             b.state = kFree;
         }
-        for (EyeBuffer& b : eyeBuffers) {
+        for (PixelBuffer& b : buffers[pool]) {
             size_t want;
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                want = eyeBytesWanted;
+                want = bytesWanted[pool];
                 if (b.state != kFree || want == 0 || (b.ptr && b.size >= want)) continue;
                 b.state = kResizing;
             }
-            releaseEyeBuffer(b);
+            releaseBuffer(b);
             const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
             glGenBuffers(1, &b.pbo);
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, b.pbo);
@@ -291,20 +313,24 @@ struct GlX11Backend::Impl {
             b.ptr = (uint8_t*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, GLsizeiptr(want), flags);
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
             if (b.ptr) b.size = want;
-            else releaseEyeBuffer(b);
+            else releaseBuffer(b);
             std::lock_guard<std::mutex> lock(mutex);
             b.state = kFree;
         }
     }
 
-    // Frame loop: the GPU copies buffer `index` into the eyes' staging texture; a fence
-    // says when the buffer may be written again.
-    void putFromEyeBuffer(int index, int w, int h, int stride) {
-        EyeBuffer& b = eyeBuffers[index];
+    // Frame loop: the GPU copies rectangles of buffer `index` (rows `stride` bytes apart)
+    // into staging texture `pool` at the same places; a fence says when the buffer may be
+    // written again.
+    void putFromBuffer(int pool, int index, const std::vector<Rect>& rects, int stride) {
+        PixelBuffer& b = buffers[pool][index];
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, b.pbo);
-        glBindTexture(GL_TEXTURE_2D, staging[0]);
-        if (stride != w * 4) glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, staging[pool]);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+        for (const Rect& r : rects) {
+            const uintptr_t offset = uintptr_t(r.y) * uintptr_t(stride) + uintptr_t(r.x) * 4;
+            glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_BGRA, GL_UNSIGNED_BYTE, (const void*)offset);
+        }
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         b.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -457,12 +483,12 @@ uintptr_t GlX11Backend::window() const { return impl_->windowId.load(); }
 
 bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
     Impl& m = *impl_;
-    m.serviceEyeBuffers();
+    m.serviceBuffers(kEyePool);
     if (!m.take(m.sharedEyes, m.workEyes)) return false;
     const Captured& c = m.workEyes;
     m.ensureStaging(0, c.area.w, c.area.h);
     if (c.buffer >= 0)
-        m.putFromEyeBuffer(c.buffer, c.area.w, c.area.h, c.stride);
+        m.putFromBuffer(kEyePool, c.buffer, {Rect{0, 0, c.area.w, c.area.h}}, c.stride);
     else
         m.put(0, 0, 0, c.area.w, c.area.h, c.pixels.data(), c.stride);
     m.stagedArea[0] = c.area;
@@ -473,11 +499,20 @@ bool GlX11Backend::takeEyes(uint32_t& id, Layout& layout) {
 
 bool GlX11Backend::takePanel(Layout& layout) {
     Impl& m = *impl_;
+    m.serviceBuffers(kMenuPool);
     if (!m.take(m.sharedPanel, m.workPanel)) return false;
     const Captured& c = m.workPanel;
     m.ensureStaging(1, c.area.w, c.area.h);
-    for (const Tile& t : c.tiles)
-        if (!t.rect.empty()) m.put(1, t.rect.x - c.area.x, t.rect.y - c.area.y, t.rect.w, t.rect.h, t.pixels.data(), t.stride);
+    if (c.buffer >= 0) {
+        std::vector<Rect> rects;
+        for (const Tile& t : c.tiles)
+            if (!t.rect.empty()) rects.push_back(Rect{t.rect.x - c.area.x, t.rect.y - c.area.y, t.rect.w, t.rect.h});
+        m.putFromBuffer(kMenuPool, c.buffer, rects, c.stride);
+    } else {
+        for (const Tile& t : c.tiles)
+            if (!t.rect.empty())
+                m.put(1, t.rect.x - c.area.x, t.rect.y - c.area.y, t.rect.w, t.rect.h, t.pixels.data(), t.stride);
+    }
     m.stagedArea[1] = c.area;
     layout = c.layout;
     layout.panel = c.area;
@@ -506,6 +541,18 @@ void GlX11Backend::paintCursor(uint64_t image, int size) {
     glClearColor(1, 1, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+}
+
+void GlX11Backend::paintColor(uint64_t image, int, uint8_t r, uint8_t g, uint8_t b) {
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(r / 255.0f, g / 255.0f, b / 255.0f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
 }

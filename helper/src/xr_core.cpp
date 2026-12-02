@@ -1,14 +1,9 @@
 #include "xr_core.h"
 
 #include "controllers.h"
+#include "launch.h"
 #include "render_models.h"
 #include "xr_math.h"
-
-#ifdef _WIN32
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -51,9 +46,11 @@ struct Swapchain {
 };
 
 // Where a menu lives, remembered across runs. View-pinned: angles and distance from the
-// head. Space-pinned: a pose in LOCAL. `scale` sizes it either way.
+// head. Space-pinned: a pose in LOCAL. Docked to a hand: `world` is the pose relative to that
+// controller's aim pose. `scale` sizes it any way.
 struct PaneState {
     bool view = false;
+    int hand = -1;  // 0 left, 1 right: docked to that controller
     float yaw = 0, pitch = 0, dist = 1;
     XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
     float scale = 1;
@@ -67,28 +64,7 @@ struct PaneLive {
     uint64_t lastSeen = 0;
 };
 
-std::string paneFilePath() {
-#ifdef _WIN32
-    const char* base = getenv("APPDATA");
-    if (!base) return "besiege-vr-panes.txt";
-    std::string dir = std::string(base) + "\\besiege-vr";
-    _mkdir(dir.c_str());
-    return dir + "\\panes.txt";
-#else
-    std::string dir;
-    const char* xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && *xdg) {
-        dir = xdg;
-    } else {
-        const char* home = getenv("HOME");
-        dir = std::string(home ? home : ".") + "/.config";
-        mkdir(dir.c_str(), 0755);
-    }
-    dir += "/besiege-vr";
-    mkdir(dir.c_str(), 0755);
-    return dir + "/panes.txt";
-#endif
-}
+std::string paneFilePath() { return configFile("panes.txt"); }
 
 }  // namespace
 
@@ -115,9 +91,11 @@ struct XrHelper::Impl {
     std::chrono::steady_clock::time_point lastModelRefresh;
     bool haveControllers = false;
     bool hpControllers = false;  // XR_EXT_hp_mixed_reality_controller enabled
+    uint32_t recenters = 0;      // LOCAL space changes the runtime announced
     bool canClick = false;
 
     Swapchain eyes[2], cursor;
+    Swapchain rayColor[2];  // one solid colour per hand: left blue, right orange
     std::array<PoseRecord, kRing> ring{};
     uint32_t nextId = 0;
     PoseRecord shown{};
@@ -126,6 +104,8 @@ struct XrHelper::Impl {
     // Menus
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};
     bool headValid = false;
+    XrPosef handPose[2] = {{{0, 0, 0, 1}, {0, 0, 0}}, {{0, 0, 0, 1}, {0, 0, 0}}};  // aim poses, for docked menus
+    bool handValid[2] = {false, false};
     Rect screen;                   // the game's full-size interface: the window, from the last layout
     std::vector<Pane> shownPanes;  // the menus in the last captured panel, drawing order
     std::map<std::string, PaneLive> live;
@@ -139,8 +119,13 @@ struct XrHelper::Impl {
     // stats, reset every report
     Clock::time_point statsStart = Clock::now();
     int gameFrames = 0, xrFrames = 0;
+    int missedFrames = 0;     // display periods the loop let pass without a frame
+    XrTime lastDisplayTime = 0;
+    double slowestMs = 0;     // longest frame-loop pass since the last report, wait excluded
     double uploadMs = 0, ageFrames = 0;
     uint64_t lastRequests = 0;
+
+    const std::atomic<bool>* quit = nullptr;  // init gives up waiting for a headset when set
 
     Impl(Backend& b, Input* i) : backend(b), input(i) {}
 
@@ -150,6 +135,7 @@ struct XrHelper::Impl {
         for (Swapchain& s : eyes) destroySwapchain(s);
         for (auto& kv : live) destroySwapchain(kv.second.swapchain);
         destroySwapchain(cursor);
+        for (Swapchain& r : rayColor) destroySwapchain(r);
         controllers.shutdown();
         renderModels.shutdown();  // before the instance goes: its functions live in the runtime
         if (view != XR_NULL_HANDLE) xrDestroySpace(view);
@@ -189,7 +175,7 @@ struct XrHelper::Impl {
         // The runtime's own controller models (SteamVR has them), all or none.
         size_t modelExtCount = 0;
         const char* const* modelExts = RenderModels::extensions(modelExtCount);
-        haveRenderModels = true;
+        haveRenderModels = opt.runtimeModels;
         for (size_t i = 0; i < modelExtCount; i++) haveRenderModels = haveRenderModels && runtimeHas(modelExts[i]);
         if (haveRenderModels) extensions.insert(extensions.end(), modelExts, modelExts + modelExtCount);
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -219,7 +205,10 @@ struct XrHelper::Impl {
             if (XR_SUCCEEDED(r)) break;
             if (r != XR_ERROR_FORM_FACTOR_UNAVAILABLE) return check(r, "xrGetSystem");
             if (attempt == 0) fprintf(stderr, "[helper] waiting for a headset...\n");
-            std::this_thread::sleep_for(std::chrono::seconds(2));
+            for (int i = 0; i < 20; i++) {
+                if (quit && *quit) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
         }
         XrViewConfigurationView views[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
         uint32_t n = 0;
@@ -302,6 +291,14 @@ struct XrHelper::Impl {
                 }
             }
             if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) logProfiles();
+            if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+                // The player recentred in the runtime (SteamVR's dashboard): the mod recentres too.
+                auto* change = (XrEventDataReferenceSpaceChangePending*)&event;
+                if (change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                    recenters++;
+                    fprintf(stderr, "[helper] the runtime recentred\n");
+                }
+            }
             if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_RENDER_MODELS_CHANGED_EXT && haveRenderModels)
                 refreshModels();
             event = XrEventDataBuffer{XR_TYPE_EVENT_DATA_BUFFER};
@@ -380,6 +377,14 @@ struct XrHelper::Impl {
         if (!ensureSwapchain(cursor, kCursorSize, kCursorSize) ||
             !fill(cursor, [&](uint64_t image) { backend.paintCursor(image, kCursorSize); }))
             destroySwapchain(cursor);
+        // The same colours as the mod's stand-in controllers, so which hand points is plain.
+        const uint8_t colors[2][3] = {{64, 140, 255}, {255, 115, 50}};
+        for (int h = 0; h < 2; h++) {
+            const uint8_t* c = colors[h];
+            if (!ensureSwapchain(rayColor[h], kCursorSize, kCursorSize) ||
+                !fill(rayColor[h], [&](uint64_t image) { backend.paintColor(image, kCursorSize, c[0], c[1], c[2]); }))
+                destroySwapchain(rayColor[h]);
+        }
     }
 
     // --- tracking -------------------------------------------------------------
@@ -430,7 +435,36 @@ struct XrHelper::Impl {
     }
 
     // The menu's pose in LOCAL, whichever way it is pinned.
-    XrPosef localPose(const PaneState& s) const { return s.view ? compose(head, viewPose(s)) : s.world; }
+    XrPosef localPose(const PaneState& s) const {
+        if (s.hand >= 0) return compose(handPose[s.hand], s.world);
+        return s.view ? compose(head, viewPose(s)) : s.world;
+    }
+
+    // Docked to a hand: shrunk to a palm-sized screen, its lower edge a few centimetres above
+    // the controller, facing back at the player and tilted up towards the eyes. In the
+    // controller's aim frame: -Z where it points, +Y up.
+    void dock(PaneState& s, int hand, const PaneLive& pane) {
+        float mpp = metresPerPixel();
+        float w = std::max(pane.rect.w * mpp, 0.01f), h = std::max(pane.rect.h * mpp, 0.01f);
+        s.scale = std::min(1.0f, std::min(0.28f / w, 0.22f / h));
+        const float tilt = -35.0f * kPi / 180.0f;
+        s.world.orientation = {std::sin(tilt / 2), 0, 0, std::cos(tilt / 2)};
+        V3 up = rotate(s.world.orientation, {0, 1, 0});
+        s.world.position = xr(add(V3{0, 0.05f, 0.03f}, mul(up, h * s.scale / 2)));
+        s.hand = hand;
+        s.view = false;
+        statesDirty = true;
+    }
+
+    // Taken off a hand: stays where it is in the room, at full size again.
+    void undock(PaneState& s) {
+        if (s.hand < 0) return;
+        XrPosef w = localPose(s);
+        w.orientation = facing(of(w.position), of(head.position));
+        s.world = w;
+        s.hand = -1;
+        statesDirty = true;
+    }
 
     static void setViewFrom(PaneState& s, V3 p) {
         float d = std::max(length(p), 0.2f);
@@ -460,6 +494,11 @@ struct XrHelper::Impl {
     }
 
     void toggle(PaneState& s) {
+        if (s.hand >= 0) {
+            undock(s);
+            s.scale = 1;
+            return;
+        }
         if (s.view) {
             XrPosef w = compose(head, viewPose(s));
             w.orientation = facing(of(w.position), of(head.position));
@@ -486,6 +525,8 @@ struct XrHelper::Impl {
             if (e.kind == PaneEvent::TogglePin) {
                 toggle(s);
                 fprintf(stderr, "[helper] %s pinned to %s\n", e.name.c_str(), s.view ? "the view" : "space");
+            } else if (s.hand >= 0) {
+                continue;  // on a controller: moved by hand, not by mouse
             } else if (s.view) {
                 s.yaw += e.dx * kDragRadPerPixel;
                 s.pitch = clampf(s.pitch - e.dy * kDragRadPerPixel, -1.4f, 1.4f);
@@ -507,12 +548,14 @@ struct XrHelper::Impl {
         FILE* f = fopen(statePath.c_str(), "r");
         if (!f) return;
         char name[128];
-        int viewPinned = 0;
+        // The second field: 0 space, 1 view, 2 left controller, 3 right controller.
+        int anchor = 0;
         PaneState s;
-        while (fscanf(f, "%127s %d %f %f %f %f %f %f %f %f %f %f %f", name, &viewPinned, &s.yaw, &s.pitch, &s.dist,
+        while (fscanf(f, "%127s %d %f %f %f %f %f %f %f %f %f %f %f", name, &anchor, &s.yaw, &s.pitch, &s.dist,
                       &s.world.position.x, &s.world.position.y, &s.world.position.z, &s.world.orientation.x,
                       &s.world.orientation.y, &s.world.orientation.z, &s.world.orientation.w, &s.scale) == 13) {
-            s.view = viewPinned != 0;
+            s.view = anchor == 1;
+            s.hand = anchor == 2 || anchor == 3 ? anchor - 2 : -1;
             states[name] = s;
         }
         fclose(f);
@@ -524,7 +567,8 @@ struct XrHelper::Impl {
         if (!f) return;
         for (const auto& kv : states) {
             const PaneState& s = kv.second;
-            fprintf(f, "%s %d %.5f %.5f %.5f %.5f %.5f %.5f %.6f %.6f %.6f %.6f %.4f\n", kv.first.c_str(), s.view ? 1 : 0,
+            int anchor = s.hand >= 0 ? 2 + s.hand : s.view ? 1 : 0;
+            fprintf(f, "%s %d %.5f %.5f %.5f %.5f %.5f %.5f %.6f %.6f %.6f %.6f %.4f\n", kv.first.c_str(), anchor,
                     s.yaw, s.pitch, s.dist, s.world.position.x, s.world.position.y, s.world.position.z,
                     s.world.orientation.x, s.world.orientation.y, s.world.orientation.z, s.world.orientation.w, s.scale);
         }
@@ -603,6 +647,7 @@ struct XrHelper::Impl {
             auto l = live.find(p.name);
             auto s = states.find(p.name);
             if (l == live.end() || !l->second.ready || !l->second.swapchain.released || s == states.end()) continue;
+            if (s->second.hand >= 0 && !handValid[s->second.hand]) continue;  // that controller is not tracked
             PaneTarget t;
             t.name = p.name;
             t.pose = localPose(s->second);
@@ -639,24 +684,31 @@ struct XrHelper::Impl {
         if (!profilesLogged) logProfiles();
         profilesLogged = true;
         fprintf(stderr,
-                "[helper] %.0f headset fps, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms, %zu menus%s\n",
-                xrFrames / seconds, gameFrames / seconds, double(requests - lastRequests) / seconds,
+                "[helper] %.0f headset fps, %d missed, slowest pass %.1f ms, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms, %zu menus%s\n",
+                xrFrames / seconds, missedFrames, slowestMs, gameFrames / seconds, double(requests - lastRequests) / seconds,
                 gameFrames ? ageFrames / gameFrames : 0.0, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
                 shownPanes.size(), arrange ? ", arranging" : "");
         statsStart = Clock::now();
-        xrFrames = gameFrames = 0;
+        xrFrames = gameFrames = missedFrames = 0;
+        slowestMs = 0;
         uploadMs = ageFrames = 0;
         lastRequests = requests;
     }
 
+    struct Ray {
+        bool show = false;
+        XrPosef pose{{0, 0, 0, 1}, {0, 0, 0}};
+        float length = 0;
+    };
+
     void submit(const XrFrameState& frame, const std::vector<PaneTarget>& panes, bool drawCursor, const XrPosef& cursorPose,
-                bool drawLaser, const XrPosef& laserPose) {
+                const Ray rays[2]) {
         std::vector<XrCompositionLayerBaseHeader*> layers;
         XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         std::vector<XrCompositionLayerQuad> quads;
-        quads.reserve(panes.size() + 2);
+        quads.reserve(panes.size() + 3);
 
         if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
             for (int e = 0; e < 2; e++) {
@@ -689,20 +741,21 @@ struct XrHelper::Impl {
                     // View-pinned menus are submitted in VIEW space, so the runtime keeps
                     // them locked to the head without a frame of lag.
                     q.space = s.view ? view : local;
-                    q.pose = s.view ? viewPose(s) : s.world;
+                    q.pose = s.view ? viewPose(s) : localPose(s);
                     q.size = {t.width, t.height};
                     quads.push_back(q);
                     layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
                 }
             }
-            if (drawLaser && cursor.released) {
+            for (int h = 0; h < 2; h++) {
+                if (!rays[h].show || !rayColor[h].released) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                q.subImage.swapchain = cursor.handle;
+                q.subImage.swapchain = rayColor[h].handle;
                 q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
-                q.pose = laserPose;
-                q.size = {0.003f, kLaserLength};
+                q.pose = rays[h].pose;
+                q.size = {0.003f, rays[h].length};
                 quads.push_back(q);
                 layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
             }
@@ -742,6 +795,10 @@ struct XrHelper::Impl {
             if (!arrange && statesDirty) saveStates();
         }
         applyEvents(http.takeEvents());
+
+        // Where each controller is, for menus docked to one: at the moment the frame is shown.
+        for (int h = 0; h < 2; h++)
+            handValid[h] = haveControllers && controllers.aim(h, frame.predictedDisplayTime, local, handPose[h]);
 
         std::vector<PaneTarget> panes = targets();
         ControllerResult result;
@@ -783,7 +840,7 @@ struct XrHelper::Impl {
             hands[h] = &handWire[h];
         }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
-        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands);
+        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters);
 
         // The runtime's controller models, posed for the same moment as the eyes. Models can
         // appear late (controllers switched on, profiles bound after the first sync), so look
@@ -799,15 +856,29 @@ struct XrHelper::Impl {
         for (const auto& move : result.moves) {
             auto it = states.find(move.first);
             if (it == states.end()) continue;
+            undock(it->second);  // taken off its controller as soon as it is carried
             if (it->second.view) setViewFrom(it->second, of(compose(inverse(head), move.second).position));
             else it->second.world = move.second;
             statesDirty = true;
+        }
+        for (const auto& drop : result.drops) {
+            auto it = states.find(drop.first);
+            auto l = live.find(drop.first);
+            if (it == states.end() || l == live.end()) continue;
+            if (drop.second >= 0) {
+                dock(it->second, drop.second, l->second);
+                fprintf(stderr, "[helper] %s docked to the %s controller\n", drop.first.c_str(),
+                        drop.second == 0 ? "left" : "right");
+            } else if (!it->second.view && it->second.scale != 1) {
+                it->second.scale = 1;  // was on a controller: full size again where it was left
+                statesDirty = true;
+            }
         }
         for (const std::string& name : result.toggles) {
             auto it = states.find(name);
             if (it != states.end()) toggle(it->second);
         }
-        if (!result.moves.empty() || !result.toggles.empty()) panes = targets();
+        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty()) panes = targets();
 
         // No request for a second: the game is closed, loading or paused. Show nothing
         // rather than a frozen last picture of it.
@@ -820,24 +891,25 @@ struct XrHelper::Impl {
         XrPosef cursorPose = result.cursorPose;
         bool drawCursor = gameAlive && (result.cursor || mouseCursor(panes, cursorPose));
 
-        // A laser along a controller pointing into the world: a thin strip from the hand,
-        // turned about its own length to face the head.
-        bool drawLaser = false;
-        XrPosef laserPose;
-        XrPosef handPose;
-        if (gameAlive && result.worldHand >= 0 &&
-            controllers.aim(result.worldHand, frame.predictedDisplayTime, local, handPose)) {
+        // Each hand's ray, in its own colour: a thin strip from the controller to the menu it
+        // meets (or a metre into the world), turned about its own length to face the head.
+        Ray rays[2];
+        for (int h = 0; h < 2 && gameAlive; h++) {
+            if (!result.ray[h]) continue;
+            const XrPosef& handPose = result.rayPose[h];
+            float len = std::max(0.02f, std::min(result.rayLength[h], kLaserLength));
             V3 along = rotate(handPose.orientation, {0, 0, -1});
             V3 origin = of(handPose.position);
             V3 toHead = sub(of(head.position), origin);
             V3 facingHead = normalize(sub(toHead, mul(along, dot(toHead, along))));
             if (length(facingHead) < 0.5f) facingHead = normalize(cross(along, {1, 0, 0}));
             V3 across = cross(along, facingHead);
-            laserPose.orientation = fromBasis(across, along, facingHead);
-            laserPose.position = xr(add(origin, mul(along, kLaserLength / 2)));
-            drawLaser = true;
+            rays[h].pose.orientation = fromBasis(across, along, facingHead);
+            rays[h].pose.position = xr(add(origin, mul(along, len / 2)));
+            rays[h].length = len;
+            rays[h].show = true;
         }
-        submit(frame, panes, drawCursor, cursorPose, drawLaser, laserPose);
+        submit(frame, panes, drawCursor, cursorPose, rays);
 
         if (statesDirty && std::chrono::duration<double>(Clock::now() - lastSave).count() > 2.0) saveStates();
     }
@@ -846,9 +918,10 @@ struct XrHelper::Impl {
 XrHelper::XrHelper(Backend& backend, Input* input) : impl_(new Impl(backend, input)) {}
 XrHelper::~XrHelper() = default;
 
-bool XrHelper::init(const XrOptions& options) {
+bool XrHelper::init(const XrOptions& options, const std::atomic<bool>* quit) {
     Impl& m = *impl_;
     m.opt = options;
+    m.quit = quit;
     if (!m.createInstance() || !m.findSystem()) return false;
     if (!m.backend.createDevice(m.instance, m.system)) return false;
     if (!m.createSession()) return false;
@@ -887,6 +960,14 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
         if (!m.check(xrWaitFrame(m.session, &wait, &frame), "xrWaitFrame")) break;
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
         if (!m.check(xrBeginFrame(m.session, &begin), "xrBeginFrame")) break;
+        auto passStart = Clock::now();
+        // A display time more than one period after the last one: frames went by unsubmitted.
+        if (m.lastDisplayTime && frame.predictedDisplayPeriod > 0) {
+            XrTime gap = frame.predictedDisplayTime - m.lastDisplayTime;
+            if (gap > frame.predictedDisplayPeriod * 3 / 2)
+                m.missedFrames += int((gap + frame.predictedDisplayPeriod / 2) / frame.predictedDisplayPeriod) - 1;
+        }
+        m.lastDisplayTime = frame.predictedDisplayTime;
 
         // The game shows this pose roughly one of its frames from now; the
         // stamped pose is what gets submitted, and reprojection covers the rest.
@@ -897,6 +978,7 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
         m.ring[record.id % kRing] = record;
         m.frame(http, frame, record, tracking, frame.predictedDisplayTime + extra);
         m.xrFrames++;
+        m.slowestMs = std::max(m.slowestMs, std::chrono::duration<double, std::milli>(Clock::now() - passStart).count());
         if (m.opt.verbose) m.report(http);
     }
 

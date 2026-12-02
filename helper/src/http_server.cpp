@@ -174,7 +174,7 @@ void HttpServer::stop() {
 }
 
 void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                         const WirePose* aim, const WirePose* const* hands) {
+                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -185,6 +185,7 @@ void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWi
         for (int k = 0; k < 3; k++) putF(p + 140 + 28 * h + 4 * k, hands[h]->pos[k]);
         for (int k = 0; k < 4; k++) putF(p + 152 + 28 * h + 4 * k, hands[h]->ori[k]);
     }
+    flags |= (recenters & 0xFFu) << 8;  // bits 8-15: the runtime recentred this many times (mod 256)
     put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);
@@ -246,6 +247,13 @@ void HttpServer::publishModels(const ModelFrame models[2]) {
 void HttpServer::setModelSource(std::function<std::vector<uint8_t>(int)> source) {
     std::lock_guard<std::mutex> lock(mutex_);
     modelSource_ = std::move(source);
+}
+
+void HttpServer::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    havePayload_ = false;
+    modelTrailer_.clear();
+    modelSource_ = nullptr;
 }
 
 Layout HttpServer::layout() {

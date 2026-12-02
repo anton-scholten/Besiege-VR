@@ -13,7 +13,9 @@ namespace {
 
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
+constexpr float kRayLength = 1.0f;                    // metres of ray when it meets no menu
 constexpr float kStickAt = 0.6f;
+constexpr float kDockRadius = 0.25f;  // a menu let go this close to the other controller docks to it
 
 // A key or chord held while `down` is true, released once when it goes false.
 struct HeldKeys {
@@ -360,12 +362,15 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     sync.activeActionSets = &active;
     if (XR_FAILED(xrSyncActions(m.session, &sync))) return;
 
-    XrPosef aimPose[2];
+    XrPosef aimPose[2] = {{{0, 0, 0, 1}, {0, 0, 0}}, {{0, 0, 0, 1}, {0, 0, 0}}};
     bool located[2];
     Hit hit[2];
     for (int h = 0; h < 2; h++) {
         located[h] = m.locateAim(h, time, space, aimPose[h]);
         if (located[h]) hit[h] = Impl::hitTest(aimPose[h], panes);
+        out.ray[h] = located[h];
+        out.rayPose[h] = aimPose[h];
+        out.rayLength[h] = located[h] && hit[h].pane >= 0 ? hit[h].t : kRayLength;
     }
 
     if (arrange) {
@@ -385,6 +390,17 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 g.lx = hit[h].lx;
                 g.ly = hit[h].ly;
             } else if (!g.name.empty() && t < kReleaseAt) {
+                // Let go: next to the other controller it docks there, anywhere else it stays.
+                V3 origin = of(aimPose[h].position);
+                V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
+                V3 point = add(origin, mul(dir, g.t));
+                XrQuaternionf face = facing(point, of(head.position));
+                V3 centre = sub(point, rotate(face, {g.lx, g.ly, 0}));
+                int other = 1 - h, dock = -1;
+                XrPosef otherGrip;
+                if (grip(other, time, space, otherGrip) && length(sub(centre, of(otherGrip.position))) < kDockRadius)
+                    dock = other;
+                out.drops.push_back({g.name, dock});
                 g = Grab{};
             }
             if (!g.name.empty()) {

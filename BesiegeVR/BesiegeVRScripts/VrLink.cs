@@ -24,6 +24,8 @@ namespace BesiegeVR
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
 
         public bool Connected;
+        /// <summary>How often the runtime recentred (mod 256): the mod follows when it changes.</summary>
+        public int RuntimeRecenters = -1;
         public bool TrackingValid;
         public uint PoseId;
         public uint Flags;
@@ -136,6 +138,7 @@ namespace BesiegeVR
             RecommendedHeight = (int)U32(d, 16);
             RefreshRate = F32(d, 20);
             TrackingValid = (Flags & FlagTracking) != 0;
+            RuntimeRecenters = (int)((Flags >> 8) & 0xFFu);
             for (int e = 0; e < 2; e++)
             {
                 int o = 24 + e * 44;

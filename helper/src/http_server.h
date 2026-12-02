@@ -26,12 +26,14 @@ public:
     // Called by the frame loop with each newly predicted pose. `aim`, if not null: a
     // controller points into the world along it.
     void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                 const WirePose* aim = nullptr, const WirePose* const* hands = nullptr);
+                 const WirePose* aim = nullptr, const WirePose* const* hands = nullptr, uint32_t recenters = 0);
 
     // The runtime's controller models this frame: appended to every pose answer.
     void publishModels(const ModelFrame models[2]);
     // Where `/model?hand=N` gets a hand's model asset from.
     void setModelSource(std::function<std::vector<uint8_t>(int)> source);
+    // The headset is gone: answer 503 again until the next publish, so the mod switches VR off.
+    void clear();
 
     Layout layout();
     std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call

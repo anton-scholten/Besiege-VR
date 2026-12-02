@@ -361,6 +361,17 @@ void D3D11Backend::paintCursor(uint64_t image, int size) {
     impl_->context->UpdateSubresource((ID3D11Texture2D*)(uintptr_t)image, 0, nullptr, pixels.data(), UINT(size * 4), 0);
 }
 
+void D3D11Backend::paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) {
+    std::vector<uint8_t> pixels(size_t(size) * size_t(size) * 4);
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        pixels[i] = b;  // BGRA
+        pixels[i + 1] = g;
+        pixels[i + 2] = r;
+        pixels[i + 3] = 255;
+    }
+    impl_->context->UpdateSubresource((ID3D11Texture2D*)(uintptr_t)image, 0, nullptr, pixels.data(), UINT(size * 4), 0);
+}
+
 double D3D11Backend::grabMs() {
     double mean = impl_->grabCount ? impl_->grabTotal / impl_->grabCount : 0.0;
     impl_->grabTotal = 0;

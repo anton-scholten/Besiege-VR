@@ -3,7 +3,8 @@
 // needs no change for any of it -- the menus are its ordinary window.
 //
 // In arrange mode the trigger grabs a menu and moves it instead, and the primary
-// button flips it between pinned in space and pinned to the view.
+// button flips it between pinned in space and pinned to the view. Let go of a menu next
+// to the other controller and it docks there, hovering above it.
 #pragma once
 
 #include "common.h"
@@ -33,6 +34,14 @@ struct ControllerResult {
     XrPosef cursorPose{{0, 0, 0, 1}, {0, 0, 0}};
     std::vector<std::pair<std::string, XrPosef>> moves;  // menus dragged to a new pose
     std::vector<std::string> toggles;                    // menus whose pin to flip
+    // Menus let go of this frame, and the hand they were dropped by (0 left, 1 right): docked
+    // there, or -1 when dropped anywhere else (they stay in space where they were let go).
+    std::vector<std::pair<std::string, int>> drops;
+    // Each hand's ray, to draw: located, where it starts and points, how far it reaches
+    // (to the menu it meets, or the default length).
+    bool ray[2] = {false, false};
+    XrPosef rayPose[2];
+    float rayLength[2] = {0, 0};
 };
 
 class Controllers {

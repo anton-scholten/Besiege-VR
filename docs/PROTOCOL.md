@@ -53,7 +53,7 @@ Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 | --- | --- | --- |
 | 0 | u32 | magic `0x31525642` ("BVR1") |
 | 4 | u32 | pose id, increments every headset frame |
-| 8 | u32 | flags: bit 0 = orientation tracking valid |
+| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes |
 | 12 | u32 | runtime's recommended eye width |
 | 16 | u32 | recommended eye height |
 | 20 | f32 | display refresh, Hz |
@@ -63,6 +63,32 @@ Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 | 112 | 28 bytes | aim pose, if flags bit 1: position (3 × f32), orientation (4 × f32) |
 | 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
+
+### Controller models (trailer)
+
+When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
+does, Monado does not), the answer continues after the 196 bytes:
+
+| Size | Field |
+| --- | --- |
+| u32 | magic `0x48525642` ("BVRH") |
+| per hand (left, then right): | |
+| u32 | model version; 0 = no model for this hand. Changes when the model does. |
+| u32 | flags: bit 0 = the model's pose below is valid |
+| 28 bytes | the model's origin: position, orientation (same space and moment as the eyes) |
+| u32 | node count N |
+| N × 32 bytes | each moving part (button, stick, trigger): pose relative to its parent node, then u32 visible |
+
+The model itself is fetched once per version:
+
+```
+GET http://127.0.0.1:47811/model?hand=0|1
+```
+
+answered with "BVRM" (u32), the version (u32), N (u32), N node names of 64 bytes each (the
+order of the trailer's nodes), the glTF binary's size (u32) and the glTF binary. 404 when
+the hand has no model. The mod draws it in place of its own simple controller (`VrHands`,
+`VrGltf`).
 
 Flags bits 2 and 3: that hand's controller is tracked, and its grip pose (where the hand
 holds it, OpenXR's `input/grip/pose`) follows, in the same space and for the same moment

@@ -47,12 +47,41 @@ Set `BESIEGE_DIR` if your install isn't found automatically.
 
 ## Play
 
+### With SteamVR: set it up once
+
+In Steam, right-click Besiege → **Properties** → **Launch options**, and put the full path
+of the helper in front of `%command%` — `./tools/build-helper.sh` prints the exact line to
+paste. Steam runs the line as it is, so `/path/to/` below must become the real folder, or
+Besiege will not start at all:
+
+```
+/path/to/besiege-vr-helper %command%
+```
+
+```
+"C:\path\to\besiege-vr-helper.exe" %command%
+```
+
+From then on Steam starts the helper with the game. If SteamVR is running — you started
+Besiege from SteamVR's library, or with SteamVR open — the game comes up in the headset;
+if not, it plays flat as always, and goes into the headset as soon as SteamVR starts.
+Closing SteamVR leaves the game flat again; quitting Besiege closes the helper. Enable
+**Besiege VR** in the mods menu once, the first time. The helper's messages go to
+`~/.config/besiege-vr/helper.log` (`%APPDATA%\besiege-vr\helper.log`).
+
+Helper options go before `%command%` (`besiege-vr-helper --no-controllers %command%`).
+With `--runtime` the helper uses that runtime whenever it answers instead of waiting
+for SteamVR.
+
+### By hand, with any runtime
+
 1. Start your headset's runtime (SteamVR, WiVRn, Monado).
-2. Run `besiege-vr-helper`.
+2. Run `besiege-vr-helper`. It picks SteamVR if SteamVR is running, else the system's
+   OpenXR runtime; `--runtime` chooses.
 3. Start Besiege, enable **Besiege VR** in the mods menu, enter a level or the sandbox.
 
 VR switches on by itself when the helper is found, and off again — leaving the game
-exactly as it was — when the helper closes.
+exactly as it was — when the helper closes. `Alt+V` turns it off and on while it runs.
 
 On your monitor the window shows the two eyes side by side and the game's normal view
 shrunk into a panel below. That is what the helper reads; leave the game **fullscreen**
@@ -79,10 +108,12 @@ on a table in front of you. Walk round it, lean in.
 ## Menus
 
 Each of Besiege's menus floats on its own: the top toolbar, the block bar, the level
-editor, the block mapper, other mods' windows. Each is either **pinned in space** — it
-stays where you put it in the room — or **pinned to your view**, following your head
-at the angle you gave it. The toolbars start pinned to your view, at the top and
-bottom; windows start pinned in space, where you were looking when they opened.
+editor, the block mapper, the options and mods windows, other mods' windows. Each is
+**pinned in space** — it stays where you put it in the room, like a painting — or
+**pinned to your view**, following your head at the angle you gave it, or **docked to a
+controller**, hovering just above it as a small screen you hold. The toolbars start
+pinned to your view, at the top and bottom; windows start pinned in space, where you
+were looking when they opened.
 
 To move them, enter **arrange mode**. The game ignores clicks while you do.
 
@@ -90,7 +121,9 @@ To move them, enter **arrange mode**. The game ignores clicks while you do.
 | --- | --- |
 | `Alt+A` / left stick click | Arrange mode on / off |
 | Drag with the mouse / hold trigger on a menu | Move it |
-| `Alt+P` over a menu / A or X on it | Switch between pinned in space and pinned to your view |
+| Carry it with the trigger and let go next to your other controller | Dock it to that controller |
+| Carry a docked menu away and let go | Back in space, full size, where you left it |
+| `Alt+P` over a menu / A or X on it | Switch between pinned in space and pinned to your view (a docked menu goes back in space) |
 | `Alt+O` | Put every menu back where it started |
 
 Where each menu goes is remembered between sessions (`~/.config/besiege-vr/panes.txt`,
@@ -142,6 +175,7 @@ Press `Ctrl+K`:
 | `vr eyescale <n>` | Eye resolution, 0.25–1 of what the window and headset allow |
 | `vr reserve <n>` | Share of the window height kept for menus (sharper menus, smaller eyes) |
 | `vr uirate <n>` | Redraw the menus every n frames |
+| `vr framerate auto` / `full` / `half` / `off` | Hold the game to the headset's frame rate, or half of it (`auto`: half when the game can't keep up, decided again in each scene); `off` leaves the game's own cap |
 | `vr effects on\|off` | Let Besiege's screen effects (blur behind panels) run while in VR |
 | `vr screenui on\|off` | Let the interface also draw to the monitor (costs frame rate) |
 
@@ -173,7 +207,13 @@ headset, for checking the game side; see [docs/TESTING.md](docs/TESTING.md).
   the left eye.
 - **Comfort.** Each frame reaches the headset with the head pose it was drawn for, and
   the runtime corrects for the rest, so turning your head stays smooth even when the
-  game's frame rate isn't.
+  game's frame rate isn't. Moving through the world is only as smooth as the game's frame
+  rate, so the mod holds the game to the headset's rate, or to exactly half of it when
+  the game can't keep up (an even 45 judders less than an uneven 80 on a 90 Hz headset).
+  If it still stutters, `helper.log` prints headset fps, missed frames and game fps
+  every 5 seconds.
+
+HP Reverb G2 on Linux (SteamVR, Wayland vs X11, 90 Hz, Monado, audio): [HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux).
 
 How the two halves fit together: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
