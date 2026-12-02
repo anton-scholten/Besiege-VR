@@ -46,8 +46,13 @@ the unit instead of starting the service:
 sudo apt install monado-service
 systemctl --user set-environment SIMULATED_ENABLE=1 XRT_COMPOSITOR_FORCE_XCB=1
 systemctl --user stop monado.service          # so the next client starts it with that environment
-./helper/build/besiege-vr-helper --verbose
+./helper/build/besiege-vr-helper --verbose --runtime /usr/share/openxr/1/openxr_monado.json
 ```
+
+Name Monado's manifest even where Monado is the system's default: a user default in
+`~/.config/openxr/1/active_runtime.json` (SteamVR's "Set as OpenXR runtime" writes one)
+wins over `/etc/xdg`, and a running SteamVR wins when no runtime is given. Debian's
+manifest, not `--runtime monado`, which finds a self-built Monado first.
 
 `XRT_COMPOSITOR_NULL=1` instead of `XRT_COMPOSITOR_FORCE_XCB=1` runs the same with no
 window. Put things back afterwards:
@@ -135,3 +140,51 @@ mouse while testing anything else.
 
 Anything drawn into the game window lands in the headset too — MangoHud's bar shows in
 the left eye.
+
+## 6. HP Reverb G2 on Monado
+
+Debian's Monado drives the G2 once SLAM is off (how, and what does not work:
+[HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux)). With the helper on it, level editor, TITAN Xp, 4K window,
+eyes 1608x1608 (window-limited):
+
+```
+[helper] 90 headset fps, 81 game fps, 143 requests/s, pose age 3.0 frames, grab 6.9 ms, upload 0.3 ms, 3 menus
+```
+
+## 7. Started by Steam, beside SteamVR
+
+`besiege-vr-helper [options] GAME...` starts GAME and lives as long as it does; any command
+stands in for the game. Its messages go to `~/.config/besiege-vr/helper.log`, or `--log`.
+
+- `besiege-vr-helper --log /tmp/l sh -c 'sleep 3; exit 3'`: exits 3 after 3 s, the log
+  says `waiting for SteamVR`. A `kill -TERM` of the helper reaches the game first.
+- SteamVR detection without SteamVR: copy `sleep` to a file named `vrserver`, and give the
+  helper a `HOME` holding `.local/share/Steam/steamapps/common/SteamVR/steamxr_linux64.json`
+  pointing at a missing library. Running the fake `vrserver` gives `SteamVR is running`, a
+  failed instance, `out of VR until SteamVR restarts`; a second run of it tries again.
+- A session lost and made again in one process: Monado as in section 2, the helper with
+  `--runtime /usr/share/openxr/1/openxr_monado.json sleep 30`, and
+  `systemctl --user stop monado.service` mid-way. `curl -o /dev/null -w '%{http_code}'
+  127.0.0.1:47811/frame` reads 200, then 503 (the mod switches VR off), then 200 once the
+  helper has reconnected five seconds later. (`--runtime monado` finds a self-built Monado
+  first, whose client refuses Debian's service.)
+
+Not yet checked: through Steam's own launch option with real SteamVR, and SteamVR closing
+under a live session (its instance going away is the path above, but SteamVR's own
+teardown has not been watched).
+
+## 8. In the headset: options, mods, title clicks, docking, pacing
+
+What to look at after changing any of these; none of it can be seen without a headset.
+
+- Title screen, OPTIONS and MODS: each opens as one whole floating window (`menus: ...
+  OptionsMenu(...)` / `Mod_List(...)` in `Player.log`), not slices of it in other menus.
+- Title screen, pointing at a planet or island with the controller: the hover label shows and
+  the trigger loads it. Before the fix the pick stopped on `HUD Cam`'s click-catcher.
+- Arrange mode (`Alt+A` or left stick click): carry a menu with the right trigger and let go
+  next to the left controller. `helper.log` says `<name> docked to the left controller`; it
+  hovers above that controller and follows it. Carry it off and let go: full size, in space.
+  `panes.txt` keeps 2 or 3 in the second field across a restart.
+- Pacing: `vr stats` ends with `held to 90 fps (auto)` (or 45 after `game at .. fps ...: holding
+  it to 45` in `Player.log`). `helper.log`'s `missed` column stays near 0;
+  `vrcmd --stats` (see MODDING-NOTES) gives SteamVR's own dropped-frame count.

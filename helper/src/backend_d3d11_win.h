@@ -27,6 +27,7 @@ public:
     void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) override;
     bool fillsWholeImage() const override;
     void paintCursor(uint64_t image, int size) override;
+    void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) override;
     double grabMs() override;
 
 private:

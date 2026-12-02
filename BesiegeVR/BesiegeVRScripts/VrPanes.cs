@@ -32,7 +32,25 @@ namespace BesiegeVR
         static Canvas[] canvases = new Canvas[0];
         static float nextCanvasScan;
 
-        public static List<VrPane> Detect(Rect clip, bool gameView)
+        // The title screen's interface root, and its children that are not menus: the planets'
+        // hover labels (they belong beside the planets) and a full-screen fade.
+        const string TitleHudRoot = "HUD Cam";
+        static readonly string[] TitleHudSkip = { "TOOLTIPS", "FADE" };
+
+        // Menus that are scene roots of their own, outside HUD and HUD Cam: the options window
+        // (MainOptionsMenu, the title's OPTIONS and the cog in levels) and the title's mod list
+        // (ModListUI). Both are mesh UI drawn by an interface camera, behind full-screen backdrops.
+        static readonly string[] RootMenus = { "OptionsMenu", "Mod List" };
+        static readonly GameObject[] rootMenus = new GameObject[RootMenus.Length];
+        static float nextRootScan;
+
+        // A renderer covering this share of the window is a backdrop (a blur, a click-catcher),
+        // not the menu: left out of the menu's rectangle.
+        const float BackdropShare = 0.8f;
+
+        /// <param name="titleHud">Title mode: the title's logo and buttons (children of the "HUD
+        /// Cam" object) are menus too.</param>
+        public static List<VrPane> Detect(Rect clip, bool gameView, bool titleHud)
         {
             panes.Clear();
             names.Clear();
@@ -44,8 +62,39 @@ namespace BesiegeVR
                 foreach (Transform child in hud.transform)
                 {
                     Rect r;
-                    if (child.gameObject.activeInHierarchy && MeshRect(child, out r)) Add(child.name, r, clip);
+                    if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add(child.name, r, clip);
                 }
+            }
+
+            if (titleHud)
+            {
+                GameObject title = GameObject.Find(TitleHudRoot);
+                if (title != null)
+                {
+                    foreach (Transform child in title.transform)
+                    {
+                        if (System.Array.IndexOf(TitleHudSkip, child.name) >= 0) continue;
+                        Rect r;
+                        if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add("Title_" + child.name, r, clip);
+                    }
+                }
+            }
+
+            // GameObject.Find only finds active objects, so a scan finds the menus that are open.
+            if (Time.unscaledTime >= nextRootScan)
+            {
+                nextRootScan = Time.unscaledTime + 0.25f;
+                for (int i = 0; i < RootMenus.Length; i++)
+                {
+                    GameObject g = GameObject.Find(RootMenus[i]);
+                    rootMenus[i] = g != null && g.transform.parent == null ? g : null;
+                }
+            }
+            for (int i = 0; i < rootMenus.Length; i++)
+            {
+                GameObject g = rootMenus[i];
+                Rect r;
+                if (g != null && g.activeInHierarchy && MeshRect(g.transform, clip, out r)) Add(RootMenus[i], r, clip);
             }
 
             Rect mapper;
@@ -69,17 +118,29 @@ namespace BesiegeVR
             return panes;
         }
 
-        /// <summary>Union of a hierarchy's renderers on screen, window pixels, top-left origin.</summary>
-        public static bool MeshRect(Transform root, out Rect rect)
+        /// <summary>
+        /// Union of a hierarchy's renderers on screen, window pixels, top-left origin. Renderers
+        /// covering most of `clip` are backdrops and left out: the options window sits on a
+        /// full-screen blur and click-catcher, which would make the whole thing one screen-sized
+        /// "menu" (and those are dropped as invisible overlays).
+        /// </summary>
+        public static bool MeshRect(Transform root, Rect clip, out Rect rect)
         {
             // Only what was drawn last frame: the HUD keeps whole off-screen strips (the
             // block bar's every block, ZONE COMPLETE's banner) that would stretch a
             // menu across the screen and beyond.
             Bounds2 box = new Bounds2();
+            float backdrop = clip.width * clip.height * BackdropShare;
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(false))
+            {
                 // Not Renderer.isVisible: the interface renders only into a texture, every other
                 // frame, so it is "not visible" half the time. Off-screen parts are clipped instead.
-                if (r.enabled && !Transparent(r)) AddRenderer(r, ref box);
+                if (!r.enabled || Transparent(r)) continue;
+                Bounds2 one = new Bounds2();
+                AddRenderer(r, ref one);
+                if (one.Area(clip) >= backdrop) continue;
+                box.Merge(one);
+            }
             return box.ToRect(out rect);
         }
 
@@ -226,6 +287,25 @@ namespace BesiegeVR
                 xMax = Mathf.Max(xMax, p.x);
                 yMin = Mathf.Min(yMin, p.y);
                 yMax = Mathf.Max(yMax, p.y);
+            }
+
+            public void Merge(Bounds2 other)
+            {
+                if (!other.any) return;
+                Add(new Vector2(other.xMin, other.yMin));
+                Add(new Vector2(other.xMax, other.yMax));
+            }
+
+            /// <summary>Area inside `clip` (window pixels; clip's y is top-left, but only sizes matter
+            /// here and clip spans the window).</summary>
+            public float Area(Rect clip)
+            {
+                if (!any) return 0f;
+                Rect r;
+                ToRect(out r);
+                float w = Mathf.Min(r.xMax, clip.xMax) - Mathf.Max(r.xMin, clip.xMin);
+                float h = Mathf.Min(r.yMax, clip.yMax) - Mathf.Max(r.yMin, clip.yMin);
+                return w > 0f && h > 0f ? w * h : 0f;
             }
 
             public bool ToRect(out Rect rect)

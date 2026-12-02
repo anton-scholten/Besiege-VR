@@ -174,11 +174,19 @@ void HttpServer::stop() {
 }
 
 void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                         const WirePose* aim) {
+                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
-    put32(p + 8, (tracking ? kFlagTracking : 0) | (aim ? kFlagPointer : 0));
+    uint32_t flags = (tracking ? kFlagTracking : 0) | (aim ? kFlagPointer : 0);
+    for (int h = 0; h < 2; h++) {
+        if (!hands || !hands[h]) continue;
+        flags |= h == 0 ? kFlagLeftHand : kFlagRightHand;
+        for (int k = 0; k < 3; k++) putF(p + 140 + 28 * h + 4 * k, hands[h]->pos[k]);
+        for (int k = 0; k < 4; k++) putF(p + 152 + 28 * h + 4 * k, hands[h]->ori[k]);
+    }
+    flags |= (recenters & 0xFFu) << 8;  // bits 8-15: the runtime recentred this many times (mod 256)
+    put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);
         for (int k = 0; k < 4; k++) putF(p + 124 + 4 * k, aim->ori[k]);
@@ -195,6 +203,57 @@ void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWi
     std::lock_guard<std::mutex> lock(mutex_);
     memcpy(payload_, p, kPayloadSize);
     havePayload_ = true;
+}
+
+namespace {
+
+void appendU32(std::vector<uint8_t>& out, uint32_t v) {
+    for (int i = 0; i < 4; i++) out.push_back(uint8_t(v >> (8 * i)));
+}
+
+void appendF(std::vector<uint8_t>& out, float f) {
+    uint32_t v;
+    memcpy(&v, &f, 4);
+    appendU32(out, v);
+}
+
+void appendPose(std::vector<uint8_t>& out, const XrPosef& p) {
+    appendF(out, p.position.x), appendF(out, p.position.y), appendF(out, p.position.z);
+    appendF(out, p.orientation.x), appendF(out, p.orientation.y), appendF(out, p.orientation.z), appendF(out, p.orientation.w);
+}
+
+}  // namespace
+
+void HttpServer::publishModels(const ModelFrame models[2]) {
+    // "BVRH", then per hand: model version (0: none), flags (bit 0: located), pose,
+    // node count, and per node its pose and visibility. docs/PROTOCOL.md.
+    std::vector<uint8_t> t;
+    appendU32(t, 0x48525642u);
+    for (int h = 0; h < 2; h++) {
+        const ModelFrame& f = models[h];
+        appendU32(t, f.version);
+        appendU32(t, f.located ? 1u : 0u);
+        appendPose(t, f.pose);
+        appendU32(t, uint32_t(f.nodes.size()));
+        for (const ModelNodeState& n : f.nodes) {
+            appendPose(t, n.pose);
+            appendU32(t, n.visible ? 1u : 0u);
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    modelTrailer_.swap(t);
+}
+
+void HttpServer::setModelSource(std::function<std::vector<uint8_t>(int)> source) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    modelSource_ = std::move(source);
+}
+
+void HttpServer::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    havePayload_ = false;
+    modelTrailer_.clear();
+    modelSource_ = nullptr;
 }
 
 Layout HttpServer::layout() {
@@ -292,7 +351,7 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
 
     char header[256];
     if (path == "/frame") {
-        uint8_t body[kPayloadSize];
+        std::vector<uint8_t> body(kPayloadSize);
         bool have;
         {
             // Every request is answered, so every event in one is seen exactly once.
@@ -305,16 +364,34 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
             lastRequest_ = std::chrono::steady_clock::now();
             requests_++;
             have = havePayload_;
-            memcpy(body, payload_, kPayloadSize);
+            memcpy(body.data(), payload_, kPayloadSize);
+            body.insert(body.end(), modelTrailer_.begin(), modelTrailer_.end());
         }
         if (have) {
             int n = snprintf(header, sizeof header,
                              "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-                             "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", unsigned(kPayloadSize));
-            return sendAll(fd, header, size_t(n)) && sendAll(fd, (const char*)body, kPayloadSize) && !closeAfter;
+                             "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", unsigned(body.size()));
+            return sendAll(fd, header, size_t(n)) && sendAll(fd, (const char*)body.data(), body.size()) && !closeAfter;
         }
         const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
         return sendAll(fd, busy, strlen(busy)) && !closeAfter;
+    }
+
+    if (path == "/model") {
+        // A hand's controller model, fetched once per version (docs/PROTOCOL.md).
+        int hand = query.find("hand=1") != std::string::npos ? 1 : 0;
+        std::function<std::vector<uint8_t>(int)> source;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            source = modelSource_;
+        }
+        std::vector<uint8_t> blob = source ? source(hand) : std::vector<uint8_t>();
+        if (!blob.empty()) {
+            int n = snprintf(header, sizeof header,
+                             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                             "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", unsigned(blob.size()));
+            return sendAll(fd, header, size_t(n)) && sendAll(fd, (const char*)blob.data(), blob.size()) && !closeAfter;
+        }
     }
 
     std::string text = path == "/" ? "Besiege VR helper\n" : "not found\n";

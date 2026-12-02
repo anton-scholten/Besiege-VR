@@ -2,6 +2,7 @@
 
 #include "xr_math.h"
 
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,7 +13,9 @@ namespace {
 
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
+constexpr float kRayLength = 1.0f;                    // metres of ray when it meets no menu
 constexpr float kStickAt = 0.6f;
+constexpr float kDockRadius = 0.25f;  // a menu let go this close to the other controller docks to it
 
 // A key or chord held while `down` is true, released once when it goes false.
 struct HeldKeys {
@@ -52,10 +55,13 @@ struct Controllers::Impl {
     bool ready = false;
 
     XrActionSet set = XR_NULL_HANDLE;
-    XrAction aim = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
+    XrAction aim = XR_NULL_HANDLE, gripPose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
              primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, arrangeToggle = XR_NULL_HANDLE;
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};  // the latest head pose update() was given
+    bool haveHead = false;
 
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
     bool primaryWas[2] = {false, false};
@@ -69,6 +75,10 @@ struct Controllers::Impl {
 
     void destroy() {
         for (XrSpace& s : aimSpace) {
+            if (s != XR_NULL_HANDLE) xrDestroySpace(s);
+            s = XR_NULL_HANDLE;
+        }
+        for (XrSpace& s : gripSpace) {
             if (s != XR_NULL_HANDLE) xrDestroySpace(s);
             s = XR_NULL_HANDLE;
         }
@@ -162,12 +172,31 @@ struct Controllers::Impl {
         pointingHand = -1;
     }
 
-    bool locateAim(int h, XrTime time, XrSpace space, XrPosef& pose) {
+    bool locateAim(int h, XrTime time, XrSpace space, XrPosef& pose) { return locate(aimSpace[h], h, time, space, pose); }
+
+    // A controller the runtime only turns (Monado's WMR controllers: an IMU, no position)
+    // gets a position from a simple arm: a shoulder below and beside the head, turned with
+    // the head's heading, and a forearm along the controller. Without this it sits wherever
+    // the runtime parks it -- Monado puts it 1.2 m above the tracking origin.
+    void armModel(int h, XrPosef& pose) const {
+        V3 forward = rotate(head.orientation, {0, 0, -1});
+        forward.y = 0;
+        forward = length(forward) < 1e-3f ? V3{0, 0, -1} : normalize(forward);
+        V3 right = cross(forward, {0, 1, 0});
+        float side = h == kLeft ? -1.0f : 1.0f;
+        V3 shoulder = add(add(of(head.position), mul(right, 0.2f * side)), {0, -0.5f, 0});
+        pose.position = xr(add(shoulder, rotate(pose.orientation, {0, 0, -0.35f})));
+    }
+
+    bool locate(XrSpace actionSpace, int h, XrTime time, XrSpace space, XrPosef& pose) {
+        if (actionSpace == XR_NULL_HANDLE) return false;
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        if (XR_FAILED(xrLocateSpace(aimSpace[h], space, time, &loc))) return false;
-        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if ((loc.locationFlags & need) != need) return false;
+        if (XR_FAILED(xrLocateSpace(actionSpace, space, time, &loc))) return false;
+        if (!(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return false;
         pose = loc.pose;
+        if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) return true;
+        if (!haveHead) return (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+        armModel(h, pose);
         return true;
     }
 
@@ -202,7 +231,7 @@ Controllers::~Controllers() = default;
 
 void Controllers::shutdown() { impl_->destroy(); }
 
-bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
+bool Controllers::init(XrInstance instance, XrSession session, Input* input, bool hpProfile) {
     Impl& m = *impl_;
     m.instance = instance;
     m.session = session;
@@ -216,6 +245,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
     m.hand[kRight] = m.path("/user/hand/right");
 
     m.aim = m.makeAction("aim", "Point", XR_ACTION_TYPE_POSE_INPUT);
+    m.gripPose = m.makeAction("grip", "Hold", XR_ACTION_TYPE_POSE_INPUT);
     m.trigger = m.makeAction("click", "Left click / grab menu", XR_ACTION_TYPE_FLOAT_INPUT);
     m.squeeze = m.makeAction("right_click", "Right click", XR_ACTION_TYPE_FLOAT_INPUT);
     m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
@@ -224,12 +254,15 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
     m.arrangeToggle = m.makeAction("arrange", "Arrange menus", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
+    const char* gripPose = "input/grip/pose";
     m.suggest("/interaction_profiles/khr/simple_controller",
               {{m.aim, aimPose, aimPose},
+               {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/select/click", "input/select/click"},
                {m.secondary, "input/menu/click", "input/menu/click"}});
     m.suggest("/interaction_profiles/valve/index_controller",
               {{m.aim, aimPose, aimPose},
+               {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -238,6 +271,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
                {m.arrangeToggle, "input/thumbstick/click", nullptr}});
     m.suggest("/interaction_profiles/oculus/touch_controller",
               {{m.aim, aimPose, aimPose},
+               {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -246,13 +280,25 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
                {m.arrangeToggle, "input/thumbstick/click", nullptr}});
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
+               {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/trackpad", "input/trackpad"},
                {m.secondary, "input/menu/click", "input/menu/click"},
                {m.arrangeToggle, "input/trackpad/click", nullptr}});
+    if (hpProfile)
+        m.suggest("/interaction_profiles/hp/mixed_reality_controller",
+                  {{m.aim, aimPose, aimPose},
+                   {m.gripPose, gripPose, gripPose},
+                   {m.trigger, "input/trigger/value", "input/trigger/value"},
+                   {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
+                   {m.stick, "input/thumbstick", "input/thumbstick"},
+                   {m.primary, "input/x/click", "input/a/click"},
+                   {m.secondary, "input/y/click", "input/b/click"},
+                   {m.arrangeToggle, "input/thumbstick/click", nullptr}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
+               {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -265,6 +311,8 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input) {
         ci.subactionPath = m.hand[h];
         ci.poseInActionSpace.orientation.w = 1;
         xrCreateActionSpace(session, &ci, &m.aimSpace[h]);
+        ci.action = m.gripPose;
+        xrCreateActionSpace(session, &ci, &m.gripSpace[h]);
     }
     XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     ai.countActionSets = 1;
@@ -293,11 +341,17 @@ bool Controllers::aim(int hand, XrTime time, XrSpace space, XrPosef& pose) {
     return impl_->ready && hand >= 0 && hand < 2 && impl_->locateAim(hand, time, space, pose);
 }
 
+bool Controllers::grip(int hand, XrTime time, XrSpace space, XrPosef& pose) {
+    return impl_->ready && hand >= 0 && hand < 2 && impl_->locate(impl_->gripSpace[hand], hand, time, space, pose);
+}
+
 void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
                          uintptr_t window, bool focused, bool arrange, int pointerX, int pointerY,
                          ControllerResult& out) {
     Impl& m = *impl_;
     if (!m.ready) return;
+    m.head = head;
+    m.haveHead = true;
     if (!focused || !window) {
         m.releaseAll();
         return;
@@ -308,12 +362,15 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     sync.activeActionSets = &active;
     if (XR_FAILED(xrSyncActions(m.session, &sync))) return;
 
-    XrPosef aimPose[2];
+    XrPosef aimPose[2] = {{{0, 0, 0, 1}, {0, 0, 0}}, {{0, 0, 0, 1}, {0, 0, 0}}};
     bool located[2];
     Hit hit[2];
     for (int h = 0; h < 2; h++) {
         located[h] = m.locateAim(h, time, space, aimPose[h]);
         if (located[h]) hit[h] = Impl::hitTest(aimPose[h], panes);
+        out.ray[h] = located[h];
+        out.rayPose[h] = aimPose[h];
+        out.rayLength[h] = located[h] && hit[h].pane >= 0 ? hit[h].t : kRayLength;
     }
 
     if (arrange) {
@@ -333,6 +390,17 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 g.lx = hit[h].lx;
                 g.ly = hit[h].ly;
             } else if (!g.name.empty() && t < kReleaseAt) {
+                // Let go: next to the other controller it docks there, anywhere else it stays.
+                V3 origin = of(aimPose[h].position);
+                V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
+                V3 point = add(origin, mul(dir, g.t));
+                XrQuaternionf face = facing(point, of(head.position));
+                V3 centre = sub(point, rotate(face, {g.lx, g.ly, 0}));
+                int other = 1 - h, dock = -1;
+                XrPosef otherGrip;
+                if (grip(other, time, space, otherGrip) && length(sub(centre, of(otherGrip.position))) < kDockRadius)
+                    dock = other;
+                out.drops.push_back({g.name, dock});
                 g = Grab{};
             }
             if (!g.name.empty()) {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -15,10 +16,16 @@ namespace BesiegeVR
         public const uint Magic = 0x31525642u;   // "BVR1", little-endian
         public const int Size = 112;
         public const int SizeWithPointer = 140;
+        public const int SizeWithHands = 196;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
+        public const uint FlagLeftHand = 4u;
+        public const uint FlagRightHand = 8u;
+        public const uint ModelMagic = 0x48525642u;   // "BVRH"
 
         public bool Connected;
+        /// <summary>How often the runtime recentred (mod 256): the mod follows when it changes.</summary>
+        public int RuntimeRecenters = -1;
         public bool TrackingValid;
         public uint PoseId;
         public uint Flags;
@@ -37,6 +44,24 @@ namespace BesiegeVR
         public bool PointerActive;
         public Vector3 AimPos;
         public Quaternion AimRot = Quaternion.identity;
+
+        /// <summary>Per hand (0 left, 1 right): the controller is tracked, at this grip pose (tracking space, same time as the eyes).</summary>
+        public readonly bool[] HandActive = new bool[2];
+        public readonly Vector3[] HandPos = new Vector3[2];
+        public readonly Quaternion[] HandRot = { Quaternion.identity, Quaternion.identity };
+
+        /// <summary>
+        /// Per hand: the runtime's own controller model, when it has one (SteamVR does).
+        /// ModelVersion 0: none; it changes when the model does, and the asset is then fetched
+        /// from /model (VrHands). Node poses are relative to the model, in the asset's node order.
+        /// </summary>
+        public readonly uint[] ModelVersion = new uint[2];
+        public readonly bool[] ModelLocated = new bool[2];
+        public readonly Vector3[] ModelPos = new Vector3[2];
+        public readonly Quaternion[] ModelRot = { Quaternion.identity, Quaternion.identity };
+        public readonly List<Vector3>[] NodePos = { new List<Vector3>(), new List<Vector3>() };
+        public readonly List<Quaternion>[] NodeRot = { new List<Quaternion>(), new List<Quaternion>() };
+        public readonly List<bool>[] NodeVisible = { new List<bool>(), new List<bool>() };
 
         UnityWebRequest request;
         float requestStart;
@@ -113,6 +138,7 @@ namespace BesiegeVR
             RecommendedHeight = (int)U32(d, 16);
             RefreshRate = F32(d, 20);
             TrackingValid = (Flags & FlagTracking) != 0;
+            RuntimeRecenters = (int)((Flags >> 8) & 0xFFu);
             for (int e = 0; e < 2; e++)
             {
                 int o = 24 + e * 44;
@@ -127,7 +153,56 @@ namespace BesiegeVR
                 AimPos = VrMath.XrToUnity(F32(d, 112), F32(d, 116), F32(d, 120));
                 AimRot = VrMath.XrToUnity(F32(d, 124), F32(d, 128), F32(d, 132), F32(d, 136));
             }
+            for (int h = 0; h < 2; h++)
+            {
+                HandActive[h] = (Flags & (h == 0 ? FlagLeftHand : FlagRightHand)) != 0 && d.Length >= SizeWithHands;
+                if (!HandActive[h]) continue;
+                int o = 140 + 28 * h;
+                HandPos[h] = VrMath.XrToUnity(F32(d, o), F32(d, o + 4), F32(d, o + 8));
+                HandRot[h] = VrMath.XrToUnity(F32(d, o + 12), F32(d, o + 16), F32(d, o + 20), F32(d, o + 24));
+            }
+            ParseModels(d);
             return true;
+        }
+
+        // The controller-model trailer after the fixed answer, if the helper sent one.
+        void ParseModels(byte[] d)
+        {
+            int o = SizeWithHands;
+            bool have = d.Length >= o + 4 && U32(d, o) == ModelMagic;
+            o += 4;
+            for (int h = 0; h < 2; h++)
+            {
+                NodePos[h].Clear();
+                NodeRot[h].Clear();
+                NodeVisible[h].Clear();
+                if (!have || d.Length < o + 40)
+                {
+                    have = false;
+                    ModelVersion[h] = 0;
+                    ModelLocated[h] = false;
+                    continue;
+                }
+                ModelVersion[h] = U32(d, o);
+                ModelLocated[h] = (U32(d, o + 4) & 1u) != 0;
+                ModelPos[h] = VrMath.XrToUnity(F32(d, o + 8), F32(d, o + 12), F32(d, o + 16));
+                ModelRot[h] = VrMath.XrToUnity(F32(d, o + 20), F32(d, o + 24), F32(d, o + 28), F32(d, o + 32));
+                int count = (int)U32(d, o + 36);
+                o += 40;
+                if (count < 0 || d.Length < o + count * 32)
+                {
+                    have = false;
+                    ModelVersion[h] = 0;
+                    ModelLocated[h] = false;
+                    continue;
+                }
+                for (int i = 0; i < count; i++, o += 32)
+                {
+                    NodePos[h].Add(VrMath.XrToUnity(F32(d, o), F32(d, o + 4), F32(d, o + 8)));
+                    NodeRot[h].Add(VrMath.XrToUnity(F32(d, o + 12), F32(d, o + 16), F32(d, o + 20), F32(d, o + 24)));
+                    NodeVisible[h].Add(U32(d, o + 28) != 0);
+                }
+            }
         }
 
         static uint U32(byte[] d, int o)

@@ -57,7 +57,7 @@ namespace BesiegeVR
             foreach (Camera c in Camera.allCameras)
             {
                 if (c.targetTexture != null || VrRig.IsOwnCamera(c)) continue;
-                bool eye = VrRig.IsEyeCamera(c);
+                bool eye = VrRig.IsWorldCamera(c);
                 // A mask-0 camera only runs a screen effect over what is already there, and
                 // everything on screen is painted over: collapse it rather than pay for it.
                 bool effect = !eye && c.cullingMask == 0 && VrSettings.HideEffects;

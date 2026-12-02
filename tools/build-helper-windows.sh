@@ -54,9 +54,9 @@ mkdir -p "$OUT"
 # the .exe needs nothing beside it but the loader.
 "$CXX" "${EXTRA[@]}" -std=c++17 -O2 -Wall -Wno-missing-field-initializers \
     -I"$INCLUDE" -I"$SRC" \
-    "$SRC/main.cpp" "$SRC/http_server.cpp" "$SRC/stamp.cpp" "$SRC/xr_core.cpp" \
-    "$SRC/controllers.cpp" "$SRC/backend_d3d11_win.cpp" "$SRC/input_win.cpp" \
-    "$DLL" -ld3d11 -ldxgi -lws2_32 -static \
+    "$SRC/main.cpp" "$SRC/launch.cpp" "$SRC/http_server.cpp" "$SRC/stamp.cpp" "$SRC/xr_core.cpp" \
+    "$SRC/controllers.cpp" "$SRC/render_models.cpp" "$SRC/backend_d3d11_win.cpp" "$SRC/input_win.cpp" \
+    "$DLL" -ld3d11 -ldxgi -lws2_32 -lshell32 -static \
     -o "$OUT/besiege-vr-helper.exe"
 cp "$DLL" "$OUT/"
 echo "Built $OUT/besiege-vr-helper.exe"

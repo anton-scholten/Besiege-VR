@@ -5,7 +5,8 @@ players; nothing here needs repeating there.
 
 General Besiege modding lessons live in the shared `Besiege-Modding-AI-notes`
 repository; read it before guessing at the game or the loader, and write back to it
-what the next mod would want. This file and [docs/MODDING-NOTES.md](docs/MODDING-NOTES.md)
+what the next mod would want. What is learnt about the HP Reverb G2 on Linux (SteamVR, Monado, drivers) goes in
+[HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux). This file and [docs/MODDING-NOTES.md](docs/MODDING-NOTES.md)
 cover only what is specific to Besiege VR.
 
 ## Why there are two programs
@@ -44,8 +45,11 @@ BesiegeVR/                    the folder Besiege loads (Workshop upload)
     VrCommands.cs             `vr` console command and `vr dump`
     VrPanes.cs                finds Besiege's menus on screen, one rectangle each
     VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
+    VrPace.cs                 holds the game to the headset's frame rate (or half)
 helper/                       C++17 OpenXR app
-  src/main.cpp                options, picks the platform backend; --no-xr synthetic mode (Linux)
+  src/main.cpp                options, picks the platform backend; --no-xr synthetic mode (Linux);
+                              beside a game it started: VR while SteamVR runs
+  src/launch.*                starting the game (Steam launch option), is SteamVR running
   src/xr_core.*               portable: session, swapchains, layers, frame loop, stats
   src/backend.h               what a platform supplies: graphics device, capture, copies
   src/backend_gl_x11.*        Linux: GLX context, capture thread, PBO upload, flipped blits
@@ -111,7 +115,11 @@ the blacklist allows; one request in flight at a time keeps pace with the frame 
 (Linux) or is a GPU copy (Windows); the loop only takes what is new, and otherwise
 resubmits the last eyes for the runtime to reproject. With capture and upload inside the
 loop the headset held 48 fps against a 60 Hz display; with them out, 60, and upload fell
-from 8 ms to 2-3 ms through a pixel buffer object.
+from 8 ms to 2-3 ms through a pixel buffer object. At 90 Hz (HP Reverb G2) even that
+memcpy, about 20 MB of eyes, cost 5-6 ms of an 11 ms frame and held the headset at 60 fps:
+the eyes now go from the capture thread straight into persistently mapped PBOs, and the
+frame loop only starts the GPU copy and fences it (0.3 ms, 90 fps). No GL call is made on
+the capture thread.
 
 **`backend.h` is the whole platform boundary.** `xr_core.cpp` knows OpenXR and nothing
 about GL, D3D, X11 or Win32; a new platform is a new backend and a new `Input`. The Windows
@@ -160,6 +168,64 @@ Measured costs and the dead ends (texture-from-pixmap, shared upload context) ar
 
 **Eyes are capped at the headset's recommended size.** Rendering and capturing more than
 the display uses was the largest single cost on the test machine.
+
+**Scenes without a world are shown as a screen.** The title screen, its settings and the
+loading screens have no perspective camera to stand in (the title is all orthographic). There
+the mod switches to screen mode on its own: the eyes shrink to a black corner, and the whole
+game window, drawn every frame, is the one menu ("GameView") the helper floats in front of
+the player. The controller ray then drives the mouse on it as on any menu. For this the mod
+loads in the title screen (`<LoadInTitleScreen />`), which runs it before the Mods menu is
+reachable: `OnLoad` and the per-frame update catch everything and switch VR off rather than
+let a fault reach the game.
+
+**The title screen is drawn in 3D.** It is a real 3D scene (planets with colliders) seen
+through an orthographic Main Camera. Title mode draws that camera in perspective, clearing
+the orthographic flag only for the render, from a point placed by the scene's depth (found
+by raycasts, so zooming in on an island keeps it at arm's length; `titleSize`,
+`titleDistance`). The logo and buttons (children of "HUD Cam": TITLE BIT, AlignTopRight,
+AlignBottomRight) are floating menus, not 3D: Besiege re-aligns them every frame to the
+corners of their camera's current view, so drawn in 3D they cling to the edges of the eyes.
+Title clicks are Unity's own mouse events (`ClickBehaviour` → OnMouseOver), which raycast
+with each camera's culling mask, so the world pointer keeps the mask there (`keepMask`) and
+remembers which held cameras were orthographic. Screen mode remains for scenes with no
+camera at all to stand in; `title3d false` brings it back for the title.
+
+**Controllers are drawn in the game.** The helper sends each grip pose, and the runtime's
+own controller model when it has one (XR_EXT_render_model; SteamVR); the mod draws it into
+the eyes only, never into the flat view or the physics. Monado's WMR controllers report no
+position: the helper gives them an arm model from the head.
+
+**Steam starts the helper; SteamVR decides VR.** The mod cannot start a process
+(`System.Diagnostics` is blacklisted), so the helper starts the game instead, as a Steam
+launch option in front of `%command%`, and exits with it. It enters VR only while
+`vrserver` runs: creating an OpenXR instance against SteamVR *starts* SteamVR, so the helper
+looks for the process first. Each headset session is a fresh backend and instance; when it
+ends the helper answers 503, the mod's link fails and it switches VR off by itself. A
+session the player ended from the dashboard is not reopened until SteamVR restarts.
+Without `--runtime`, a running SteamVR wins over the system's active runtime by hand too.
+
+**Menus that are scene roots, behind full-screen backdrops.** The options window
+(`OptionsMenu`, a `MainOptionsMenu`) and the title's mod list (`Mod List`, `ModListUI`) are
+Besiege mesh UI outside `HUD` and `HUD Cam`, each with full-screen blur and click-catcher
+quads. `VrPanes` finds them by name and leaves any renderer covering most of the window out
+of a menu's rectangle; with the backdrop in, the options window measured as the whole
+screen and was dropped like ZONE COMPLETE.
+
+**World pointing on the title mutes the cameras above the planets.** Unity's mouse events
+take the hit of the last camera that has one, and `HUD Cam` carries full-screen colliders
+(`BLUR`, `CanvasBackCollider`). While a controller points into the title's world, every
+other screen camera has `eventMask` 0 (`VrPointer`, put back on release), so the pick reaches
+the planets.
+
+**The game is held to the headset's frame rate** (`VrPace`). Faster wastes GPU the runtime's
+compositor needs (no async reprojection on SteamVR with NVIDIA on Linux); a little slower is
+an uneven cadence that judders. Below 90 % of the rate for 5 s, it drops to exactly half, and
+tries full again in each new scene. vsync and the game's own cap are put back when VR stops.
+
+**Menus dock to controllers.** A fourth placement beside space and view: `PaneState.hand`,
+`world` then relative to that controller's aim pose. Let go of a menu within 25 cm of the
+other controller and it docks there, shrunk, hovering above it; carry it away and it is in
+space again at full size. `panes.txt`'s second field is 0 space, 1 view, 2 left, 3 right.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every

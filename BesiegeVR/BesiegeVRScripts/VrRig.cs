@@ -30,6 +30,8 @@ namespace BesiegeVR
         VrLayout layout;
         VrArrange arrange;
         readonly VrPointer pointer = new VrPointer();
+        readonly VrPace pace = new VrPace();
+        readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
         readonly RenderTexture[] eyeTextures = new RenderTexture[2];
@@ -52,6 +54,35 @@ namespace BesiegeVR
         readonly List<Quaternion> savedRotation = new List<Quaternion>();
         readonly List<Rect> savedRect = new List<Rect>();
         bool active;
+
+        // Screen mode: a scene with no perspective game camera -- the title screen, its
+        // settings, loading screens -- has no world to stand in. The whole game window is then
+        // shown as one floating screen (the "GameView" menu), the controller ray drives the
+        // mouse on it, and the eyes shrink to nothing and show black.
+        bool screenMode;
+
+        // Title mode: the title screen is a 3D scene seen through an orthographic camera. The
+        // eyes draw it in perspective from a point behind that camera, scaled so its view
+        // fills a space in front of the player, instead of falling back to screen mode.
+        Camera titleCamera;
+        float titleDepth = -1f;   // how deep the title's scene sits in front of its camera, smoothed, scene units
+
+        // Where each camera in the stack draws from: in title mode the planets and the nearer
+        // menu layer (logo, buttons) each have their own anchor; elsewhere all share one.
+        readonly List<Vector3> camAnchorPos = new List<Vector3>();
+        readonly List<Quaternion> camAnchorRot = new List<Quaternion>();
+        readonly List<float> camScale = new List<float>();
+        readonly List<float> camExtraFar = new List<float>();
+        readonly List<Vector3> aimOrigins = new List<Vector3>();
+        readonly List<Quaternion> aimRotations = new List<Quaternion>();
+        string lastStackNames = "";
+        int seenRecenters = -1;
+
+        /// <summary>The flat game view is shown as a menu: by setting, or because of screen mode.</summary>
+        bool GameViewShown
+        {
+            get { return VrSettings.GameView || screenMode; }
+        }
         bool loggedFirstFrame;
         bool warnedNoCamera;
         bool runInBackgroundBefore;
@@ -87,14 +118,26 @@ namespace BesiegeVR
         {
             // A camera the world pointer holds has mask 0 between frames but is still an eye camera.
             bool draws = c.cullingMask != 0 || (Instance != null && Instance.pointer.Holds(c));
-            return c.targetTexture == null && !c.orthographic && draws && !IsOwnCamera(c)
+            bool ortho = Instance != null ? Instance.pointer.IsOrthographic(c) : c.orthographic;
+            return c.targetTexture == null && !ortho && draws && !IsOwnCamera(c)
                    && !VrSettings.IsExcluded(c.name);
+        }
+
+        /// <summary>
+        /// A camera that shows the world the player stands in: an eye camera, or in title mode
+        /// one of the title's orthographic cameras. These get the pointer's viewport (VrPanel).
+        /// </summary>
+        public static bool IsWorldCamera(Camera c)
+        {
+            if (IsEyeCamera(c)) return true;
+            Camera title = Instance != null ? Instance.titleCamera : null;
+            return title != null && c.targetTexture == null && !IsOwnCamera(c) && SameView(c, title);
         }
 
         /// <summary>Picking follows a controller: only with the flat game view hidden, which it replaces.</summary>
         bool Pointing()
         {
-            return active && !VrSettings.GameView && Link.PointerActive;
+            return active && !GameViewShown && Link.PointerActive;
         }
 
         void Awake()
@@ -121,7 +164,7 @@ namespace BesiegeVR
         {
             if (!active || VrSettings.ScreenInterface || c.targetTexture != null || c.cullingMask == 0) return;
             if (c == compositor || IsEyeCamera(c)) return;
-            if (VrSettings.GameView && !panel.IsOwn(c)) return;
+            if (GameViewShown && !panel.IsOwn(c)) return;
             quieted.Add(c);
             quietedMasks.Add(c.cullingMask);
             c.cullingMask = 0;
@@ -141,6 +184,7 @@ namespace BesiegeVR
             Camera.onPreCull -= QuietPreCull;
             Camera.onPostRender -= QuietPostRender;
             pointer.Release();
+            hands.Destroy();
             arrange.SetActive(false);
             panel.Restore();
             ReleaseTextures();
@@ -151,15 +195,46 @@ namespace BesiegeVR
 
         void Update()
         {
+            // Runs from the title screen on: a fault switches VR off once, cleanly, rather than
+            // throwing every frame.
+            try
+            {
+                Frame();
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("frame failed, VR switched off: " + e);
+                VrSettings.Enabled = false;
+                if (active) SetActive(false);
+            }
+        }
+
+        void Frame()
+        {
             HandleKeys();
+            bool world = HasWorldCamera();
+            Camera title = world || !VrSettings.Title3D ? null : FindTitleCamera();
+            bool screen = !world && title == null;
+            if ((screen != screenMode || (title != null) != (titleCamera != null)) && active)
+                VrLog.Info(screen ? "screen mode: no world camera in " + Application.loadedLevelName + ", showing the game as a screen"
+                           : title != null ? "title mode: " + title.name + " (orthographic, size " + title.orthographicSize
+                                             + ") drawn in 3D"
+                           : "world camera found: back to standing in the game");
+            screenMode = screen;
+            titleCamera = title;
             int recommended = Mathf.RoundToInt(Mathf.Max(Link.RecommendedWidth, Link.RecommendedHeight) * VrSettings.Supersample);
+            // Screen mode needs no picture in the eyes: keep them tiny, so the screen gets the window.
+            if (screenMode) recommended = 64;
             layout.Compute(Screen.width, Screen.height, Link.EyeAspect(), VrSettings.UiReserve, VrSettings.EyeScale, recommended);
             if (active)
             {
                 if (!haveOrigin) Recenter();
                 timer.Reset();
                 timer.Start();
-                panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), VrSettings.GameView);
+                panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null);
+                // On the screen every menu is already in the picture; separate copies would cover it.
+                if (screenMode) panes.RemoveAll(IsNotGameView);
+                LogPaneChange();
                 layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
                 detectMs += timer.Elapsed.TotalMilliseconds;
@@ -172,14 +247,21 @@ namespace BesiegeVR
                     if (seen == 0) paneNames.Add(p.Name);
                     paneFrames[p.Name] = seen + 1;
                 }
-                panel.Reconcile(!VrSettings.GameView, Pointing(), layout.PointerViewport());
+                panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
+                pace.Update(Link.RefreshRate);
             }
             else
             {
                 panes.Clear();
             }
             Link.Poll(BuildQuery);
+            // Recentred in the runtime (SteamVR's dashboard): recentre here as well.
+            if (Link.RuntimeRecenters != seenRecenters)
+            {
+                if (seenRecenters >= 0 && active) Recenter();
+                seenRecenters = Link.RuntimeRecenters;
+            }
 
             bool want = VrSettings.Enabled && Link.Connected && Link.TrackingValid;
             if (want != active) SetActive(want);
@@ -206,7 +288,8 @@ namespace BesiegeVR
                     timer.Start();
                     RenderEyes();
                     eyesMs += timer.Elapsed.TotalMilliseconds;
-                    if (!haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
+                    // The screen is the whole game: draw it every frame, not at the menus' rate.
+                    if (screenMode || !haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
                     {
                         timer.Reset();
                         timer.Start();
@@ -249,6 +332,12 @@ namespace BesiegeVR
             else VrSettings.FollowScale = scale;
             VrSettings.Save();
             VrLog.Info("scale " + scale);
+        }
+
+        /// <summary>The frame rate the game is held to (0: not held).</summary>
+        public int PaceTarget()
+        {
+            return pace.Target;
         }
 
         public float CurrentScale()
@@ -298,7 +387,9 @@ namespace BesiegeVR
                 return;
             }
             Application.runInBackground = runInBackgroundBefore;
+            pace.Restore();
             pointer.Release();
+            hands.Destroy();
             arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
@@ -309,7 +400,13 @@ namespace BesiegeVR
         void RenderEyes()
         {
             pointer.Release();   // the eyes need the cameras' own masks and matrices
-            CollectStack();
+            if (screenMode)
+            {
+                ClearEyes();
+                return;
+            }
+            if (titleCamera != null) CollectTitleStack(titleCamera);
+            else CollectStack();
             if (stack.Count == 0)
             {
                 if (!warnedNoCamera) VrLog.Warn("no camera to render the eyes from in scene " + Application.loadedLevelName);
@@ -323,18 +420,51 @@ namespace BesiegeVR
             Vector3 anchorPosition;
             Quaternion anchorRotation;
             float scale;
-            ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+            camAnchorPos.Clear();
+            camAnchorRot.Clear();
+            camScale.Clear();
+            camExtraFar.Clear();
+            if (titleCamera != null)
+            {
+                UpdateTitleDepth(titleCamera);
+                float extra;
+                TitleAnchor(titleCamera, out anchorPosition, out anchorRotation, out scale, out extra);
+                foreach (Camera c in stack)
+                {
+                    Vector3 p;
+                    Quaternion q;
+                    float sc;
+                    TitleAnchor(c, out p, out q, out sc, out extra);
+                    camAnchorPos.Add(p);
+                    camAnchorRot.Add(q);
+                    camScale.Add(sc);
+                    camExtraFar.Add(extra);
+                }
+            }
+            else
+            {
+                ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+                foreach (Camera c in stack)
+                {
+                    camAnchorPos.Add(anchorPosition);
+                    camAnchorRot.Add(anchorRotation);
+                    camScale.Add(scale);
+                    camExtraFar.Add(0f);
+                }
+            }
+            LogStackChange();
 
             Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
+            hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
             for (int e = 0; e < 2; e++)
             {
                 Rect r = e == 0 ? layout.LeftEye : layout.RightEye;
                 Vector3 local = unturn * (Link.EyePos[e] - originPosition);
-                Vector3 position = anchorPosition + anchorRotation * (local * scale);
-                Quaternion rotation = anchorRotation * (unturn * Link.EyeRot[e]);
-                RenderEye(EyeTexture(e, (int)r.width, (int)r.height), position, rotation, Link.EyeTan[e]);
+                Quaternion turn = unturn * Link.EyeRot[e];
+                RenderEye(EyeTexture(e, (int)r.width, (int)r.height), local, turn, Link.EyeTan[e]);
                 eyeRects[e] = r;
             }
+            hands.Hide();
             renderedPoseId = Link.PoseId;
             haveEyes = true;
 
@@ -345,7 +475,16 @@ namespace BesiegeVR
                 Vector3 aimLocal = unturn * (Link.AimPos - originPosition);
                 aimOrigin = anchorPosition + anchorRotation * (aimLocal * scale);
                 aimRotation = anchorRotation * (unturn * Link.AimRot);
-                pointer.Apply(stack, aimOrigin, aimRotation);
+                // Each camera picks along the ray as mapped into its own view, so a button
+                // in the nearer menu layer is hit where it is seen.
+                aimOrigins.Clear();
+                aimRotations.Clear();
+                for (int i = 0; i < stack.Count; i++)
+                {
+                    aimOrigins.Add(camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]));
+                    aimRotations.Add(camAnchorRot[i] * (unturn * Link.AimRot));
+                }
+                pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
             }
 
             if (!loggedFirstFrame)
@@ -385,11 +524,11 @@ namespace BesiegeVR
                 if (c.targetTexture != null || c == compositor) continue;
                 if (IsEyeCamera(c))
                 {
-                    if (VrSettings.GameView) uiStack.Add(c);
+                    if (GameViewShown) uiStack.Add(c);
                     continue;
                 }
                 bool backdrop = c.clearFlags == CameraClearFlags.SolidColor || c.clearFlags == CameraClearFlags.Skybox;
-                if (!panel.IsOwn(c) && (c.cullingMask == 0 || (backdrop && !VrSettings.GameView))) continue;
+                if (!panel.IsOwn(c) && (c.cullingMask == 0 || (backdrop && !GameViewShown))) continue;
                 uiStack.Add(c);
             }
             uiStack.Sort(CompareDepth);
@@ -487,7 +626,8 @@ namespace BesiegeVR
                        + ", eyes " + (int)layout.LeftEye.width + " px, " + panes.Count + " menus at "
                        + VrAtlas.Scale.ToString("F2") + ", uirate " + VrSettings.UiRate + ", effects "
                        + (VrSettings.HideEffects ? "hidden" : "shown") + ", screen interface "
-                       + (VrSettings.ScreenInterface ? "on" : "off"));
+                       + (VrSettings.ScreenInterface ? "on" : "off") + ", held to " + pace.Target + " fps ("
+                       + VrSettings.FrameRate + ")");
             string seen = "";
             foreach (string name in paneNames) seen += " " + name + "=" + paneFrames[name];
             VrLog.Info("stats menus seen (frames):" + (seen.Length > 0 ? seen : " none"));
@@ -540,6 +680,160 @@ namespace BesiegeVR
         }
 
         /// <summary>
+        /// The title screen's world camera: orthographic, drawing to the screen, drawing world
+        /// layers and clearing (so not an overlay). Null when the scene has none.
+        /// </summary>
+        Camera FindTitleCamera()
+        {
+            Camera main = Camera.main;
+            if (main == null || !pointer.IsOrthographic(main) || main.targetTexture != null || main.cullingMask == 0
+                || !main.enabled || !main.gameObject.activeInHierarchy || IsOwnCamera(main)
+                || main.clearFlags == CameraClearFlags.Depth || main.clearFlags == CameraClearFlags.Nothing)
+                return null;
+            return main;
+        }
+
+        /// <summary>
+        /// The title camera, and any other orthographic screen camera seeing the same view
+        /// (same place, same size): the 3D parts of the title drawn in layers of their own.
+        /// Interface cameras elsewhere become menus as usual.
+        /// </summary>
+        void CollectTitleStack(Camera title)
+        {
+            stack.Clear();
+            foreach (Camera c in Camera.allCameras)
+            {
+                if (c.targetTexture != null || IsOwnCamera(c)) continue;
+                // A camera VrPointer holds has mask 0 and is perspective for the moment: still in.
+                if (c.cullingMask == 0 && !pointer.Holds(c)) continue;
+                if (SameView(c, title)) stack.Add(c);
+            }
+            stack.Sort(CompareDepth);
+        }
+
+        // Part of the title's 3D scene: the title camera, or one seeing exactly the same view
+        // (same place, direction and orthographic size). Besiege's logo (Title CAm) and buttons
+        // (HUD Cam) use a smaller size and are not: they are floating menus (VrPanes, titleHud),
+        // because the game re-aligns them to the corners of whatever their camera's view is
+        // every frame, so drawn in 3D they cling to the edges of the eyes. VrPointer clears the
+        // orthographic flag while it holds a camera, so the size decides, not the flag.
+        static bool SameView(Camera c, Camera title)
+        {
+            if (c == title) return true;
+            return (c.transform.position - title.transform.position).sqrMagnitude < 1e-4f
+                   && Quaternion.Angle(c.transform.rotation, title.transform.rotation) < 0.1f
+                   && Mathf.Abs(c.orthographicSize - title.orthographicSize) < 1e-3f;
+        }
+
+        /// <summary>
+        /// Where a title camera draws from. The planets' camera: scaled so its view's height is
+        /// TitleSize metres, from a point TitleDistance metres before the scene (its depth found
+        /// by raycasts, so zooming in on an island keeps it at arm's length). A camera with
+        /// another orthographic size (logo, buttons) is a nearer menu layer: MenuSize metres
+        /// high, MenuDistance metres away. `extraFar`: scene units the far plane must reach
+        /// beyond the camera's own, when the player stands behind it.
+        /// </summary>
+        void TitleAnchor(Camera c, out Vector3 position, out Quaternion rotation, out float scale, out float extraFar)
+        {
+            Transform t = c.transform;
+            bool planets = c == titleCamera || Mathf.Abs(c.orthographicSize - titleCamera.orthographicSize) < 1e-3f;
+            float height = 2f * Mathf.Max(0.01f, c.orthographicSize);
+            float size = planets ? VrSettings.TitleSize : VrSettings.MenuSize;
+            float distance = planets ? VrSettings.TitleDistance : VrSettings.MenuDistance;
+            scale = height / Mathf.Max(0.1f, size);
+            float back = distance * scale - titleDepth;   // negative: in front of the camera
+            rotation = t.rotation;
+            position = t.position - t.forward * back;
+            extraFar = Mathf.Max(0f, back);
+        }
+
+        /// <summary>
+        /// How deep the title's scene sits in front of its camera: rays straight down the
+        /// orthographic view from a 3x3 grid, nearest hits, smoothed. Planets have colliders.
+        /// </summary>
+        void UpdateTitleDepth(Camera c)
+        {
+            Transform t = c.transform;
+            float size = c.orthographicSize;
+            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 1.78f;
+            int mask = pointer.Holds(c) ? pointer.OriginalMask(c) : c.cullingMask;
+            float best = float.MaxValue;
+            RaycastHit hit;
+            for (int gy = -1; gy <= 1; gy++)
+                for (int gx = -1; gx <= 1; gx++)
+                {
+                    Vector3 origin = t.position + t.right * (gx * 0.5f * size * aspect) + t.up * (gy * 0.5f * size);
+                    if (Physics.Raycast(origin, t.forward, out hit, c.farClipPlane, mask) && hit.distance < best)
+                        best = hit.distance;
+                }
+            if (best == float.MaxValue)
+            {
+                if (titleDepth < 0f) titleDepth = size;   // nothing hit yet: about the view's half-height
+                return;
+            }
+            titleDepth = titleDepth < 0f ? best : Mathf.Lerp(titleDepth, best, 0.1f);
+        }
+
+        string lastPaneNames = "";
+
+        // The menus found changed: name them once, with their rectangles.
+        void LogPaneChange()
+        {
+            string names = "";
+            foreach (VrPane p in panes) names += " " + p.Name;
+            if (names == lastPaneNames) return;
+            lastPaneNames = names;
+            string detail = "";
+            foreach (VrPane p in panes)
+                detail += " " + p.Name + "(" + (int)p.Rect.x + "," + (int)p.Rect.y + " " + (int)p.Rect.width + "x" + (int)p.Rect.height + ")";
+            VrLog.Info("menus:" + (detail.Length > 0 ? detail : " none"));
+        }
+
+        // Which cameras draw the eyes changed: say so once, with where they draw from.
+        void LogStackChange()
+        {
+            string names = "";
+            for (int i = 0; i < stack.Count; i++) names += " " + stack[i].name;
+            if (names == lastStackNames) return;
+            lastStackNames = names;
+            string detail = "";
+            for (int i = 0; i < stack.Count; i++)
+                detail += " " + stack[i].name + "(scale " + camScale[i].ToString("F1") + ")";
+            VrLog.Info("eye cameras:" + detail + (titleCamera != null ? ", title depth " + titleDepth.ToString("F1") : ""));
+            if (titleCamera != null) VrCommands.DumpLayers((1 << 13) | (1 << 19));
+        }
+
+        /// <summary>Screen mode's eyes: black, but stamped, so the helper keeps submitting frames.</summary>
+        void ClearEyes()
+        {
+            for (int e = 0; e < 2; e++)
+            {
+                Rect r = e == 0 ? layout.LeftEye : layout.RightEye;
+                RenderTexture t = EyeTexture(e, (int)r.width, (int)r.height);
+                RenderTexture before = RenderTexture.active;
+                RenderTexture.active = t;
+                GL.Clear(true, true, Color.black);
+                RenderTexture.active = before;
+                eyeRects[e] = r;
+            }
+            renderedPoseId = Link.PoseId;
+            haveEyes = true;
+        }
+
+        static bool IsNotGameView(VrPane p)
+        {
+            return p.Name != "GameView";
+        }
+
+        /// <summary>Any perspective game camera to stand in: without one the scene is shown as a screen.</summary>
+        static bool HasWorldCamera()
+        {
+            foreach (Camera c in Camera.allCameras)
+                if (IsEyeCamera(c)) return true;
+            return false;
+        }
+
+        /// <summary>
         /// Perspective game cameras drawing to the screen, in depth order. A scene
         /// with none (the title screen is all orthographic) falls back to the main camera.
         /// </summary>
@@ -557,7 +851,8 @@ namespace BesiegeVR
             return a.depth.CompareTo(b.depth);
         }
 
-        void RenderEye(RenderTexture target, Vector3 position, Quaternion rotation, float[] tan)
+        // `local`, `turn`: the eye in tracking space, recentred; each camera maps it through its anchor.
+        void RenderEye(RenderTexture target, Vector3 local, Quaternion turn, float[] tan)
         {
             savedPosition.Clear();
             savedRotation.Clear();
@@ -571,14 +866,26 @@ namespace BesiegeVR
 
             // Pose the transform rather than overriding the view matrix, so fog,
             // image effects and LOD that read the camera's position agree with it.
-            foreach (Camera c in stack)
+            for (int i = 0; i < stack.Count; i++)
             {
-                c.transform.position = position;
-                c.transform.rotation = rotation;
+                Camera c = stack[i];
+                float extraFar = camExtraFar[i];
+                c.transform.position = camAnchorPos[i] + camAnchorRot[i] * (local * camScale[i]);
+                c.transform.rotation = camAnchorRot[i] * turn;
                 c.targetTexture = target;
                 c.rect = Whole;
-                c.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], c.nearClipPlane, c.farClipPlane);
+                // An orthographic camera (the title screen's) is drawn in perspective: the flag
+                // is cleared for the render, since setting it resets the projection, and Unity
+                // takes some orthographic paths from the flag rather than the matrix.
+                bool ortho = c.orthographic;
+                if (ortho) c.orthographic = false;
+                c.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], c.nearClipPlane, c.farClipPlane + extraFar);
                 c.Render();
+                if (ortho)
+                {
+                    c.ResetProjectionMatrix();
+                    c.orthographic = true;
+                }
             }
 
             // Local poses restore correctly whatever the parenting between cameras.

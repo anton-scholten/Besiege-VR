@@ -23,6 +23,7 @@ struct XrOptions {
     bool controllers = true;     // tracked controllers drive the mouse and keys
     bool testPointer = false;    // no controllers: point into the world where the head looks
     bool menus = true;           // capture menu tiles (off: eyes only, for measuring)
+    bool runtimeModels = true;   // ask the runtime for its controller models (XR_EXT_render_model)
     bool verbose = false;
 };
 
@@ -32,7 +33,8 @@ public:
     XrHelper(Backend& backend, Input* input);
     ~XrHelper();
 
-    bool init(const XrOptions& options);
+    // `quit`, if given, ends the wait for a headset early.
+    bool init(const XrOptions& options, const std::atomic<bool>* quit = nullptr);
     void run(HttpServer& http, const std::atomic<bool>& quit);
 
 private:
