@@ -72,8 +72,17 @@ namespace BesiegeVR
                     VrLog.Info("framerate " + VrSettings.FrameRate + ": game held to " + rig.PaceTarget() + " fps"
                                + " (auto, full, half or off)");
                     return;
+                case "fan":
+                    VrSettings.FanUi = value != "off";
+                    VrSettings.Save();
+                    VrLog.Info("fan " + (VrSettings.FanUi ? "on" : "off") + " for " + VrSettings.FanMenus);
+                    return;
                 case "menusapart":
                     VrSettings.MenusApart = value != "off";
+                    VrSettings.Save();
+                    break;
+                case "buttons":
+                    VrSettings.Buttons = value != "off";
                     VrSettings.Save();
                     break;
                 case "screenui":
@@ -160,7 +169,13 @@ namespace BesiegeVR
             }
             Rect whole = new Rect(0f, 0f, Screen.width, Screen.height);
             foreach (VrPane pane in VrPanes.Detect(whole, VrSettings.GameView, false))
-                VrLog.Info("pane " + pane.Name + " rect=" + pane.Rect + (pane.ViewPinned ? " view-pinned" : " space-pinned"));
+            {
+                if (pane.Group.Length > 0)
+                    VrLog.Info("button group=" + pane.Group + " order=" + pane.Order + " " + pane.Name + " rect=" + pane.Rect
+                               + " root=" + Path(pane.Root));
+                else
+                    VrLog.Info("pane " + pane.Name + " rect=" + pane.Rect + (pane.ViewPinned ? " view-pinned" : " space-pinned"));
+            }
 
             if (MouseOrbit.hasInstance())
             {

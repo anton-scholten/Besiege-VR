@@ -25,6 +25,8 @@ public:
     bool takePanel(Layout& layout) override;
     void copyEyes(const Rect& rect, uint64_t image) override;
     void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) override;
+    void copyPanelTile(const Rect& rect, uint64_t image, int imageW, int imageH, int dx, int dy) override;
+    void clearImage(uint64_t image, int imageW, int imageH) override;
     bool fillsWholeImage() const override;
     void paintCursor(uint64_t image, int size) override;
     void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) override;

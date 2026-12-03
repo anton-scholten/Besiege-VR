@@ -32,6 +32,7 @@ namespace BesiegeVR
         readonly VrPointer pointer = new VrPointer();
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
+        readonly VrFanUi fanUi = new VrFanUi();
         readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
@@ -56,6 +57,7 @@ namespace BesiegeVR
         readonly List<Rect> savedRect = new List<Rect>();
         readonly List<float> savedFov = new List<float>();
         readonly List<VrPane> apart = new List<VrPane>();
+        readonly List<Transform> apartMenus = new List<Transform>();
         readonly List<Renderer> hiddenMenus = new List<Renderer>();
         RenderTexture apartTexture;
         readonly Dictionary<string, Rect> uiRects = new Dictionary<string, Rect>();  // menu rectangles as last rendered
@@ -199,6 +201,69 @@ namespace BesiegeVR
             if (Instance == this) Instance = null;
         }
 
+        // The fan rearranges the game's toolbars after the game has placed them this frame: just
+        // before the first camera draws, since the block bar is re-placed by the game in its own
+        // late updates (a LateUpdate here moved the top bar but not the block bar).
+        int fanFrame = -1;
+
+        void OnEnable()
+        {
+            Camera.onPreCull += FanBeforeDraw;
+            Camera.onPreRender += FanPreRender;
+            Camera.onPostRender += FanPostRender;
+        }
+
+        void OnDisable()
+        {
+            Camera.onPreCull -= FanBeforeDraw;
+            Camera.onPreRender -= FanPreRender;
+            Camera.onPostRender -= FanPostRender;
+        }
+
+        void FanPreRender(Camera c)
+        {
+            try
+            {
+                fanUi.BeforeRender(c);
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("fan failed, switched off: " + e);
+                VrSettings.FanUi = false;
+                fanUi.Restore();
+            }
+        }
+
+        void FanPostRender(Camera c)
+        {
+            try
+            {
+                fanUi.AfterRender(c);
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("fan failed, switched off: " + e);
+                VrSettings.FanUi = false;
+                fanUi.Restore();
+            }
+        }
+
+        void FanBeforeDraw(Camera c)
+        {
+            if (Time.frameCount == fanFrame) return;
+            fanFrame = Time.frameCount;
+            try
+            {
+                fanUi.Apply();
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("fan failed, switched off: " + e);
+                VrSettings.FanUi = false;
+                fanUi.Restore();
+            }
+        }
+
         void Update()
         {
             // Runs from the title screen on: a fault switches VR off once, cleanly, rather than
@@ -287,31 +352,46 @@ namespace BesiegeVR
             while (true)
             {
                 yield return wait;
-                if (!active) continue;
+                if (active) RenderEndOfFrame();
+                // After VR's renders too: the fan's draw-only moves go back.
                 try
                 {
-                    // The helper takes menus about 30 times a second; drawing the whole
-                    // interface again at full size costs the GPU every time.
-                    timer.Reset();
-                    timer.Start();
-                    RenderEyes();
-                    eyesMs += timer.Elapsed.TotalMilliseconds;
-                    // The screen is the whole game: draw it every frame, not at the menus' rate.
-                    if (screenMode || !haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
-                    {
-                        timer.Reset();
-                        timer.Start();
-                        RenderUi();
-                        uiMs += timer.Elapsed.TotalMilliseconds;
-                        uiRenders++;
-                    }
+                    fanUi.AfterDraw();
                 }
                 catch (System.Exception e)
                 {
-                    VrLog.Warn("rendering failed, VR switched off: " + e);
-                    VrSettings.Enabled = false;
-                    SetActive(false);
+                    VrLog.Warn("fan failed, switched off: " + e);
+                    VrSettings.FanUi = false;
+                    fanUi.Restore();
                 }
+            }
+        }
+
+        void RenderEndOfFrame()
+        {
+            try
+            {
+                // The helper takes menus about 30 times a second; drawing the whole
+                // interface again at full size costs the GPU every time.
+                timer.Reset();
+                timer.Start();
+                RenderEyes();
+                eyesMs += timer.Elapsed.TotalMilliseconds;
+                // The screen is the whole game: draw it every frame, not at the menus' rate.
+                if (screenMode || !haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
+                {
+                    timer.Reset();
+                    timer.Start();
+                    RenderUi();
+                    uiMs += timer.Elapsed.TotalMilliseconds;
+                    uiRenders++;
+                }
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("rendering failed, VR switched off: " + e);
+                VrSettings.Enabled = false;
+                SetActive(false);
             }
         }
 
@@ -582,11 +662,18 @@ namespace BesiegeVR
         void RenderMenusApart()
         {
             apart.Clear();
+            apartMenus.Clear();
             // Not while a scene loads: its menus are being destroyed under us.
             if (!VrSettings.MenusApart || Application.isLoadingLevel) return;
             foreach (VrPane p in panes)
-                if (p.Root != null && p.Atlas.width > 0f && p.Rect.width >= 1f && p.Rect.height >= 1f) apart.Add(p);
-            if (apart.Count < 2) return;
+            {
+                if (p.Root == null || p.Atlas.width <= 0f || p.Rect.width < 1f || p.Rect.height < 1f) continue;
+                apart.Add(p);
+                Transform menu = MenuOf(p);
+                if (!apartMenus.Contains(menu)) apartMenus.Add(menu);
+            }
+            // One render per menu, however many button panes it has.
+            if (apartMenus.Count < 2) return;
             if (apartTexture == null || apartTexture.width != uiTexture.width || apartTexture.height != uiTexture.height)
             {
                 if (apartTexture != null)
@@ -598,14 +685,14 @@ namespace BesiegeVR
                 apartTexture.name = "BesiegeVR one menu";
                 apartTexture.Create();
             }
-            foreach (VrPane p in apart)
+            foreach (Transform menu in apartMenus)
             {
                 hiddenMenus.Clear();
-                if (p.Root == null) continue;   // destroyed since Detect
-                foreach (VrPane other in apart)
+                if (menu == null) continue;   // destroyed since Detect
+                foreach (Transform other in apartMenus)
                 {
-                    if (other == p || other.Root == null) continue;
-                    foreach (Renderer r in other.Root.GetComponentsInChildren<Renderer>(false))
+                    if (other == menu || other == null) continue;
+                    foreach (Renderer r in other.GetComponentsInChildren<Renderer>(false))
                     {
                         if (!r.enabled) continue;
                         r.enabled = false;
@@ -620,15 +707,24 @@ namespace BesiegeVR
                 }
                 foreach (Renderer r in hiddenMenus)
                     if (r != null) r.enabled = true;
-                // Texture rows count from the bottom; the pane's rectangle is from the top.
-                int x = Mathf.Clamp((int)p.Rect.x, 0, uiTexture.width - 1);
-                int w = Mathf.Clamp((int)p.Rect.width, 1, uiTexture.width - x);
-                int top = Mathf.Clamp((int)p.Rect.y, 0, uiTexture.height - 1);
-                int h = Mathf.Clamp((int)p.Rect.height, 1, uiTexture.height - top);
-                int y = uiTexture.height - top - h;
-                Graphics.CopyTexture(apartTexture, 0, 0, x, y, w, h, uiTexture, 0, 0, x, y);
+                foreach (VrPane p in apart)
+                {
+                    if (MenuOf(p) != menu) continue;
+                    // Texture rows count from the bottom; the pane's rectangle is from the top.
+                    int x = Mathf.Clamp((int)p.Rect.x, 0, uiTexture.width - 1);
+                    int w = Mathf.Clamp((int)p.Rect.width, 1, uiTexture.width - x);
+                    int top = Mathf.Clamp((int)p.Rect.y, 0, uiTexture.height - 1);
+                    int h = Mathf.Clamp((int)p.Rect.height, 1, uiTexture.height - top);
+                    int y = uiTexture.height - top - h;
+                    Graphics.CopyTexture(apartTexture, 0, 0, x, y, w, h, uiTexture, 0, 0, x, y);
+                }
             }
             hiddenMenus.Clear();
+        }
+
+        static Transform MenuOf(VrPane p)
+        {
+            return p.Menu != null ? p.Menu : p.Root;
         }
 
         /// <summary>Called from the compositor camera's OnPostRender: paints the whole window.</summary>

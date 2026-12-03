@@ -61,6 +61,7 @@ helper/                       C++17 OpenXR app
   src/http_server.*           pose endpoint (POSIX sockets / winsock), menu list and events
   src/stamp.*                 stamp decoder
   src/xr_math.h               pose arithmetic for placing menus
+  src/group.h                 button groups: row layout, ray-cylinder hit, slot -> window pixel
   src/x11_errors.*            one non-fatal X error handler for the whole process
 tools/build.sh                compiles the mod with Besiege's own compiler + blacklist check
 tools/verify-build.sh         run after editing any .cs
@@ -244,6 +245,17 @@ latency and showed double images. It tries full again in each new scene. vsync a
 `world` then relative to that controller's aim pose. Let go of a menu within 25 cm of the
 other controller and it docks there, shrunk, hovering above it; carry it away and it is in
 space again at full size. `panes.txt`'s second field is 0 space, 1 view, 2 left, 3 right.
+
+**Toolbars are buttons in groups** ([docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md)). The mod
+reports each button of `TopBar` and `BottomBar` (`buttonMenus`) as a pane with a group and order
+(`n=...,g,o`): every transform with an enabled collider and a Besiege button behaviour, nested
+ones too (blocks sit inside their category tab), measured by the collider (tooltips grew the drawn area),
+found by type name strings (the loader blacklists `Type.Name`), rescanned twice a second. The
+helper composes a group into one texture and shows it as one layer, a fan of upright buttons
+on half-circles with a see-through background (cylinder layers looked like a bracelet; the
+code is kept, switched off), because runtimes cap layers per frame
+(`maxLayerCount`, logged; lowest-ranked layers are dropped past it). Group places live in
+`groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every

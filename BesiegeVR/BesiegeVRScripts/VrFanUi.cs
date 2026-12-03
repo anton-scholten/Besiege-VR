@@ -1,0 +1,1668 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BesiegeVR
+{
+    /// <summary>
+    /// Rearranges Besiege's own toolbar buttons into fans on the screen: rows of buttons side by
+    /// side along concentric arcs, each turned so its up points away from the arcs' centre, as
+    /// they will stand around a controller in VR. The buttons stay the game's own, so clicking,
+    /// hover and tooltips work as ever, on a monitor and, through the menu capture, in VR.
+    ///
+    /// Top bar (fanned from the top of the screen): the tools on the outer arc, their drop-downs
+    /// opening outwards; save, load, undo, redo, delete machine, more, info on the next;
+    /// simulation, time, reset camera, options, home on the innermost, which is all a simulation
+    /// shows, so nothing moves when one starts or stops. Each row keeps its own arc.
+    /// Block bar (fanned from the bottom): the categories on a tight inner arc, the blocks on arcs
+    /// above it, at most BlocksPerArc to an arc. The selected block's skin tab stays on it; the
+    /// search box sits beside the search button.
+    ///
+    /// Buttons are moved and turned for good each frame (the game re-aligns its toolbars every
+    /// frame, so that is undone rather than fought once). What the game eases or places itself
+    /// (drop-downs, popups, tooltips) is moved only for drawing and put back after every camera
+    /// has drawn; their colliders are offset to where they were drawn, so they are clicked there.
+    /// Everything goes back when the fan is switched off.
+    /// </summary>
+    public class VrFanUi
+    {
+        const float Gap = 10f;           // pixels between neighbouring backings, at their inner corners
+        const float MaxArc = 150f;       // degrees one arc may span before the row continues on the next
+        const float Top = 360f;          // pixels from the top of the screen to the top bar's outer arc: room for its drop-downs
+        const float Bottom = 40f;        // pixels from the bottom of the screen to the block bar's inner arc's ends
+        const float BottomArc = 100f;    // degrees the block bar's categories span
+        const float Corner = 16f;        // pixels: corner radius of the buttons' backings
+        const float PanelLift = 12f;      // world units: the skin panel, past the blocks around it
+        const float Lift = 3f;           // world units: tips and open panels brought towards the HUD camera, past the blocks' 3D models
+
+        // The top bar's rows, outer first, in this order. The innermost holds what the game shows
+        // during a simulation too, so those buttons stay put when it starts and stops.
+        static readonly string[][] TopRows =
+        {
+            new string[] { "Translate Tool", "Rotate Tool", "Mirror Tool", "Modify Tool", "Paint Tool", "SymmetryTool" },
+            new string[] { "Save Button", "Open Button", "Undo Button", "Redo Button", "Destroy", "MORE (old)", "INFO" },
+            new string[] { "PlayButton", "TimeScale", "ResetCam", "SettingsButton", "QuitButton" },
+        };
+        const int TopOtherRow = 1;       // a button not named above: right end of the middle row
+        const int BlocksPerArc = 7;      // the block bar's blocks: at most this many side by side
+
+        class Moved
+        {
+            public Transform T;
+            public Vector3 Local;        // where the game had it
+            public Quaternion LocalRot;
+            public float OriginalX;      // its screen x then: a row keeps the toolbar's order
+            public float Order;          // its place in a named row
+            public float W, H;           // its size in pixels, upright
+            public float TW, TH;         // its backing's: the same for every button of a bar (the time slider keeps its width)
+            public bool Block;
+            public float Angle;          // degrees turned on its arc
+            public bool TurnAtDraw;      // kept upright for the game, turned only while drawn
+        }
+
+        // A transform moved, turned or resized only for drawing.
+        class Drawn
+        {
+            public Transform T;
+            public Vector3 Pos, Scale, Set;
+            public Quaternion Rot;
+        }
+
+        readonly List<Moved> moved = new List<Moved>();
+        readonly Dictionary<Transform, Moved> movedBy = new Dictionary<Transform, Moved>();
+        readonly List<Renderer> hidden = new List<Renderer>();      // bar backgrounds; decided each frame
+        readonly List<Renderer> drawHidden = new List<Renderer>();  // off for this frame's drawing only
+        readonly List<Drawn> drawn = new List<Drawn>();
+        readonly List<Transform> drawnAway = new List<Transform>(); // hidden: their colliders out of reach
+        readonly HashSet<Transform> buttonSet = new HashSet<Transform>();
+        readonly List<Transform> found = new List<Transform>();
+        readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
+        readonly Dictionary<string, int> logged = new Dictionary<string, int>();
+        readonly List<Moved> topRow = new List<Moved>();
+        bool loggedStart;
+
+        public void Apply()
+        {
+            if (!VrSettings.FanUi)
+            {
+                Restore();
+                return;
+            }
+            GameObject hud = GameObject.Find("HUD");
+            if (hud == null) return;
+            // What was hidden is decided afresh each frame: a panel growing open passes through
+            // shapes that look like a bar's background strip (settings did, and lost its labels).
+            foreach (Renderer r in hidden)
+                if (r != null) r.enabled = true;
+            hidden.Clear();
+            rigid.Clear();
+            stretch.Clear();
+            rowAligns.Clear();
+            selectedLook.Clear();
+            if (!loggedStart)
+            {
+                loggedStart = true;
+                VrLog.Info("fan on for " + VrSettings.FanMenus);
+            }
+            foreach (string raw in VrSettings.FanMenus.Split(','))
+            {
+                string name = raw.Trim();
+                Transform menu = hud.transform.Find(name);
+                if (menu == null || !menu.gameObject.activeInHierarchy) continue;
+                bool blockBar = name == "BottomBar";
+                found.Clear();
+                if (blockBar) AllButtons(menu, found);
+                else Outermost(menu, found);
+                List<List<Moved>> rows = blockBar ? BlockRows(found) : TopBarRows(found);
+                if (blockBar) Fan(rows, false, 520f, BlocksPerArc);
+                else Fan(rows, true, Screen.width * 0.45f / Mathf.Sin(MaxArc * 0.5f * Mathf.Deg2Rad), 0);
+                HideBackground(menu, found);
+                if (blockBar)
+                {
+                    PlaceSearchField(menu, rows[0]);
+                    PlaceSkinPicker(menu, rows);
+                }
+                else
+                {
+                    foreach (List<Moved> row in rows)
+                        foreach (Moved m in row)
+                        {
+                            FollowPopups(m);
+                            FollowFoldOut(m);
+                        }
+                    if (rows.Count > 0)
+                        foreach (Moved m in rows[0]) MirrorUp(m);
+                }
+                Backings(rows);
+                LogOnce(name, found);
+            }
+            TooltipsInFront();
+            foreach (Drawn d in drawn)
+                if (d.T != null) d.Set = d.T.localPosition;
+        }
+
+        /// <summary>
+        /// After every camera has drawn this frame (the game's and VR's): parts moved only for
+        /// drawing go back, so the game's own easing never starts from where they were drawn, and
+        /// their colliders stay where they were drawn, for the next frame's clicks.
+        /// </summary>
+        public void AfterDraw()
+        {
+            // First noted wins: hidden, then set outright, then as drawn.
+            foreach (Transform t in drawnAway) NoteColliders(t, true);
+            explicitList.Clear();
+            foreach (BoxCollider bc in explicitTargetsKeys()) explicitList.Add(bc);
+            foreach (BoxCollider bc in explicitList)
+            {
+                if (bc == null || colliderTargets.ContainsKey(bc)) continue;
+                if (!colliderCentre.ContainsKey(bc))
+                {
+                    colliderCentre[bc] = bc.center;
+                    colliderList.Add(bc);
+                }
+                colliderTargets[bc] = explicitTargets[bc];
+                targetList.Add(bc);
+            }
+            explicitTargets.Clear();
+            foreach (Drawn d in drawn) NoteColliders(d.T, false);
+            for (int i = drawn.Count - 1; i >= 0; i--)
+            {
+                Drawn d = drawn[i];
+                if (d.T == null) continue;
+                d.T.localScale = d.Scale;
+                d.T.localRotation = d.Rot;
+                if ((d.T.localPosition - d.Set).sqrMagnitude < 1e-10f) d.T.localPosition = d.Pos;
+            }
+            drawn.Clear();
+            drawnAway.Clear();
+            foreach (Renderer r in drawHidden)
+                if (r != null) r.enabled = true;
+            drawHidden.Clear();
+            ApplyColliders();
+        }
+
+        public void Restore()
+        {
+            AfterDraw();
+            colliderTargets.Clear();
+            ApplyColliders();
+            // Children first, so a parent's restore is not undone by moving a child after it.
+            for (int i = moved.Count - 1; i >= 0; i--)
+                if (moved[i].T != null)
+                {
+                    moved[i].T.localPosition = moved[i].Local;
+                    moved[i].T.localRotation = moved[i].LocalRot;
+                }
+            moved.Clear();
+            movedBy.Clear();
+            RemoveBackings();
+            foreach (Renderer r in hidden)
+                if (r != null) r.enabled = true;
+            hidden.Clear();
+        }
+
+        // --- which buttons, in which rows ----------------------------------------------------
+
+        // A button whose fold-out panel is its sibling (more, info) moves with its parent, so the
+        // panel opens beside it and not where the bar was. Not settings: its panel is as tall as
+        // the screen and stays at the right edge, where the game opens it.
+        static void Outermost(Transform t, List<Transform> buttons)
+        {
+            if (FoldOut(t) && t.name != "SettingsContainer")
+                foreach (Transform child in t)
+                    if (child.gameObject.activeInHierarchy && VrPanes.IsButton(child))
+                    {
+                        buttons.Add(t);   // the fold-out's own buttons stay inside it
+                        return;
+                    }
+            foreach (Transform child in t)
+            {
+                if (!child.gameObject.activeInHierarchy || IsFoldOut(child)) continue;
+                if (VrPanes.IsButton(child)) buttons.Add(child);
+                else Outermost(child, buttons);
+            }
+        }
+
+        static bool FoldOut(Transform t)
+        {
+            foreach (Transform child in t)
+                if (IsFoldOut(child)) return true;
+            return false;
+        }
+
+        static bool IsFoldOut(Transform t)
+        {
+            return t.name.ToLower().Contains("fold out");
+        }
+
+        // Nested ones too. The selected block has its collider switched off by the game, so
+        // blocks go by type.
+        void AllButtons(Transform t, List<Transform> buttons)
+        {
+            foreach (Transform child in t)
+            {
+                if (!child.gameObject.activeInHierarchy) continue;
+                if (VrPanes.IsButton(child) || IsBlock(child)) buttons.Add(child);
+                AllButtons(child, buttons);
+            }
+        }
+
+        bool IsBlock(Transform t)
+        {
+            return TypeOf(t).Contains("BlockButtonControl");
+        }
+
+        List<List<Moved>> TopBarRows(List<Transform> buttons)
+        {
+            List<List<Moved>> rows = new List<List<Moved>>();
+            for (int i = 0; i < TopRows.Length; i++) rows.Add(new List<Moved>());
+            foreach (Transform b in buttons)
+            {
+                Moved m = Remember(b);
+                if (m == null) continue;
+                int row = TopOtherRow;
+                m.Order = 100f + m.OriginalX / 10000f;
+                for (int i = 0; i < TopRows.Length; i++)
+                {
+                    int at = System.Array.IndexOf(TopRows[i], b.name);
+                    if (at < 0) continue;
+                    row = i;
+                    m.Order = at;
+                }
+                rows[row].Add(m);
+            }
+            foreach (List<Moved> row in rows) row.Sort(ByOrder);
+            return rows;
+        }
+
+        // Categories (tab buttons) on the inner row; blocks on the row(s) above. The skin
+        // picker's buttons and the like stay the game's.
+        List<List<Moved>> BlockRows(List<Transform> buttons)
+        {
+            List<Moved> tabs = new List<Moved>(), blocks = new List<Moved>();
+            foreach (Transform b in buttons)
+            {
+                string type = TypeOf(b);
+                bool block = type.Contains("BlockButtonControl");
+                bool tab = type.Contains("BlockTab");
+                if (!block && !tab) continue;
+                Moved m = Remember(b);
+                if (m == null) continue;
+                m.Block = block;
+                if (block) blocks.Add(m);
+                else tabs.Add(m);
+            }
+            tabs.Sort(ByOriginalX);
+            blocks.Sort(ByOriginalX);
+            List<List<Moved>> rows = new List<List<Moved>>();
+            rows.Add(tabs);
+            rows.Add(blocks);
+            return rows;
+        }
+
+        // The full type name of the button behaviour (Type.Name is blacklisted; ToString is not).
+        string TypeOf(Transform t)
+        {
+            t.GetComponents<MonoBehaviour>(behaviours);
+            foreach (MonoBehaviour b in behaviours)
+            {
+                if (b == null) continue;
+                string full = b.GetType().ToString();
+                if (full.Contains("Button") || full.EndsWith("ClickBehaviour")) return full;
+            }
+            return "";
+        }
+
+        // First seen is where the game put it, upright: its size is kept from then.
+        Moved Remember(Transform t)
+        {
+            Moved m;
+            if (movedBy.TryGetValue(t, out m)) return m;
+            Rect r;
+            if (!Measure(t, out r) || r.width < 2f || r.height < 2f) return null;
+            m = new Moved();
+            m.T = t;
+            m.Local = t.localPosition;
+            m.LocalRot = t.localRotation;
+            m.OriginalX = r.center.x;
+            m.W = r.width;
+            m.H = r.height;
+            moved.Add(m);
+            movedBy[t] = m;
+            return m;
+        }
+
+        static int ByOrder(Moved a, Moved b)
+        {
+            return a.Order.CompareTo(b.Order);
+        }
+
+        static int ByOriginalX(Moved a, Moved b)
+        {
+            return a.OriginalX.CompareTo(b.OriginalX);
+        }
+
+        // How a moved button is turned against where the game had it.
+        static Quaternion Turn(Moved m)
+        {
+            Quaternion was = (m.T.parent != null ? m.T.parent.rotation : Quaternion.identity) * m.LocalRot;
+            return m.T.rotation * Quaternion.Inverse(was);
+        }
+
+        // Where the game had a moved button, in the world.
+        static Vector3 WasAt(Moved m)
+        {
+            return m.T.parent != null ? m.T.parent.TransformPoint(m.Local) : m.Local;
+        }
+
+        // --- the fan ---------------------------------------------------------------------------
+
+        /// <summary>
+        /// Lays rows on concentric arcs around one centre below them: from the top of the screen
+        /// (`fromTop`) the first row is the outer arc and later rows go inwards; from the bottom
+        /// the first row is the inner arc and later rows go outwards. A row too long for MaxArc
+        /// (or with more than `perArc` buttons, after the first row) continues on the next arc.
+        /// Each button is turned so its up points away from the centre. Buttons are spaced by their
+        /// backings at the arc's inner edge, where turned neighbours come closest.
+        /// </summary>
+        void Fan(List<List<Moved>> rows, bool fromTop, float radius, int perArc)
+        {
+            // One backing size for the whole top bar (the time slider keeps its width); for the
+            // block bar one for the categories and one for the blocks.
+            for (int k = 0; k < rows.Count; k++)
+            {
+                float w = 0f, h = 0f;
+                for (int g = 0; g < rows.Count; g++)
+                {
+                    if (!fromTop && (g == 0) != (k == 0)) continue;
+                    foreach (Moved m in rows[g])
+                    {
+                        h = Mathf.Max(h, m.H);
+                        if (m.T.name != "TimeScale") w = Mathf.Max(w, m.W);
+                    }
+                }
+                foreach (Moved m in rows[k])
+                {
+                    m.TW = m.T.name == "TimeScale" ? m.W : w;
+                    m.TH = h;
+                }
+            }
+            float tallest = 0f;
+            foreach (List<Moved> row in rows)
+                foreach (Moved m in row) tallest = Mathf.Max(tallest, m.TH);
+            if (tallest <= 0f) return;
+            // The top row's drop-downs open outwards, so rows sit close.
+            float step = fromTop ? -(tallest + 24f) : tallest + Gap;
+            float cx = Screen.width * 0.5f;
+            float r0 = radius;
+            float cy;
+            if (fromTop) cy = Top + tallest * 0.5f + radius;
+            else
+            {
+                // From the bottom the inner arc's ends are its lowest points: size it so the first
+                // row spans about BottomArc degrees, and lift it until those ends are on screen.
+                float length = 0f;
+                if (rows.Count > 0)
+                    foreach (Moved m in rows[0]) length += m.TW + Gap;
+                r0 = Mathf.Max(radius, length / (BottomArc * Mathf.Deg2Rad));
+                float half = Mathf.Min(length / r0, MaxArc * Mathf.Deg2Rad) * 0.5f;
+                float drop = r0 * (1f - Mathf.Cos(half));
+                cy = Screen.height - Bottom - tallest * 0.5f - drop + r0;
+            }
+            float maxArc = MaxArc * Mathf.Deg2Rad;
+            for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+            {
+                List<Moved> row = rows[rowIndex];
+                // From the top each row has its own arc, filled or not, so a row does not move
+                // when buttons of another come and go (most of them hide in a simulation).
+                if (fromTop) r0 = radius + rowIndex * step;
+                int cap = rowIndex > 0 ? perArc : 0;
+                int start = 0;
+                while (start < row.Count)
+                {
+                    float inner = r0 - tallest * 0.5f;
+                    if (inner < tallest) return;   // no room inwards
+                    int end = start;
+                    float total = 0f;
+                    while (end < row.Count)
+                    {
+                        float a = (row[end].TW + Gap) / inner;
+                        if (end > start && total + a > maxArc) break;
+                        if (cap > 0 && end - start >= cap) break;
+                        total += a;
+                        end++;
+                    }
+                    float angle = Mathf.PI * 0.5f + total * 0.5f;
+                    for (int i = start; i < end; i++)
+                    {
+                        Moved m = row[i];
+                        float half = (m.TW + Gap) * 0.5f / inner;
+                        angle -= half;
+                        // A button with a fold-out (more, info) stays upright for the game, which
+                        // lays the panel out in straight screen directions; it is turned, panel and
+                        // all, only while drawn.
+                        m.Angle = (angle - Mathf.PI * 0.5f) * Mathf.Rad2Deg;
+                        m.TurnAtDraw = FoldOut(m.T);
+                        TurnTo(m, m.TurnAtDraw ? 0f : m.Angle);
+                        // Its inner corners on the arc's inner circle: a wide tile (the time slider)
+                        // sits a little lower than its centre on the arc would put it.
+                        float half2 = m.TW * 0.5f;
+                        float rb = Mathf.Sqrt(Mathf.Max(0f, inner * inner - half2 * half2));
+                        float rc = rb + m.TH * 0.5f;
+                        MoveTo(m.T, new Vector2(cx + rc * Mathf.Cos(angle), cy - rc * Mathf.Sin(angle)));
+                        angle -= half;
+                    }
+                    start = end;
+                    r0 += step;
+                }
+            }
+        }
+
+        // Turned by `degrees` (anticlockwise on screen) from how the game had it.
+        static void TurnTo(Moved m, float degrees)
+        {
+            Camera camera = VrPanes.CameraFor(m.T.gameObject.layer);
+            if (camera == null) return;
+            Quaternion was = (m.T.parent != null ? m.T.parent.rotation : Quaternion.identity) * m.LocalRot;
+            m.T.rotation = Quaternion.AngleAxis(degrees, camera.transform.forward) * was;
+        }
+
+        float blockSize = 162f;   // the last block measured by its collider
+
+        /// <summary>
+        /// A button's rectangle on screen (top-left pixels): its collider, or for a block whose
+        /// collider the game switched off (the selected one), a block's size around its position.
+        /// </summary>
+        bool Measure(Transform t, out Rect rect)
+        {
+            if (VrPanes.ColliderRect(t, out rect))
+            {
+                if (IsBlock(t) && t.rotation == t.parent.rotation) blockSize = rect.width;
+                return true;
+            }
+            if (!IsBlock(t))
+            {
+                // A button's parent moved with it: measured by the button inside.
+                foreach (Transform child in t)
+                    if (child.gameObject.activeInHierarchy && VrPanes.IsButton(child) && VrPanes.ColliderRect(child, out rect))
+                        return true;
+                return false;
+            }
+            Camera camera = VrPanes.CameraFor(t.gameObject.layer);
+            if (camera == null) return false;
+            Vector3 sp = camera.WorldToScreenPoint(t.position);
+            rect = new Rect(sp.x - blockSize * 0.5f, Screen.height - sp.y - blockSize * 0.5f, blockSize, blockSize);
+            return true;
+        }
+
+        /// <summary>Moves a button so its centre, measured now, lands on `target` (top-left pixels).</summary>
+        void MoveTo(Transform t, Vector2 target)
+        {
+            Rect now;
+            Camera camera = VrPanes.CameraFor(t.gameObject.layer);
+            if (camera == null || !Measure(t, out now)) return;
+            float depth = camera.WorldToScreenPoint(t.position).z;
+            Vector3 from = camera.ScreenToWorldPoint(new Vector3(now.center.x, Screen.height - now.center.y, depth));
+            Vector3 to = camera.ScreenToWorldPoint(new Vector3(target.x, Screen.height - target.y, depth));
+            t.position += to - from;
+        }
+
+        // --- measuring in a button's own frame -------------------------------------------------
+
+        /// <summary>
+        /// A renderer's rectangle in `frame`'s local x/y (y up), from its mesh where it has one,
+        /// so a turned button's parts measure as they would upright.
+        /// </summary>
+        static bool LocalRect(Renderer r, Transform frame, out Rect rect)
+        {
+            rect = new Rect();
+            if (r == null) return false;
+            MeshFilter mf = r.GetComponent<MeshFilter>();
+            Bounds b;
+            bool local = mf != null && mf.sharedMesh != null;
+            b = local ? mf.sharedMesh.bounds : r.bounds;
+            if (b.size.sqrMagnitude <= 0f) return false;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                if (local) corner = r.transform.TransformPoint(corner);
+                Vector3 p = frame.InverseTransformPoint(corner);
+                x0 = Mathf.Min(x0, p.x);
+                x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y);
+                y1 = Mathf.Max(y1, p.y);
+            }
+            rect = Rect.MinMaxRect(x0, y0, x1, y1);
+            return rect.width > 0f || rect.height > 0f;
+        }
+
+        // The button's collider in its own frame (a disabled one too: the selected block's).
+        bool ColliderLocal(Transform button, out Rect rect)
+        {
+            rect = new Rect();
+            Collider c = VrPanes.ButtonCollider(button);
+            if (c == null)
+                foreach (Transform child in button)
+                    if (c == null && child.gameObject.activeInHierarchy && VrPanes.IsButton(child)) c = VrPanes.ButtonCollider(child);
+            if (c == null) c = button.GetComponent<BoxCollider>();
+            BoxCollider box = c as BoxCollider;
+            if (box == null) return false;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = GameCentre(box) + Vector3.Scale(box.size * 0.5f, new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                Vector3 p = button.InverseTransformPoint(box.transform.TransformPoint(corner));
+                x0 = Mathf.Min(x0, p.x);
+                x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y);
+                y1 = Mathf.Max(y1, p.y);
+            }
+            rect = Rect.MinMaxRect(x0, y0, x1, y1);
+            return rect.height > 0f;
+        }
+
+        /// <summary>One renderer's own rectangle on screen (top-left pixels), without its children.</summary>
+        static bool RendRect(Renderer r, out Rect rect)
+        {
+            rect = new Rect();
+            if (r == null) return false;
+            Camera camera = VrPanes.CameraFor(r.gameObject.layer);
+            if (camera == null) return false;
+            Bounds b = r.bounds;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                Vector3 sp = camera.WorldToScreenPoint(corner);
+                x0 = Mathf.Min(x0, sp.x);
+                x1 = Mathf.Max(x1, sp.x);
+                y0 = Mathf.Min(y0, Screen.height - sp.y);
+                y1 = Mathf.Max(y1, Screen.height - sp.y);
+            }
+            rect = new Rect(x0, y0, x1 - x0, y1 - y0);
+            return rect.width > 0f && rect.height > 0f;
+        }
+
+        // The union of a subtree's renderers' own rectangles on screen, off-screen parts included.
+        static bool AnyRect(Transform t, out Rect rect)
+        {
+            rect = new Rect();
+            bool any = false;
+            foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+            {
+                Rect d;
+                if (!r.enabled || !RendRect(r, out d)) continue;
+                rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, d.xMin), Mathf.Min(rect.yMin, d.yMin), Mathf.Max(rect.xMax, d.xMax), Mathf.Max(rect.yMax, d.yMax)) : d;
+                any = true;
+            }
+            return any;
+        }
+
+        static bool InTooltip(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+                if (t.name.Contains("Tooltip")) return true;
+            return false;
+        }
+
+        // Resized along whichever of its own axes lies along `up`, by `f`.
+        static void ScaleAlong(Transform t, Vector3 up, float f)
+        {
+            Vector3 sc = t.localScale;
+            if (Mathf.Abs(Vector3.Dot(t.right, up)) > Mathf.Abs(Vector3.Dot(t.up, up))) sc.x *= f;
+            else sc.y *= f;
+            t.localScale = sc;
+        }
+
+        // --- moved only for drawing ------------------------------------------------------------
+
+        // Remembers a transform before it is moved for drawing; AfterDraw puts it back.
+        void Draw(Transform t)
+        {
+            foreach (Drawn x in drawn)
+                if (x.T == t) return;
+            Drawn d = new Drawn();
+            d.T = t;
+            d.Pos = t.localPosition;
+            d.Rot = t.localRotation;
+            d.Scale = t.localScale;
+            drawn.Add(d);
+        }
+
+        void HideAll(Transform t)
+        {
+            foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+                if (r.enabled)
+                {
+                    r.enabled = false;
+                    drawHidden.Add(r);
+                }
+            drawnAway.Add(t);
+        }
+
+        void HideOne(Renderer r)
+        {
+            if (!r.enabled) return;
+            r.enabled = false;
+            drawHidden.Add(r);
+            drawnAway.Add(r.transform);
+        }
+
+        // --- colliders where things were drawn -------------------------------------------------
+
+        readonly Dictionary<BoxCollider, Vector3> colliderCentre = new Dictionary<BoxCollider, Vector3>();  // the game's
+        readonly List<BoxCollider> colliderList = new List<BoxCollider>();
+        readonly Dictionary<BoxCollider, Vector3> colliderTargets = new Dictionary<BoxCollider, Vector3>(); // world, as drawn
+        readonly Dictionary<BoxCollider, Vector3> explicitTargets = new Dictionary<BoxCollider, Vector3>(); // world, set outright
+        readonly List<BoxCollider> explicitList = new List<BoxCollider>();
+        readonly List<BoxCollider> targetList = new List<BoxCollider>();
+
+        // Before a drawn transform goes back: where its colliders were drawn (or, hidden, nowhere
+        // a pointer can reach).
+        void NoteColliders(Transform t, bool away)
+        {
+            if (t == null) return;
+            foreach (BoxCollider c in t.GetComponentsInChildren<BoxCollider>(true))
+            {
+                if (!colliderCentre.ContainsKey(c))
+                {
+                    colliderCentre[c] = c.center;
+                    colliderList.Add(c);
+                }
+                if (colliderTargets.ContainsKey(c)) continue;
+                Vector3 world = c.transform.TransformPoint(colliderCentre[c]);
+                if (away) world += Vector3.up * 100000f;
+                colliderTargets[c] = world;
+                targetList.Add(c);
+            }
+        }
+
+        // No foreach over a Dictionary's keys or values (the old compiler): copied out by enumerator.
+        List<BoxCollider> explicitTargetsKeys()
+        {
+            List<BoxCollider> keys = new List<BoxCollider>();
+            Dictionary<BoxCollider, Vector3>.Enumerator e = explicitTargets.GetEnumerator();
+            while (e.MoveNext()) keys.Add(e.Current.Key);
+            return keys;
+        }
+
+        Vector3 GameCentre(BoxCollider c)
+        {
+            Vector3 centre;
+            return colliderCentre.TryGetValue(c, out centre) ? centre : c.center;
+        }
+
+        // After they went back: each noted collider's centre set to where it was drawn, every
+        // other one to the game's own.
+        void ApplyColliders()
+        {
+            for (int i = colliderList.Count - 1; i >= 0; i--)
+            {
+                BoxCollider c = colliderList[i];
+                if (c == null)
+                {
+                    colliderList.RemoveAt(i);
+                    continue;
+                }
+                Vector3 world;
+                if (colliderTargets.TryGetValue(c, out world)) c.center = c.transform.InverseTransformPoint(world);
+                else
+                {
+                    c.center = colliderCentre[c];
+                    colliderCentre.Remove(c);
+                    colliderList.RemoveAt(i);
+                }
+            }
+            colliderTargets.Clear();
+            targetList.Clear();
+        }
+
+        // --- drop-downs outwards ---------------------------------------------------------------
+
+        /// <summary>
+        /// A tool's drop-down (the selected tool's backing, Global/Pivot/Linked, snapping; the
+        /// symmetry options) hangs below its button. On the top row it opens outwards instead:
+        /// every part below the button's centre, in the button's own frame, is mirrored about
+        /// that centre, each by its own rectangle, so nothing is turned or scaled and text reads
+        /// as ever. Only a plain backing that runs through the button from off the screen is
+        /// cut to the opened panel's length.
+        /// </summary>
+        void MirrorUp(Moved m)
+        {
+            Transform button = m.T;
+            Rect c;
+            if (!ColliderLocal(button, out c)) return;
+            float e = c.height * 0.03f;
+            // Its clickable parts (Global/Pivot/Linked, snapping, X/Y/Z) are clicked where drawn:
+            // their colliders mirrored likewise, from where they are now.
+            foreach (BoxCollider bc in button.GetComponentsInChildren<BoxCollider>(false))
+            {
+                if (InTooltip(bc.transform, button)) continue;
+                Vector3 local = button.InverseTransformPoint(bc.transform.TransformPoint(GameCentre(bc)));
+                if (local.y >= c.center.y - e) continue;
+                local.y = 2f * c.center.y - local.y;
+                explicitTargets[bc] = button.TransformPoint(local);
+            }
+            Renderer[] parts = button.GetComponentsInChildren<Renderer>(false);
+            float[] targets = new float[parts.Length];
+            float[] heights = new float[parts.Length];
+            bool[] flip = new bool[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Rect d;
+                if (!parts[i].enabled || parts[i].name == BackingName || InTooltip(parts[i].transform, button) || !LocalRect(parts[i], button, out d)) continue;
+                // A plain backing from the button down through its panel (the tools' options
+                // backing, the symmetry panel's): kept out from behind the button. Not a blurred
+                // one (symmetry's advanced backing), which is left to be hidden below.
+                bool backing = d.yMax > c.center.y && d.yMin < c.yMin - e && parts[i].name.Contains("BG")
+                    && !(parts[i].transform.parent != null && parts[i].transform.parent.name == "Advanced" && HasBlur(parts[i].transform));
+                if (!backing && d.center.y >= c.center.y - e)
+                {
+                    // Whatever stays and still hangs below the button (symmetry's blurred
+                    // backing showed as a see-through cut over the info button) is not drawn.
+                    if (d.yMin < c.yMin - e) HideOne(parts[i]);
+                    continue;
+                }
+                flip[i] = true;
+                if (backing)
+                {
+                    // From the button's outer edge to the far end of the options, mirrored: not
+                    // behind the button, where it would cover the button's own backing.
+                    float far = 2f * c.center.y - d.yMin;
+                    heights[i] = far - c.yMax;
+                    targets[i] = (far + c.yMax) * 0.5f;
+                }
+                else targets[i] = 2f * c.center.y - d.center.y;
+            }
+            // A drop-down part's own tip (symmetry's "set pivot") goes with it, as it is.
+            List<Transform> tipParts = new List<Transform>();
+            List<float> tipMoves = new List<float>();
+            foreach (Transform t in button.GetComponentsInChildren<Transform>(false))
+            {
+                if (!t.name.Contains("Tooltip") || t.parent == button || InTooltip(t.parent, button)) continue;
+                Rect o;
+                if (!OwnerRect(t.parent, button, out o) || o.center.y >= c.center.y - e) continue;
+                tipParts.Add(t);
+                tipMoves.Add(2f * (c.center.y - o.center.y));
+            }
+            // Parents come first in the list; a child is measured after its parent has moved.
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Rect d;
+                if (!flip[i] || !LocalRect(parts[i], button, out d)) continue;
+                Transform t = parts[i].transform;
+                Draw(t);
+                if (heights[i] > 0f && d.height > 0f)
+                {
+                    ScaleAlong(t, button.up, heights[i] / d.height);
+                    if (!LocalRect(parts[i], button, out d)) continue;
+                }
+                t.position += button.TransformVector(new Vector3(0f, targets[i] - d.center.y, 0f));
+            }
+            for (int i = 0; i < tipParts.Count; i++)
+            {
+                Draw(tipParts[i]);
+                tipParts[i].position += button.TransformVector(new Vector3(0f, tipMoves[i], 0f));
+            }
+        }
+
+        static bool HasBlur(Transform t)
+        {
+            foreach (Transform u in t.GetComponentsInChildren<Transform>(true))
+                if (u.name.Contains("BLUR")) return true;
+            return false;
+        }
+
+        // The rectangle of what a part draws, its tips left out.
+        static bool OwnerRect(Transform owner, Transform frame, out Rect rect)
+        {
+            rect = new Rect();
+            bool any = false;
+            foreach (Renderer r in owner.GetComponentsInChildren<Renderer>(true))
+            {
+                Rect d;
+                if (InTooltip(r.transform, owner) || !LocalRect(r, frame, out d)) continue;
+                rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, d.xMin), Mathf.Min(rect.yMin, d.yMin), Mathf.Max(rect.xMax, d.xMax), Mathf.Max(rect.yMax, d.yMax)) : d;
+                any = true;
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// A panel a button opens below itself (the symmetry options: a cap behind the button,
+        /// X/Y/Z, the pivot, a row of advanced modes), placed by the game relative to the button.
+        /// To close it the game slides it up past the button, off the top of the screen on a
+        /// monitor and on show here: while its cap is above the button it is not drawn. Its cap, a
+        /// square behind the button, is left out. The advanced row's buttons are placed by the game late and
+        /// apart from their own backing; they are drawn along it (RowAlign, at render time).
+        /// </summary>
+        void FollowPopups(Moved m)
+        {
+            Rect c;
+            if (!ColliderLocal(m.T, out c)) return;
+            foreach (Transform child in m.T)
+            {
+                if (!child.gameObject.activeInHierarchy) continue;
+                Transform cap = child.Find("BG Top");
+                Rect capRect;
+                if (cap == null || !LocalRect(cap.GetComponent<Renderer>(), m.T, out capRect)) continue;
+                if (capRect.center.y > c.center.y + c.height * 0.03f)
+                {
+                    HideAll(child);
+                    continue;
+                }
+                // The cap is a square behind the button: off, the button's own rounded backing shows.
+                Renderer capR = cap.GetComponent<Renderer>();
+                if (capR != null && capR.enabled)
+                {
+                    capR.enabled = false;
+                    drawHidden.Add(capR);
+                }
+                foreach (Transform group in child)
+                {
+                    Transform bg = group.Find("BG");
+                    Rect b;
+                    if (bg == null || group == cap || group.name != "Advanced" || !LocalRect(bg.GetComponent<Renderer>(), m.T, out b)) continue;
+                    RowAlign ra = null;
+                    foreach (Transform part in group)
+                    {
+                        if (part == bg || !part.gameObject.activeInHierarchy) continue;
+                        Renderer pr = part.GetComponentInChildren<Renderer>();
+                        Rect d;
+                        if (pr == null || !LocalRect(pr, m.T, out d)) continue;
+                        if (ra == null)
+                        {
+                            ra = new RowAlign();
+                            ra.Owner = m;
+                            ra.Bg = bg.GetComponent<Renderer>();
+                        }
+                        ra.Parts.Add(part);
+                    }
+                    if (ra != null) rowAligns.Add(ra);
+                }
+            }
+        }
+
+        // A row of buttons the game places late in screen space (symmetry's placement, select,
+        // erase): laid evenly along their own backing at draw time, in the button's frame.
+        class RowAlign
+        {
+            public Moved Owner;
+            public Renderer Bg;
+            public readonly List<Transform> Parts = new List<Transform>();
+            public readonly List<Vector3> Was = new List<Vector3>();
+            public readonly List<Quaternion> WasRot = new List<Quaternion>();
+        }
+        readonly List<RowAlign> rowAligns = new List<RowAlign>();
+        readonly Dictionary<Transform, Renderer> selectedLook = new Dictionary<Transform, Renderer>();
+
+        // --- fold-outs (more, info) ------------------------------------------------------------
+
+        class Rigid
+        {
+            public Transform T;
+            public Moved Owner;
+            public Vector3 Pos;
+            public Quaternion Rot;
+        }
+
+        class Stretch
+        {
+            public Renderer R;
+            public Moved Owner;
+            public Vector3 Pos, Scale;
+            public Material Material;
+        }
+
+        // Parts the game places after the fan has run, late in the frame, in screen space where
+        // the bar was (the info panel's keys, centre of mass and aero, and the backing it sizes to
+        // reach them): carried along with their button, turned and all, only for the length of
+        // each interface camera's render, so the game never sees them anywhere but its own place.
+        readonly List<Rigid> rigid = new List<Rigid>();
+        readonly List<Stretch> stretch = new List<Stretch>();
+        bool rendering;
+        int collidersNotedFrame = -1;
+
+        /// <summary>
+        /// A fold-out moved with its button. Its parts left at the bar's place are carried along
+        /// at draw time (BeforeRender). Its backing draws only inside the bar group's stencil
+        /// mask, which stays where the bar was and is itself visible (a grey strip), so it cannot
+        /// come along: the backing is drawn in the play button's unmasked backing material instead.
+        /// </summary>
+        void FollowFoldOut(Moved m)
+        {
+            if (!FoldOut(m.T)) return;
+            Camera camera = VrPanes.CameraFor(m.T.gameObject.layer);
+            if (camera == null) return;
+            float wasX = camera.WorldToScreenPoint(WasAt(m)).x;
+            if (Mathf.Abs(wasX - camera.WorldToScreenPoint(m.T.position).x) < 1f) return;
+            Rect c;
+            ColliderLocal(m.T, out c);
+            foreach (Transform fold in m.T)
+            {
+                if (!IsFoldOut(fold) || !fold.gameObject.activeInHierarchy) continue;
+                // Closing, the game slides the panel up past the button (behind the bar on a
+                // monitor): not drawn once its top leaves the button's.
+                Transform top = fold.Find("BG");
+                Rect tr;
+                if (top != null && LocalRect(top.GetComponent<Renderer>(), m.T, out tr) && tr.yMax > c.yMax + c.height * 0.05f)
+                {
+                    HideAll(fold);
+                    continue;
+                }
+                foreach (Transform part in fold)
+                {
+                    Rect d;
+                    if (!part.gameObject.activeInHierarchy || !AnyRect(part, out d)) continue;
+                    if (Mathf.Abs(d.center.x - wasX) > m.W) continue;
+                    // Wholly above the screen is the game closing the panel.
+                    bool shown = false;
+                    foreach (Renderer r in part.GetComponentsInChildren<Renderer>(false))
+                    {
+                        Rect q;
+                        if (r.enabled && RendRect(r, out q) && q.yMax > 1f) shown = true;
+                    }
+                    if (!shown)
+                    {
+                        HideAll(part);
+                        continue;
+                    }
+                    AddRigid(part, m);
+                }
+                Transform backing = fold.Find("BG");
+                Renderer br = backing != null ? backing.GetComponent<Renderer>() : null;
+                Rect b;
+                if (br == null || !br.enabled || !LocalRect(br, m.T, out b)) continue;
+                Stretch s = new Stretch();
+                s.R = br;
+                s.Owner = m;
+                stretch.Add(s);
+            }
+        }
+
+        void AddRigid(Transform t, Moved owner)
+        {
+            Rigid r = new Rigid();
+            r.T = t;
+            r.Owner = owner;
+            rigid.Add(r);
+        }
+
+        readonly List<Moved> turnedAtDraw = new List<Moved>();
+        readonly List<Vector3> turnedPos = new List<Vector3>();
+        readonly List<Quaternion> turnedRot = new List<Quaternion>();
+
+        public void BeforeRender(Camera camera)
+        {
+            if (rendering) return;
+            turnedAtDraw.Clear();
+            foreach (Moved m in moved)
+                if (m.TurnAtDraw && m.T != null && m.T.gameObject.activeInHierarchy && Mathf.Abs(m.Angle) > 0.01f
+                    && (camera.cullingMask & (1 << m.T.gameObject.layer)) != 0)
+                    turnedAtDraw.Add(m);
+            if (rigid.Count + stretch.Count + turnedAtDraw.Count + rowAligns.Count + blockTips.Count == 0 && skinHolder == null) return;
+            bool any = turnedAtDraw.Count > 0;
+            foreach (RowAlign ra in rowAligns)
+                if (ra.Bg != null && (camera.cullingMask & (1 << ra.Bg.gameObject.layer)) != 0) any = true;
+            foreach (Transform t in blockTips)
+            {
+                Renderer tr = t != null ? t.GetComponentInChildren<Renderer>() : null;
+                if (tr != null && (camera.cullingMask & (1 << tr.gameObject.layer)) != 0) any = true;
+            }
+            foreach (Rigid r in rigid)
+            {
+                if (r.T == null) continue;
+                r.Pos = r.T.position;
+                r.Rot = r.T.rotation;
+                Renderer rr = r.T.GetComponentInChildren<Renderer>();
+                if (rr != null && (camera.cullingMask & (1 << rr.gameObject.layer)) != 0) any = true;
+            }
+            if (skinHolder != null && (camera.cullingMask & (1 << skinHolder.gameObject.layer)) != 0) any = true;
+            if (!any) return;
+            rendering = true;
+            foreach (Rigid r in rigid)
+            {
+                if (r.T == null || r.Owner.T == null) continue;
+                Quaternion turn = Turn(r.Owner);
+                r.T.position = r.Owner.T.position + turn * (r.Pos - WasAt(r.Owner));
+                r.T.rotation = turn * r.Rot;
+            }
+            // The backing out to the farthest part carried along, its near end kept.
+            foreach (Stretch s in stretch)
+            {
+                if (s.R == null) continue;
+                Transform t = s.R.transform;
+                Transform frame = s.Owner.T;
+                s.Pos = t.localPosition;
+                s.Scale = t.localScale;
+                s.Material = s.R.sharedMaterial;
+                if (backingMaterial != null) s.R.sharedMaterial = backingMaterial;
+                Rect b, d;
+                if (!LocalRect(s.R, frame, out b) || b.height <= 0f) continue;
+                float far = b.yMin;
+                foreach (Rigid r in rigid)
+                    if (r.Owner == s.Owner && r.T != null && !r.T.name.StartsWith("Mask"))
+                        foreach (Renderer pr in r.T.GetComponentsInChildren<Renderer>(false))
+                            if (pr.enabled && LocalRect(pr, frame, out d)) far = Mathf.Min(far, d.yMin);
+                // From the button's bottom (not over the button, where it showed as a square) to
+                // the farthest part.
+                Rect oc;
+                float top = ColliderLocal(frame, out oc) ? Mathf.Min(b.yMax, oc.yMin) : b.yMax;
+                if (top - far <= 0.001f) continue;
+                ScaleAlong(t, frame.up, (top - far) / b.height);
+                if (LocalRect(s.R, frame, out d)) t.position += frame.TransformVector(new Vector3(0f, top - d.yMax, 0f));
+            }
+            foreach (RowAlign ra in rowAligns)
+            {
+                ra.Was.Clear();
+                foreach (Transform p in ra.Parts) ra.Was.Add(p != null ? p.position : Vector3.zero);
+                ra.WasRot.Clear();
+                foreach (Transform p in ra.Parts) ra.WasRot.Add(p != null ? p.rotation : Quaternion.identity);
+                Rect b;
+                if (ra.Owner.T == null || !LocalRect(ra.Bg, ra.Owner.T, out b)) continue;
+                for (int i = 0; i < ra.Parts.Count; i++)
+                {
+                    Rect d;
+                    if (ra.Parts[i] == null || !OwnerRect(ra.Parts[i], ra.Owner.T, out d)) continue;
+                    // Placed by the game in screen directions, it is upright: turned with the button.
+                    Quaternion turn = Turn(ra.Owner);
+                    if (Quaternion.Angle(ra.Parts[i].rotation, ra.Owner.T.rotation) > Mathf.Abs(ra.Owner.Angle) * 0.5f + 0.5f)
+                    {
+                        ra.Parts[i].rotation = turn * ra.Parts[i].rotation;
+                        if (!OwnerRect(ra.Parts[i], ra.Owner.T, out d)) continue;
+                    }
+                    Vector2 target = new Vector2(b.xMin + (i + 0.5f) * b.width / ra.Parts.Count, b.center.y);
+                    ra.Parts[i].position += ra.Owner.T.TransformVector(new Vector3(target.x - d.center.x, target.y - d.center.y, 0f));
+                }
+            }
+            PlaceSkinPickerNow(camera);
+            PlaceBlockTips(camera);
+            // Last, the upright ones turned about their centres, everything they carry along.
+            turnedPos.Clear();
+            turnedRot.Clear();
+            foreach (Moved m in turnedAtDraw)
+            {
+                turnedPos.Add(m.T.position);
+                turnedRot.Add(m.T.rotation);
+                Rect c;
+                Vector3 pivot = ColliderLocal(m.T, out c) ? m.T.TransformPoint(new Vector3(c.center.x, c.center.y, 0f)) : m.T.position;
+                m.T.RotateAround(pivot, camera.transform.forward, m.Angle);
+                // In front of the buttons its panel opens over, and its colliders too.
+                m.T.position -= camera.transform.forward * Lift;
+            }
+        }
+
+        public void AfterRender(Camera camera)
+        {
+            if (!rendering) return;
+            rendering = false;
+            bool note = collidersNotedFrame != Time.frameCount;
+            collidersNotedFrame = Time.frameCount;
+            if (note)
+            {
+                foreach (Moved m in turnedAtDraw)
+                    if (m.T != null) NoteColliders(m.T, false);
+                foreach (Rigid r in rigid) NoteColliders(r.T, false);
+                foreach (RowAlign ra in rowAligns)
+                    foreach (Transform p in ra.Parts) NoteColliders(p, false);
+            }
+            for (int i = 0; i < turnedAtDraw.Count && i < turnedPos.Count; i++)
+                if (turnedAtDraw[i].T != null)
+                {
+                    turnedAtDraw[i].T.position = turnedPos[i];
+                    turnedAtDraw[i].T.rotation = turnedRot[i];
+                }
+            foreach (Rigid r in rigid)
+            {
+                if (r.T == null) continue;
+                r.T.position = r.Pos;
+                r.T.rotation = r.Rot;
+            }
+            foreach (RowAlign ra in rowAligns)
+                for (int i = 0; i < ra.Parts.Count && i < ra.Was.Count; i++)
+                    if (ra.Parts[i] != null)
+                    {
+                        ra.Parts[i].position = ra.Was[i];
+                        if (i < ra.WasRot.Count) ra.Parts[i].rotation = ra.WasRot[i];
+                    }
+            for (int i = 0; i < blockTips.Count && i < tipWasPos.Count; i++)
+                if (blockTips[i] != null)
+                {
+                    blockTips[i].position = tipWasPos[i];
+                    blockTips[i].rotation = tipWasRot[i];
+                }
+            UnplaceSkinPicker(note);
+            foreach (Stretch s in stretch)
+                if (s.R != null)
+                {
+                    s.R.transform.localPosition = s.Pos;
+                    s.R.transform.localScale = s.Scale;
+                    if (s.Material != null) s.R.sharedMaterial = s.Material;
+                }
+        }
+
+        // --- the block bar's search box and skins ----------------------------------------------
+
+        /// <summary>
+        /// The block search's text box (its background, text and caret; the results are blocks and
+        /// fan with the others) beside the search button, turned with it.
+        /// </summary>
+        void PlaceSearchField(Transform menu, List<Moved> tabs)
+        {
+            Transform field = Find(menu, "SearchField");
+            if (field == null || !field.gameObject.activeInHierarchy) return;
+            Transform background = field.Find("Background");
+            Moved search = null;
+            foreach (Moved m in tabs)
+                if (TypeOf(m.T).Contains("BlockTabSearchButton")) search = m;
+            Rect b, d;
+            Renderer bg = background != null ? background.GetComponent<Renderer>() : null;
+            if (search == null || bg == null || !Measure(search.T, out b) || !RendRect(bg, out d)) return;
+            Camera camera = VrPanes.CameraFor(search.T.gameObject.layer);
+            if (camera == null) return;
+            // Upright, the box's left edge 20 pixels right of the button, level with it; then
+            // turned with the button about its centre.
+            Vector3 centre = camera.ScreenToWorldPoint(new Vector3(b.center.x, Screen.height - b.center.y, camera.WorldToScreenPoint(search.T.position).z));
+            Vector2 move = new Vector2(search.W * 0.5f + 20f - (d.xMin - b.center.x), b.center.y - d.center.y);
+            Quaternion turn = Turn(search);
+            float perPixel = PerPixel(camera, centre);
+            foreach (Transform child in field)
+            {
+                if (!child.gameObject.activeInHierarchy || IsBlock(child)) continue;
+                Draw(child);
+                Vector3 p = child.position + camera.transform.right * move.x * perPixel - camera.transform.up * move.y * perPixel;
+                child.position = centre + turn * (p - centre);
+                child.rotation = turn * child.rotation;
+            }
+        }
+
+        static float PerPixel(Camera camera, Vector3 at)
+        {
+            float depth = camera.WorldToScreenPoint(at).z;
+            return (camera.ScreenToWorldPoint(new Vector3(1f, 0f, depth)) - camera.ScreenToWorldPoint(new Vector3(0f, 0f, depth))).magnitude;
+        }
+
+        // The skin picker found this frame, placed at draw time.
+        Transform skinHolder;
+        BoxCollider skinOverlay;
+        Moved skinSel;
+        Vector3 skinHolderPos;
+        Quaternion skinHolderRot;
+        readonly List<Renderer> skinOff = new List<Renderer>();
+        readonly List<Transform> skinScaled = new List<Transform>();
+        readonly List<Vector3> skinScaledPos = new List<Vector3>();
+        readonly List<Vector3> skinScaledScale = new List<Vector3>();
+
+        /// <summary>
+        /// The selected block's skin picker: a tab on the block that opens a panel upwards. The game
+        /// places it late in the frame, by where the block was on the bar, with the closed panel
+        /// below the tab, hidden behind the bar. Here it is drawn on the block where it is now,
+        /// turned with it, in front of the blocks around it, and whatever of it reaches below the
+        /// block's top is cut off (shortened, or hidden when wholly below): at draw time, from
+        /// where the game has it then.
+        /// </summary>
+        void PlaceSkinPicker(Transform menu, List<List<Moved>> rows)
+        {
+            skinHolder = null;
+            Transform holder = Find(menu, "SkinUIHolder");
+            if (holder == null || !holder.gameObject.activeInHierarchy) return;
+            Transform overlay = Find(holder, "OverlayButton");
+            if (overlay == null || !overlay.gameObject.activeInHierarchy) return;
+            BoxCollider oc = overlay.GetComponent<BoxCollider>();
+            if (oc == null) return;
+            // The selected block is the one whose collider the game switched off.
+            Moved sel = null;
+            foreach (List<Moved> row in rows)
+                foreach (Moved m in row)
+                {
+                    Rect r;
+                    if (sel == null && m.Block && !VrPanes.ColliderRect(m.T, out r)) sel = m;
+                }
+            if (sel == null) return;
+            skinHolder = holder;
+            skinOverlay = oc;
+            skinSel = sel;
+        }
+
+        void PlaceSkinPickerNow(Camera camera)
+        {
+            skinMapped = false;
+            if (skinHolder == null || skinSel == null || skinSel.T == null || skinOverlay == null) return;
+            Transform holder = skinHolder;
+            Moved sel = skinSel;
+            Rect sc;
+            if (!ColliderLocal(sel.T, out sc)) return;
+            skinHolderPos = holder.position;
+            skinHolderRot = holder.rotation;
+            Rect holderRect;
+            AnyRect(holder, out holderRect);
+            Vector3 selCentre = sel.T.TransformPoint(new Vector3(sc.center.x, sc.center.y, 0f));
+            // The game's centre: the collider itself may still be where it was drawn last frame.
+            Vector3 overlayCentre = skinOverlay.transform.TransformPoint(GameCentre(skinOverlay));
+            Quaternion turn = Turn(sel);
+            Vector3 was = holder.position;
+            Vector3 offset = was - overlayCentre;
+            offset -= Vector3.Project(offset, camera.transform.forward);
+            Vector3 at = selCentre + turn * offset;
+            holder.position = at + Vector3.Project(was - at, camera.transform.forward);
+            // As near the camera as its parts allow (the blocks' 3D models reach far forward).
+            float nearest = float.MaxValue;
+            foreach (Renderer r in holder.GetComponentsInChildren<Renderer>(false))
+                if (r.enabled) nearest = Mathf.Min(nearest, camera.WorldToScreenPoint(r.bounds.min).z, camera.WorldToScreenPoint(r.bounds.max).z);
+            float lift = nearest == float.MaxValue ? PanelLift : Mathf.Clamp(nearest - camera.nearClipPlane - 0.5f, 0f, PanelLift);
+            holder.position -= camera.transform.forward * lift;
+            holder.rotation = turn * holder.rotation;
+            // Its skins' tooltips, placed by the game by the holder's own place, follow it.
+            skinMapped = true;
+            skinWasPos = was;
+            skinWasRot = skinHolderRot;
+            skinNowPos = holder.position;
+            skinNowRot = holder.rotation;
+            skinWasRect = holderRect;
+            float e = sc.height * 0.02f;
+            foreach (Renderer rend in holder.GetComponentsInChildren<Renderer>(false))
+            {
+                Rect d;
+                if (!rend.enabled || !LocalRect(rend, sel.T, out d) || d.height <= 0f) continue;
+                if (d.yMin >= sc.yMax - e || rend.transform.IsChildOf(skinOverlay.transform)) continue;   // the tab itself stays clickable
+                Transform t = rend.transform;
+                skinScaled.Add(t);
+                skinScaledPos.Add(t.localPosition);
+                skinScaledScale.Add(t.localScale);
+                // Not switched off: this runs after culling, where switching a renderer off
+                // crashed the player. Shrunk to nothing instead.
+                if (d.yMax <= sc.yMax + e)
+                {
+                    t.localScale = Vector3.one * 1e-5f;
+                    skinOff.Add(rend);
+                    continue;
+                }
+                ScaleAlong(t, sel.T.up, (d.yMax - sc.yMax) / d.height);
+                Rect after;
+                if (LocalRect(rend, sel.T, out after)) t.position += sel.T.TransformVector(new Vector3(0f, d.yMax - after.yMax, 0f));
+            }
+        }
+
+        void UnplaceSkinPicker(bool note)
+        {
+            if (skinHolder == null || !skinMapped) return;
+            if (note)
+            {
+                foreach (Renderer r in skinOff) NoteColliders(r.transform, true);
+                NoteColliders(skinHolder, false);
+            }
+            for (int i = skinScaled.Count - 1; i >= 0; i--)
+                if (skinScaled[i] != null)
+                {
+                    skinScaled[i].localPosition = skinScaledPos[i];
+                    skinScaled[i].localScale = skinScaledScale[i];
+                }
+            skinScaled.Clear();
+            skinScaledPos.Clear();
+            skinScaledScale.Clear();
+            skinOff.Clear();
+            skinHolder.position = skinHolderPos;
+            skinHolder.rotation = skinHolderRot;
+            skinMapped = false;
+        }
+
+        // --- backgrounds -----------------------------------------------------------------------
+
+        /// <summary>
+        /// The toolbar's own drawing that is not part of a button (the dark strips the buttons sat
+        /// on) stays where the bar was: off while fanned. Only wide strips at the screen's edge,
+        /// never inside a fold-out: panels the game opens (the skin picker, settings) must show.
+        /// </summary>
+        void HideBackground(Transform menu, List<Transform> buttons)
+        {
+            buttonSet.Clear();
+            foreach (Transform b in buttons) buttonSet.Add(b);
+            Rect screen = new Rect(0f, 0f, Screen.width, Screen.height);
+            foreach (Renderer r in menu.GetComponentsInChildren<Renderer>(false))
+            {
+                if (!r.enabled || InsideButton(r.transform, menu) || InsideFoldOut(r.transform, menu)) continue;
+                Rect d;
+                bool measured = VrPanes.MeshRect(r.transform, screen, out d);
+                bool strip = measured && d.width > 2f * d.height && (d.yMin <= 2f || d.yMax >= Screen.height - 2f);
+                // A piece in a bottom corner (the mod categories' slider backing, bottom left).
+                bool corner = measured && d.yMax >= Screen.height - 20f && (d.xMin <= 2f || d.xMax >= Screen.width - 2f);
+                if (corner) strip = true;
+                if (!strip) continue;
+                r.enabled = false;
+                hidden.Add(r);
+            }
+        }
+
+        static bool InsideFoldOut(Transform t, Transform menu)
+        {
+            for (; t != null && t != menu; t = t.parent)
+                if (IsFoldOut(t)) return true;
+            return false;
+        }
+
+        bool InsideButton(Transform t, Transform menu)
+        {
+            for (; t != null && t != menu; t = t.parent)
+                if (buttonSet.Contains(t)) return true;
+            return false;
+        }
+
+        // --- backings --------------------------------------------------------------------------
+
+        const string BackingName = "VR backing";
+        readonly Dictionary<Transform, GameObject> backings = new Dictionary<Transform, GameObject>();
+        readonly List<GameObject> backingList = new List<GameObject>();
+        readonly Dictionary<int, Mesh> backingMeshes = new Dictionary<int, Mesh>();
+        Material backingMaterial;
+        readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+
+        /// <summary>
+        /// A rectangle with rounded corners behind every toolbar button and block category, in
+        /// the material of the play button's own square backing. A button's own square backing
+        /// (play's and home's, a selected tool's red, a selected category's black, the selected
+        /// block's red) is switched off and its material used for the rounded one instead. Blocks
+        /// have one only while selected.
+        /// </summary>
+        void Backings(List<List<Moved>> rows)
+        {
+            if (backingMaterial == null)
+            {
+                GameObject play = GameObject.Find("HUD/TopBar/Align (Top Left)/PlayButton/BG");
+                if (play == null || play.GetComponent<Renderer>() == null) return;
+                backingMaterial = play.GetComponent<Renderer>().sharedMaterial;
+            }
+            foreach (List<Moved> row in rows)
+                foreach (Moved m in row)
+                {
+                    Renderer own;
+                    if (!selectedLook.TryGetValue(m.T, out own)) own = OwnBacking(m);
+                    Material material = own != null ? own.sharedMaterial : (m.Block ? null : backingMaterial);
+                    // A selected tool's red is the game's per-renderer colour over a dark material.
+                    if (own != null) own.GetPropertyBlock(block);
+                    else block.Clear();
+                    // Off for drawing only: the game switches a deselected one off itself, and must
+                    // find it as it left it.
+                    if (own != null)
+                    {
+                        own.enabled = false;
+                        drawHidden.Add(own);
+                    }
+                    PlaceBacking(m, material);
+                }
+        }
+
+        // A direct child drawing a plain square about the button's own size, behind it.
+        Renderer OwnBacking(Moved m)
+        {
+            Rect c;
+            if (!ColliderLocal(m.T, out c)) return null;
+            foreach (Transform child in m.T)
+            {
+                if (!child.gameObject.activeInHierarchy || child.name == BackingName) continue;
+                string n = child.name;
+                if (n.Contains("Icon") || n.Contains("Shadow") || n.Contains("Tooltip")) continue;
+                Renderer r = child.GetComponent<Renderer>();
+                Rect d;
+                if (r == null || !r.enabled || VrPanes.Transparent(r) || r.GetComponent<MeshFilter>() == null || !LocalRect(r, m.T, out d)) continue;
+                if (Mathf.Abs(d.width - c.width) > c.width * 0.3f || Mathf.Abs(d.height - c.height) > c.height * 0.3f) continue;
+                if (!d.Contains(c.center)) continue;
+                return r;
+            }
+            return null;
+        }
+
+        void PlaceBacking(Moved m, Material material)
+        {
+            Transform button = m.T;
+            GameObject backing;
+            backings.TryGetValue(button, out backing);
+            Camera camera = VrPanes.CameraFor(button.gameObject.layer);
+            Rect c;
+            if (material == null || camera == null || !Measure(button, out c))
+            {
+                if (backing != null) backing.SetActive(false);
+                return;
+            }
+            int w = Mathf.RoundToInt(m.TW), h = Mathf.RoundToInt(m.TH);
+            if (backing == null)
+            {
+                backing = new GameObject(BackingName);
+                backing.layer = button.gameObject.layer;
+                backing.transform.SetParent(button, false);
+                backing.AddComponent<MeshFilter>();
+                backing.AddComponent<MeshRenderer>();
+                backings[button] = backing;
+                backingList.Add(backing);
+            }
+            backing.SetActive(true);
+            backing.GetComponent<MeshFilter>().sharedMesh = RoundedRect(w, h);
+            MeshRenderer mr = backing.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = material;
+            mr.SetPropertyBlock(block);
+            // Just behind what the button draws. Panels opening over other buttons (info over
+            // home) are brought forward themselves.
+            // Its own visuals only (itself and its direct children): a panel it opens can sit much
+            // deeper (symmetry's blurred backing), and behind that the backing fell past the
+            // camera's far plane.
+            float far = float.MinValue;
+            foreach (Transform t in button)
+            {
+                Renderer r = t.GetComponent<Renderer>();
+                if (r != null && t.gameObject != backing && r.enabled && t.gameObject.activeInHierarchy && !t.name.Contains("Tooltip"))
+                    far = Mathf.Max(far, camera.WorldToScreenPoint(r.bounds.center).z);
+            }
+            if (far == float.MinValue) far = camera.WorldToScreenPoint(button.position).z;
+            Vector3 centre = camera.ScreenToWorldPoint(new Vector3(c.center.x, Screen.height - c.center.y, far + 0.2f));
+            float perPixel = PerPixel(camera, centre);
+            backing.transform.position = centre;
+            backing.transform.rotation = Turn(m) * camera.transform.rotation;
+            Vector3 parent = button.lossyScale;
+            backing.transform.localScale = new Vector3(perPixel / Mathf.Max(1e-6f, Mathf.Abs(parent.x)), perPixel / Mathf.Max(1e-6f, Mathf.Abs(parent.y)), 1f);
+        }
+
+        // A w x h pixel rectangle with rounded corners, centred, facing a camera looking down +z,
+        // every vertex sampling the middle of the texture: a flat colour from the material.
+        Mesh RoundedRect(int w, int h)
+        {
+            int key = w * 10000 + h;
+            Mesh mesh;
+            if (backingMeshes.TryGetValue(key, out mesh) && mesh != null) return mesh;
+            const int perCorner = 8;
+            float rad = Mathf.Min(Corner, Mathf.Min(w, h) * 0.5f);
+            float hx = w * 0.5f - rad, hy = h * 0.5f - rad;
+            int n = perCorner * 4;
+            Vector3[] v = new Vector3[n + 1];
+            Vector2[] uv = new Vector2[n + 1];
+            int[] tri = new int[n * 3];
+            v[0] = Vector3.zero;
+            uv[0] = new Vector2(0.5f, 0.5f);
+            Vector2[] corners = { new Vector2(hx, hy), new Vector2(-hx, hy), new Vector2(-hx, -hy), new Vector2(hx, -hy) };
+            for (int k = 0; k < 4; k++)
+                for (int j = 0; j < perCorner; j++)
+                {
+                    float a = (k * 90f + j * 90f / (perCorner - 1)) * Mathf.Deg2Rad;
+                    int i = k * perCorner + j;
+                    v[i + 1] = new Vector3(corners[k].x + rad * Mathf.Cos(a), corners[k].y + rad * Mathf.Sin(a), 0f);
+                    uv[i + 1] = new Vector2(0.5f, 0.5f);
+                }
+            for (int i = 0; i < n; i++)
+            {
+                tri[i * 3] = 0;
+                tri[i * 3 + 1] = (i + 1) % n + 1;
+                tri[i * 3 + 2] = i + 1;
+            }
+            mesh = new Mesh();
+            mesh.vertices = v;
+            mesh.uv = uv;
+            mesh.triangles = tri;
+            mesh.RecalculateBounds();
+            backingMeshes[key] = mesh;
+            return mesh;
+        }
+
+        void RemoveBackings()
+        {
+            foreach (GameObject g in backingList)
+                if (g != null) Object.Destroy(g);
+            backingList.Clear();
+            backings.Clear();
+        }
+
+        // --- tips in front ---------------------------------------------------------------------
+
+        readonly List<Transform> tips = new List<Transform>();
+
+        /// <summary>
+        /// The buttons' own tips are brought towards the camera for drawing (the orthographic HUD
+        /// camera keeps them in place on screen), a category's name over the blocks above it: the
+        /// blocks' pictures are 3D models that reach well towards the camera. Blocks' tooltips are
+        /// only collected here; they are placed at draw time (PlaceBlockTips).
+        /// </summary>
+        void TooltipsInFront()
+        {
+            tips.Clear();
+            foreach (Moved b in moved)
+            {
+                if (b.T == null || !b.T.gameObject.activeInHierarchy) continue;
+                Transform tip = b.T.Find("Tooltip");
+                if (tip != null && tip.gameObject.activeInHierarchy) tips.Add(tip);
+            }
+            blockTips.Clear();
+            GameObject root = GameObject.Find("_PERSISTENT/BLOCKS/Tooltips (runtime)");
+            if (root != null)
+                foreach (Transform t in root.transform)
+                    if (t.gameObject.activeInHierarchy) blockTips.Add(t);
+            foreach (Transform t in tips)
+            {
+                Renderer r = t.GetComponentInChildren<Renderer>();
+                Camera camera = r != null ? VrPanes.CameraFor(r.gameObject.layer) : null;
+                if (camera == null) continue;
+                Draw(t);
+                t.position -= camera.transform.forward * Lift;
+            }
+        }
+
+        // --- block tooltips, placed at draw time ------------------------------------------------
+
+        readonly List<Transform> blockTips = new List<Transform>();
+        readonly List<Vector3> tipWasPos = new List<Vector3>();
+        readonly List<Quaternion> tipWasRot = new List<Quaternion>();
+        bool skinMapped;
+        Vector3 skinWasPos, skinNowPos;
+        Quaternion skinWasRot, skinNowRot;
+        Rect skinWasRect;
+
+        /// <summary>
+        /// A block's tooltip (`_PERSISTENT/BLOCKS/Tooltips (runtime)`, not under the HUD) is placed
+        /// by the game late in the frame, and on its first frame not yet by its block. So it is
+        /// placed here at draw time, from the block under the mouse: its arrow's tip on the block's
+        /// top edge, turned with the block, brought in front of the blocks' 3D models. A skin's
+        /// tooltip (the game places it by the skin panel's own place) is carried along with the
+        /// panel as drawn.
+        /// </summary>
+        void PlaceBlockTips(Camera camera)
+        {
+            tipWasPos.Clear();
+            tipWasRot.Clear();
+            foreach (Transform t in blockTips)
+            {
+                tipWasPos.Add(t != null ? t.position : Vector3.zero);
+                tipWasRot.Add(t != null ? t.rotation : Quaternion.identity);
+            }
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            foreach (Transform tip in blockTips)
+            {
+                if (tip == null) continue;
+                Renderer any = tip.GetComponentInChildren<Renderer>();
+                if (any == null || (camera.cullingMask & (1 << any.gameObject.layer)) == 0) continue;
+                Rect tr;
+                if (!AnyRect(tip, out tr)) continue;
+                Transform arrowT = tip.Find("Arrow");
+                Rect ar;
+                Vector2 arrow = arrowT != null && RendRect(arrowT.GetComponent<Renderer>(), out ar) ? new Vector2(ar.center.x, ar.yMax) : new Vector2(tr.center.x, tr.yMax);
+                if (skinMapped && skinWasRect.Contains(arrow))
+                {
+                    Quaternion r = skinNowRot * Quaternion.Inverse(skinWasRot);
+                    tip.position = skinNowPos + r * (tip.position - skinWasPos);
+                    tip.rotation = r * tip.rotation;
+                }
+                else
+                {
+                    Moved block = BlockFor(tip, mouse);
+                    Rect bc;
+                    if (block == null || !ColliderLocal(block.T, out bc)) continue;
+                    float depth = camera.WorldToScreenPoint(tip.position).z;
+                    Vector3 topWorld = block.T.TransformPoint(new Vector3(bc.center.x, bc.yMax, 0f));
+                    Vector3 topScreen = camera.WorldToScreenPoint(topWorld);
+                    Vector3 pivot = camera.ScreenToWorldPoint(new Vector3(topScreen.x, topScreen.y, depth));
+                    Vector3 arrowWorld = camera.ScreenToWorldPoint(new Vector3(arrow.x, Screen.height - arrow.y, depth));
+                    tip.position += pivot - arrowWorld;
+                    Quaternion turn = Turn(block);
+                    tip.position = pivot + turn * (tip.position - pivot);
+                    tip.rotation = turn * tip.rotation;
+                }
+                tip.position -= camera.transform.forward * Lift;
+            }
+        }
+
+        // The block under the mouse; else the one the tooltip is named after.
+        Moved BlockFor(Transform tip, Vector2 mouse)
+        {
+            Moved best = null;
+            float bestD = float.MaxValue;
+            foreach (Moved b in moved)
+            {
+                if (b.T == null || !b.Block || !b.T.gameObject.activeInHierarchy) continue;
+                Rect br;
+                if (!Measure(b.T, out br) || !br.Contains(mouse)) continue;
+                float d = (br.center - mouse).sqrMagnitude;
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = b;
+                }
+            }
+            if (best != null) return best;
+            string want = Plain(tip.name.Replace("BlockTooltip - ", ""));
+            foreach (Moved b in moved)
+                if (b.T != null && b.Block && b.T.gameObject.activeInHierarchy && Plain(b.T.name) == want) return b;
+            return null;
+        }
+
+        // A name without case, spaces or a " (1)" copy number.
+        static string Plain(string name)
+        {
+            int paren = name.IndexOf('(');
+            if (paren > 0) name = name.Substring(0, paren);
+            return name.Replace(" ", "").ToLower();
+        }
+
+        // --- what was found, once per change ---------------------------------------------------
+
+        void LogOnce(string menu, List<Transform> buttons)
+        {
+            int last;
+            if (logged.TryGetValue(menu, out last) && last == buttons.Count) return;
+            logged[menu] = buttons.Count;
+            string list = "";
+            foreach (Transform b in buttons)
+            {
+                Moved m;
+                movedBy.TryGetValue(b, out m);
+                list += " " + b.name + "[" + TypeOf(b).Replace("UnityEngine.", "") + (m != null ? " " + (int)m.W + "x" + (int)m.H : "") + " in " + (b.parent != null ? b.parent.name : "") + "]";
+            }
+            VrLog.Info("fan " + menu + ": " + buttons.Count + " buttons:" + list);
+        }
+
+        static Transform Find(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            foreach (Transform child in t)
+            {
+                Transform f = Find(child, name);
+                if (f != null) return f;
+            }
+            return null;
+        }
+    }
+}

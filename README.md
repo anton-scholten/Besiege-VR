@@ -97,6 +97,12 @@ arrange mode, where the game ignores clicks:
 | | Let go next to your other controller | Dock it there; carry it off again to undock |
 | `Alt+P` | A or X on a menu | Pinned in space ↔ pinned to your view |
 | `Alt+O` | | Every menu back to its starting place |
+| | Trigger on a toolbar's amber bar | Move that toolbar (let go next to a controller to dock it) |
+| | Hold the bar, thumbstick up/down / left/right | Fan wider or narrower / buttons bigger or smaller |
+| | A or X on the bar | Toolbar as a fan ↔ flat rows |
+
+The top bar's tools start as a fan standing on your left controller, the block bar as a fan
+in front of you at waist height. `vr buttons off` brings back whole menus.
 
 ## If something is wrong
 

@@ -15,6 +15,7 @@ constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
 constexpr float kRayLength = 1.0f;                    // metres of ray when it meets no menu
 constexpr float kStickAt = 0.6f;
+constexpr float kStickDead = 0.2f;  // below this a thumbstick is at rest
 constexpr float kDockRadius = 0.25f;  // a menu let go this close to the other controller docks to it
 
 // A key or chord held while `down` is true, released once when it goes false.
@@ -35,7 +36,9 @@ struct HeldKeys {
 struct Hit {
     int pane = -1;
     float t = 0;       // distance along the ray
-    float lx = 0, ly = 0;  // pane-local metres, x right, y up
+    float lx = 0, ly = 0;  // pane-local metres, x right, y up (a cylinder: along the arc)
+    int slot = -1;     // groups: the button hit
+    float px = 0, py = 0;  // groups: the texture pixel hit
     V3 point{0, 0, 0};
 };
 
@@ -172,6 +175,8 @@ struct Controllers::Impl {
         pointingHand = -1;
     }
 
+    bool barHeld(int h) const { return !grab[h].name.empty() && grab[h].name[0] == '#'; }
+
     bool locateAim(int h, XrTime time, XrSpace space, XrPosef& pose) { return locate(aimSpace[h], h, time, space, pose); }
 
     // A controller the runtime only turns (Monado's WMR controllers: an IMU, no position)
@@ -207,24 +212,61 @@ struct Controllers::Impl {
         V3 dir = rotate(aimPose.orientation, {0, 0, -1});
         for (size_t i = 0; i < panes.size(); i++) {
             const PaneTarget& p = panes[i];
-            V3 centre = of(p.pose.position);
-            V3 normal = rotate(p.pose.orientation, {0, 0, 1});
-            float facingRay = dot(dir, normal);
-            if (facingRay > -1e-4f) continue;  // from behind, or edge-on
-            float t = dot(sub(centre, origin), normal) / facingRay;
+            float t = 0, lx = 0, ly = 0;
+            if (p.cylinder) {
+                V3 o = rotate(conjugate(p.pose.orientation), sub(origin, of(p.pose.position)));
+                V3 d = rotate(conjugate(p.pose.orientation), dir);
+                float phi = 0;
+                if (!rayCylinder(o, d, p.radius, p.angle, p.height, t, phi, ly)) continue;
+                lx = phi * p.radius;
+            } else {
+                V3 centre = of(p.pose.position);
+                V3 normal = rotate(p.pose.orientation, {0, 0, 1});
+                float facingRay = dot(dir, normal);
+                if (facingRay > -1e-4f) continue;  // from behind, or edge-on
+                t = dot(sub(centre, origin), normal) / facingRay;
+                if (t <= 0) continue;
+                V3 local = rotate(conjugate(p.pose.orientation), sub(add(origin, mul(dir, t)), centre));
+                if (std::fabs(local.x) > p.width / 2 || std::fabs(local.y) > p.height / 2) continue;
+                lx = local.x;
+                ly = local.y;
+            }
             if (t <= 0 || (best.pane >= 0 && t >= best.t)) continue;
-            V3 point = add(origin, mul(dir, t));
-            V3 local = rotate(conjugate(p.pose.orientation), sub(point, centre));
-            if (std::fabs(local.x) > p.width / 2 || std::fabs(local.y) > p.height / 2) continue;
+            int slot = -1;
+            float px = 0, py = 0;
+            if (!p.slots.empty()) {  // a group: only a button counts, not the gap between
+                px = (lx / p.width + 0.5f) * float(p.texW);
+                py = (0.5f - ly / p.height) * float(p.texH);
+                slot = slotAt(p.slots, px, py);
+                if (slot < 0) continue;
+            }
             best.pane = int(i);
             best.t = t;
-            best.lx = local.x;
-            best.ly = local.y;
-            best.point = point;
+            best.lx = lx;
+            best.ly = ly;
+            best.slot = slot;
+            best.px = px;
+            best.py = py;
+            best.point = add(origin, mul(dir, t));
         }
         return best;
     }
 };
+
+XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift) {
+    XrPosef out = p.pose;
+    if (p.cylinder && p.radius > 1e-4f) {
+        float phi = lx / p.radius;
+        float r = p.radius - lift;  // inside the arc: towards the viewer
+        V3 local{r * std::sin(phi), ly, -r * std::cos(phi)};
+        XrQuaternionf turn{0, std::sin(-phi / 2), 0, std::cos(-phi / 2)};  // +Z towards the axis
+        out.position = xr(add(of(p.pose.position), rotate(p.pose.orientation, local)));
+        out.orientation = multiply(p.pose.orientation, turn);
+    } else {
+        out.position = xr(add(of(p.pose.position), rotate(p.pose.orientation, {lx, ly, lift})));
+    }
+    return out;
+}
 
 Controllers::Controllers() : impl_(new Impl) {}
 Controllers::~Controllers() = default;
@@ -384,7 +426,8 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
 
             float t = m.getFloat(m.trigger, h);
             Grab& g = m.grab[h];
-            if (g.name.empty() && t > kPressAt && hit[h].pane >= 0) {
+            bool grabbable = hit[h].pane >= 0 && (panes[size_t(hit[h].pane)].slots.empty() || panes[size_t(hit[h].pane)].handle);
+            if (g.name.empty() && t > kPressAt && grabbable) {
                 g.name = panes[size_t(hit[h].pane)].name;
                 g.t = hit[h].t;
                 g.lx = hit[h].lx;
@@ -411,6 +454,10 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 pose.orientation = facing(point, of(head.position));
                 pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
                 out.moves.push_back({g.name, pose});
+                if (m.barHeld(h)) {  // a group's grab bar: the thumbstick sizes the group
+                    XrVector2f st = m.getStick(h);
+                    out.adjusts.push_back({g.name, std::fabs(st.x) > kStickDead ? st.x : 0, std::fabs(st.y) > kStickDead ? st.y : 0});
+                }
             }
 
             bool pressed = m.getBool(m.primary, h);
@@ -444,12 +491,14 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     if (onMenu >= 0) {
         const Hit& ht = hit[onMenu];
         const PaneTarget& p = panes[size_t(ht.pane)];
-        x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
-        y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
-        V3 normal = rotate(p.pose.orientation, {0, 0, 1});
+        if (ht.slot >= 0) {
+            slotWindowPixel(p.slots[size_t(ht.slot)], ht.px, ht.py, x, y);
+        } else {
+            x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
+            y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
+        }
         out.cursor = true;
-        out.cursorPose.orientation = p.pose.orientation;
-        out.cursorPose.position = xr(add(ht.point, mul(normal, 0.004f)));
+        out.cursorPose = paneSurfacePose(p, ht.lx, ht.ly, 0.004f);
     } else if (world >= 0) {
         x = pointerX;
         y = pointerY;
@@ -472,14 +521,15 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
 
     XrVector2f left = m.getStick(kLeft);
-    m.moveKeys[0].set(m.input, left.y > kStickAt);
-    m.moveKeys[1].set(m.input, left.x < -kStickAt);
-    m.moveKeys[2].set(m.input, left.y < -kStickAt);
-    m.moveKeys[3].set(m.input, left.x > kStickAt);
+    bool holdingBar = m.barHeld(kLeft);  // the stick then sizes a group, it does not walk the camera
+    m.moveKeys[0].set(m.input, !holdingBar && left.y > kStickAt);
+    m.moveKeys[1].set(m.input, !holdingBar && left.x < -kStickAt);
+    m.moveKeys[2].set(m.input, !holdingBar && left.y < -kStickAt);
+    m.moveKeys[3].set(m.input, !holdingBar && left.x > kStickAt);
 
     // Right stick up/down zooms, a notch every few frames while held.
     XrVector2f right = m.getStick(kRight);
-    if (std::fabs(right.y) > kStickAt) {
+    if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight)) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;
     } else {

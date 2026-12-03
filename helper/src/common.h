@@ -40,6 +40,8 @@ struct Pane {
     Rect atlas;               // its tile in the window: what to capture (== rect from an older mod)
     bool viewPinned = false;  // the mod's default: bars along the top or bottom edge
     bool hidden = false;      // set by the capture: nothing of its own is drawn (see backend)
+    std::string group;        // a button of this group (docs/DESIGN-BUTTONS.md); empty: a whole menu
+    int order = 0;            // its place in the group
 };
 
 // Where the mod put each part of the VR frame in its window; sent with every request.

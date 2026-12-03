@@ -8,6 +8,7 @@
 #pragma once
 
 #include "common.h"
+#include "group.h"
 #include "input.h"
 
 #include <openxr/openxr.h>
@@ -21,12 +22,26 @@
 namespace bvr {
 
 // A menu quad as the controllers see it: pose in the space passed to update().
+//
+// A group of buttons (docs/DESIGN-BUTTONS.md) is one target with `slots`: a hit on its texture
+// is turned into the window pixel of the button under it, and a hit between buttons is a miss.
+// A cylinder target is an arc of `radius` and `angle`, `pose` the cylinder's centre with the arc
+// centred on its -Z; `width` is then the arc length. Seen from inside only, like the layer.
 struct PaneTarget {
     std::string name;
     XrPosef pose{{0, 0, 0, 1}, {0, 0, 0}};
     float width = 0, height = 0;  // metres
     Rect rect;                    // its pixels in the game window
+    bool cylinder = false;
+    float radius = 0, angle = 0;  // cylinder only, metres and radians
+    int texW = 0, texH = 0;       // groups: the texture the slots are in, pixels
+    std::vector<PaneSlot> slots;  // groups: one per button
+    bool handle = false;          // a group's grab bar: only grabbed, never clicked through
 };
+
+// A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`
+// metres off it towards the viewer; its pose faces out of the surface. For the cursor dot.
+XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift);
 
 struct ControllerResult {
     int worldHand = -1;   // 0 left, 1 right: that hand's ray is on no menu and points into the world
@@ -34,6 +49,12 @@ struct ControllerResult {
     XrPosef cursorPose{{0, 0, 0, 1}, {0, 0, 0}};
     std::vector<std::pair<std::string, XrPosef>> moves;  // menus dragged to a new pose
     std::vector<std::string> toggles;                    // menus whose pin to flip
+    // Arrange mode, a group's grab bar held: the held hand's thumbstick, for radius (y) and size (x).
+    struct Adjust {
+        std::string name;
+        float x = 0, y = 0;
+    };
+    std::vector<Adjust> adjusts;
     // Menus let go of this frame, and the hand they were dropped by (0 left, 1 right): docked
     // there, or -1 when dropped anywhere else (they stay in space where they were let go).
     std::vector<std::pair<std::string, int>> drops;

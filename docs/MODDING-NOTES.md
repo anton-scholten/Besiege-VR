@@ -132,3 +132,29 @@ With nobody at the keyboard, XTest through ctypes (`libXtst.so.6`, no packages) 
 Besiege under XWayland, including its collider-based menus. The title screen's menu
 items drift, so a click has to be placed from a capture taken just before it. A KWin
 script over DBus (`qdbus6 org.kde.KWin /Scripting loadScript`) can raise the window.
+
+## Toolbar buttons as panes
+
+`VrSettings.ButtonMenus` (default `TopBar,BottomBar`; `vr buttons on|off`) names HUD children
+that `VrPanes.Detect` reports as one pane per button, not one per menu. Written from the code,
+not yet seen running in the game.
+
+A button is a transform under the menu that is active, has an enabled `Collider` and a
+`MonoBehaviour` whose type, or any base type, has "Button" in its name (`UIButton`,
+`UIButtonExtended`, `BlockButtonControl`, `BlockTabButton`, ...) or is `ClickBehaviour`.
+Type names come from `Type.ToString()`: `Type.Name` is `MemberInfo::get_Name`, which the loader's
+blacklist refuses (as does referencing the `InternalModding` types).
+
+**Every** such transform counts, nested ones too, measured by its collider, not by what it
+draws: the block bar's block buttons sit inside their category tab (stopping at the outermost
+button hid them all), and a tooltip under a button grew its drawn area on hover.
+
+Names are `Menu_path_to_button`, at most 36 characters; longer ones keep their first 29 and end
+in a hash of the whole path, so deep buttons stay distinct. Siblings of the same name are told
+apart by `Add` in hierarchy order. Order within a group is left to right (8 px buckets), then
+top to bottom.
+
+All buttons of a menu share one render (`RenderMenusApart` renders once per menu, hiding the
+other menus' renderers, then copies each button's rectangle); one render per button would
+be dozens of full-window renders a frame. `VrAtlas` tiles under 128 px grow in 16 px steps
+instead of 64.

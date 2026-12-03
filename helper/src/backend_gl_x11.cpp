@@ -419,6 +419,20 @@ struct GlX11Backend::Impl {
         glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, exact ? GL_NEAREST : GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
+
+    // A window rect of staging texture `slot` 1:1 into a texture h rows high, its top-left
+    // corner at (dx, dy) counted from the top: the same flip as blit().
+    void blitTile(int slot, const Rect& r, GLuint target, int h, int dx, int dy) {
+        const Rect& a = stagedArea[slot];
+        int sx = r.x - a.x, sy = r.y - a.y;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, staging[slot], 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+        glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, dx, h - dy, dx + r.w, h - dy - r.h, GL_COLOR_BUFFER_BIT,
+                          GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 };
 
 GlX11Backend::GlX11Backend() : impl_(new Impl) {}
@@ -552,6 +566,41 @@ void GlX11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->blit(0, r
 
 void GlX11Backend::copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) {
     impl_->blit(1, rect, GLuint(image), imageW, imageH);
+}
+
+void GlX11Backend::copyPanelTile(const Rect& rect, uint64_t image, int, int imageH, int dx, int dy) {
+    impl_->blitTile(1, rect, GLuint(image), imageH, dx, dy);
+}
+
+void GlX11Backend::clearImageClear(uint64_t image, int, int) {
+    glBindFramebuffer(GL_FRAMEBUFFER, impl_->drawFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void GlX11Backend::opaqueRect(uint64_t image, int, int imageH, const Rect& r) {
+    glBindFramebuffer(GL_FRAMEBUFFER, impl_->drawFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(r.x, imageH - r.y - r.h, r.w, r.h);  // GL rows count from the bottom
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void GlX11Backend::clearImage(uint64_t image, int, int) {
+    glBindFramebuffer(GL_FRAMEBUFFER, impl_->drawFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void GlX11Backend::generateMips(uint64_t image) {

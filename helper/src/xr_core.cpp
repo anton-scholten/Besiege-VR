@@ -1,6 +1,7 @@
 #include "xr_core.h"
 
 #include "controllers.h"
+#include "group.h"
 #include "launch.h"
 #include "render_models.h"
 #include "xr_math.h"
@@ -29,6 +30,13 @@ constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
 constexpr float kLaserLength = 1.0f;       // metres of visible ray from a hand pointing into the world
+constexpr int kGroupGap = 4;               // pixels between a group's buttons
+constexpr float kMaxArcRad = 150.0f * 3.14159265f / 180.0f;  // a group's arc wraps into rows beyond this
+constexpr float kBarThickness = 0.02f;     // metres: a group's grab bar in arrange mode
+constexpr float kBarGap = 0.02f;           // between the group and its bar
+constexpr float kBarMaxWidth = 0.25f;
+constexpr float kRadiusPerSecond = 0.4f;   // metres, thumbstick fully forward on a held bar
+constexpr float kScalePerSecond = 0.8f;    // e-folds, thumbstick fully right
 constexpr float kEyeQuadDistance = 50.0f;  // metres, when the mod sends no focus depth: rotation only
 
 using Clock = std::chrono::steady_clock;
@@ -58,6 +66,30 @@ struct PaneState {
     float scale = 1;
 };
 
+// Where a group of buttons lives (docs/DESIGN-BUTTONS.md), remembered across runs in groups.txt.
+// `world` is the pose of the middle of the group as if it were a flat menu (+Z towards the viewer):
+// in LOCAL, or relative to a controller's aim pose when `hand` >= 0. An arc's cylinder is centred
+// `radius` metres behind that point; `scale` sizes the buttons.
+struct GroupState {
+    bool arc = false;
+    int hand = -1;
+    float radius = 0.5f;
+    float scale = 1;
+    XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
+};
+
+// A group's texture, with where each button is in it.
+struct GroupLive {
+    Swapchain swapchain;
+    int texW = 0, texH = 0;
+    std::vector<PaneSlot> slots;
+    // Window pixels per texture pixel: the mod shrinks every tile when the window is short of
+    // room, which must change the buttons' sharpness, not their size in the headset.
+    float texel = 1;
+    bool ready = false;
+    uint64_t lastSeen = 0;
+};
+
 struct PaneLive {
     Swapchain swapchain;
     Rect rect;           // its place in the game's full-size interface, for input and size
@@ -67,6 +99,12 @@ struct PaneLive {
 };
 
 std::string paneFilePath() { return configFile("panes.txt"); }
+std::string groupFilePath() { return configFile("groups.txt"); }
+
+XrQuaternionf pitchUp(float degrees) {  // turns -Z up by `degrees`
+    float a = degrees * 3.14159265f / 180.0f;
+    return {std::sin(a / 2), 0, 0, std::cos(a / 2)};
+}
 
 }  // namespace
 
@@ -96,7 +134,12 @@ struct XrHelper::Impl {
     uint32_t recenters = 0;      // LOCAL space changes the runtime announced
     bool canClick = false;
 
-    Swapchain eyes[2], cursor;
+    Swapchain eyes[2], cursor, barColor;
+    bool haveCylinder = false;  // XR_KHR_composition_layer_cylinder enabled
+    uint32_t maxLayers = 0;     // the runtime's limit per frame (0: unknown)
+    bool layerLimitLogged = false;
+    Clock::time_point lastFrameAt = Clock::now();
+    float frameDt = 0.011f;
     Swapchain rayColor[2];  // one solid colour per hand: left blue, right orange
     std::array<PoseRecord, kRing> ring{};
     uint32_t nextId = 0;
@@ -112,7 +155,10 @@ struct XrHelper::Impl {
     std::vector<Pane> shownPanes;  // the menus in the last captured panel, drawing order
     std::map<std::string, PaneLive> live;
     std::map<std::string, PaneState> states;
-    std::string statePath;
+    std::map<std::string, GroupLive> groups;
+    std::map<std::string, GroupState> groupStates;
+    std::vector<std::string> shownGroups;  // groups with a button in the last captured panel
+    std::string statePath, groupPath;
     bool statesDirty = false;
     Clock::time_point lastSave = Clock::now();
     bool arrange = false;
@@ -141,7 +187,9 @@ struct XrHelper::Impl {
         if (statesDirty) saveStates();
         for (Swapchain& s : eyes) destroySwapchain(s);
         for (auto& kv : live) destroySwapchain(kv.second.swapchain);
+        for (auto& kv : groups) destroySwapchain(kv.second.swapchain);
         destroySwapchain(cursor);
+        destroySwapchain(barColor);
         for (Swapchain& r : rayColor) destroySwapchain(r);
         controllers.shutdown();
         renderModels.shutdown();  // before the instance goes: its functions live in the runtime
@@ -185,6 +233,10 @@ struct XrHelper::Impl {
         haveRenderModels = opt.runtimeModels;
         for (size_t i = 0; i < modelExtCount; i++) haveRenderModels = haveRenderModels && runtimeHas(modelExts[i]);
         if (haveRenderModels) extensions.insert(extensions.end(), modelExts, modelExts + modelExtCount);
+        // Groups of buttons as arcs: a cylinder layer where the runtime has them, else flat quads.
+        haveCylinder = runtimeHas(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        if (haveCylinder) extensions.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        fprintf(stderr, "[helper] cylinder layers %s\n", haveCylinder ? "available" : "not offered: button arcs are drawn flat");
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
         strncpy(ci.applicationInfo.applicationName, "Besiege VR helper", XR_MAX_APPLICATION_NAME_SIZE - 1);
         strncpy(ci.applicationInfo.engineName, "BesiegeVR", XR_MAX_ENGINE_NAME_SIZE - 1);
@@ -216,6 +268,11 @@ struct XrHelper::Impl {
                 if (quit && *quit) return false;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
+        }
+        XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetSystemProperties(instance, system, &sp))) {
+            maxLayers = sp.graphicsProperties.maxLayerCount;
+            fprintf(stderr, "[helper] runtime allows %u composition layers per frame\n", maxLayers);
         }
         XrViewConfigurationView views[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
         uint32_t n = 0;
@@ -397,6 +454,10 @@ struct XrHelper::Impl {
                 !fill(rayColor[h], [&](uint64_t image) { backend.paintColor(image, kCursorSize, c[0], c[1], c[2]); }))
                 destroySwapchain(rayColor[h]);
         }
+        // The grab bars of arrange mode.
+        if (!ensureSwapchain(barColor, kCursorSize, kCursorSize) ||
+            !fill(barColor, [&](uint64_t image) { backend.paintColor(image, kCursorSize, 255, 200, 60); }))
+            destroySwapchain(barColor);
     }
 
     // --- tracking -------------------------------------------------------------
@@ -513,6 +574,124 @@ struct XrHelper::Impl {
         return s;
     }
 
+    // --- groups of buttons ----------------------------------------------------
+
+    XrPosef groupPose(const GroupState& g) const { return g.hand >= 0 ? compose(handPose[g.hand], g.world) : g.world; }
+
+    // The pose a cylinder layer takes for a group at `middle`: its centre, a radius behind it.
+    static XrPosef cylinderPose(const XrPosef& middle, float radius) {
+        XrPosef c = middle;
+        c.position = xr(add(of(middle.position), rotate(middle.orientation, {0, 0, radius})));
+        return c;
+    }
+
+    // Upright, facing the head (turned about the vertical only).
+    XrQuaternionf facingHeadLevel(V3 from) const { return facing(from, {head.position.x, from.y, head.position.z}); }
+
+    // Docked: a fan stands on the controller, its half-circles opening upwards, tilted back
+    // towards the eyes; a flat group hovers above it like a menu, shrunk to palm size.
+    void dockGroup(GroupState& g, int hand, float widthAt1, float heightAt1) {
+        g.hand = hand;
+        if (g.arc) {
+            g.world.orientation = pitchUp(-35.0f);
+            V3 up = rotate(g.world.orientation, {0, 1, 0});
+            g.world.position = xr(add(V3{0, 0.02f, 0.03f}, mul(up, heightAt1 * g.scale / 2)));
+        } else {
+            g.scale = std::min(1.0f, std::min(0.28f / std::max(widthAt1, 0.01f), 0.22f / std::max(heightAt1, 0.01f)));
+            g.world.orientation = pitchUp(-35.0f);
+            V3 up = rotate(g.world.orientation, {0, 1, 0});
+            g.world.position = xr(add(V3{0, 0.05f, 0.03f}, mul(up, heightAt1 * g.scale / 2)));
+        }
+        statesDirty = true;
+    }
+
+    // Taken off a controller: stays where it is in the room.
+    void undockGroup(GroupState& g) {
+        if (g.hand < 0) return;
+        XrPosef w = groupPose(g);
+        w.orientation = facing(of(w.position), of(head.position));
+        g.world = w;
+        g.hand = -1;
+        if (!g.arc) g.scale = 1;
+        statesDirty = true;
+    }
+
+    // First sighting of a group. TopBar: an arc on the left controller. BottomBar: an arc round the
+    // player at waist height, in front. Anything else: a flat panel in space where you look.
+    GroupState defaultGroup(const std::string& name) const {
+        GroupState g;
+        V3 forward = rotate(head.orientation, {0, 0, -1});
+        float headYaw = std::atan2(forward.x, -forward.z);
+        if (name == "TopBar") {
+            g.arc = true;
+            g.radius = 0.15f;
+            g.hand = 0;
+            g.world.orientation = pitchUp(30.0f);
+            g.world.position = xr(rotate(g.world.orientation, {0, 0, -g.radius}));
+        } else if (name == "BottomBar") {
+            // A fan in front at waist height, tilted to face the eyes.
+            g.arc = true;
+            g.radius = 0.6f;
+            V3 middle = add(add(of(head.position), {0, -0.45f, 0}), ahead(headYaw, 0, 0.5f));
+            g.world.position = xr(middle);
+            g.world.orientation = facing(middle, of(head.position));
+        } else {
+            V3 pos = add(of(head.position), ahead(headYaw, -10.0f * kPi / 180.0f, opt.panelDistance));
+            g.world.position = xr(pos);
+            g.world.orientation = facing(pos, of(head.position));
+        }
+        return g;
+    }
+
+    // How wide a group's texture may grow before its buttons wrap into another row.
+    int groupMaxWidth(const GroupState& g, float texel) const {
+        float k = metresPerPixel() * g.scale * texel;
+        float metres = g.arc ? kMaxArcRad * g.radius : metresPerPixel() * float(std::max(screen.w, 1));
+        return std::max(int(metres / std::max(k, 1e-6f)), 1);
+    }
+
+    float barOffset(const GroupLive& l, const GroupState& g) const {
+        return l.texH * metresPerPixel() * g.scale * l.texel / 2 + kBarGap + kBarThickness / 2;
+    }
+
+    // A group's grab bar was carried to `bar`: the group goes with it, upright if it is an arc.
+    void moveGroup(const std::string& name, const XrPosef& bar) {
+        auto it = groupStates.find(name);
+        auto l = groups.find(name);
+        if (it == groupStates.end() || l == groups.end()) return;
+        GroupState& g = it->second;
+        undockGroup(g);
+        XrQuaternionf o = bar.orientation;
+        g.world.orientation = o;
+        g.world.position = xr(sub(of(bar.position), rotate(o, {0, barOffset(l->second, g), 0})));
+        statesDirty = true;
+    }
+
+    void adjustGroup(const std::string& name, float x, float y) {
+        auto it = groupStates.find(name);
+        if (it == groupStates.end() || (x == 0 && y == 0)) return;
+        GroupState& g = it->second;
+        if (g.arc && y != 0) {  // the cylinder keeps its centre; its middle moves in or out
+            float r = clampf(g.radius + y * kRadiusPerSecond * frameDt, 0.08f, 2.0f);
+            g.world.position = xr(add(of(g.world.position), rotate(g.world.orientation, {0, 0, g.radius - r})));
+            g.radius = r;
+        }
+        if (x != 0) g.scale = clampf(g.scale * std::exp(x * kScalePerSecond * frameDt), 0.3f, 3.0f);
+        statesDirty = true;
+    }
+
+    void toggleArc(const std::string& name) {
+        auto it = groupStates.find(name);
+        auto l = groups.find(name);
+        if (it == groupStates.end() || l == groups.end()) return;
+        GroupState& g = it->second;
+        g.arc = !g.arc;
+        float mpp = metresPerPixel();
+        if (g.hand >= 0) dockGroup(g, g.hand, l->second.texW * mpp * l->second.texel, l->second.texH * mpp * l->second.texel);
+        statesDirty = true;
+        fprintf(stderr, "[helper] %s shown as %s\n", name.c_str(), g.arc ? "an arc" : "a flat panel");
+    }
+
     void toggle(PaneState& s) {
         if (s.hand >= 0) {
             undock(s);
@@ -535,6 +714,7 @@ struct XrHelper::Impl {
         for (const PaneEvent& e : events) {
             if (e.kind == PaneEvent::Reset) {
                 states.clear();
+                groupStates.clear();
                 statesDirty = true;
                 fprintf(stderr, "[helper] menus reset to their default places\n");
                 continue;
@@ -582,6 +762,41 @@ struct XrHelper::Impl {
         fprintf(stderr, "[helper] %zu menu places from %s\n", states.size(), statePath.c_str());
     }
 
+    // groups.txt, one group a line: name arc(0 flat, 1 arc) hand(-1 none, 0 left, 1 right) radius scale
+    // then the pose of its middle, position and orientation (x y z, x y z w): in LOCAL, or relative
+    // to the hand's aim pose when docked. Separate from panes.txt, which older helpers read.
+    void loadGroups() {
+        groupPath = groupFilePath();
+        FILE* f = fopen(groupPath.c_str(), "r");
+        if (!f) return;
+        char name[128];
+        int arc = 0, hand = -1;
+        GroupState g;
+        while (fscanf(f, "%127s %d %d %f %f %f %f %f %f %f %f %f", name, &arc, &hand, &g.radius, &g.scale,
+                      &g.world.position.x, &g.world.position.y, &g.world.position.z, &g.world.orientation.x,
+                      &g.world.orientation.y, &g.world.orientation.z, &g.world.orientation.w) == 12) {
+            g.arc = arc != 0;
+            g.hand = hand == 0 || hand == 1 ? hand : -1;
+            g.radius = clampf(g.radius, 0.08f, 2.0f);
+            g.scale = clampf(g.scale, 0.3f, 3.0f);
+            groupStates[name] = g;
+        }
+        fclose(f);
+        fprintf(stderr, "[helper] %zu button group places from %s\n", groupStates.size(), groupPath.c_str());
+    }
+
+    void saveGroups() {
+        FILE* f = fopen(groupPath.c_str(), "w");
+        if (!f) return;
+        for (const auto& kv : groupStates) {
+            const GroupState& g = kv.second;
+            fprintf(f, "%s %d %d %.4f %.4f %.5f %.5f %.5f %.6f %.6f %.6f %.6f\n", kv.first.c_str(), g.arc ? 1 : 0, g.hand,
+                    g.radius, g.scale, g.world.position.x, g.world.position.y, g.world.position.z, g.world.orientation.x,
+                    g.world.orientation.y, g.world.orientation.z, g.world.orientation.w);
+        }
+        fclose(f);
+    }
+
     void saveStates() {
         FILE* f = fopen(statePath.c_str(), "w");
         if (!f) return;
@@ -593,6 +808,7 @@ struct XrHelper::Impl {
                     s.world.orientation.x, s.world.orientation.y, s.world.orientation.z, s.world.orientation.w, s.scale);
         }
         fclose(f);
+        saveGroups();
         statesDirty = false;
         lastSave = Clock::now();
     }
@@ -634,7 +850,9 @@ struct XrHelper::Impl {
             screen = panelLayout.panel;
             shownPanes.push_back(whole);
         }
+        composeGroups();
         for (const Pane& p : shownPanes) {
+            if (!p.group.empty()) continue;  // a button: composed into its group
             PaneLive& pane = live[p.name];
             Swapchain& sc = pane.swapchain;
             if (sc.handle == XR_NULL_HANDLE || sc.w < p.atlas.w || sc.h < p.atlas.h) {
@@ -652,6 +870,76 @@ struct XrHelper::Impl {
             pane.atlas = p.atlas;
             pane.lastSeen = frameCount;
             if (headValid && states.find(p.name) == states.end()) states[p.name] = defaultState(p);
+        }
+    }
+
+    // Each group's buttons, from the panel just taken, into the group's one swapchain: laid out
+    // in order in rows, 1:1, with a gap. The texture is exactly as big as the layout (the layer
+    // shows all of it, on any backend).
+    void composeGroups() {
+        std::map<std::string, std::vector<const Pane*>> byGroup;
+        for (const Pane& p : shownPanes)
+            if (!p.group.empty()) byGroup[p.group].push_back(&p);
+        shownGroups.clear();
+        for (auto& kv : byGroup) {
+            std::vector<const Pane*>& buttons = kv.second;
+            std::stable_sort(buttons.begin(), buttons.end(), [](const Pane* a, const Pane* b) {
+                return a->order != b->order ? a->order < b->order : a->name < b->name;
+            });
+            auto known = groupStates.find(kv.first);
+            GroupState fresh;
+            if (known == groupStates.end()) fresh = defaultGroup(kv.first);
+            const GroupState& g = known != groupStates.end() ? known->second : fresh;
+
+            std::vector<std::pair<int, int>> sizes;
+            float rectW = 0, tileW = 0;
+            for (const Pane* b : buttons) {
+                sizes.push_back({b->atlas.w, b->atlas.h});
+                rectW += float(b->rect.w);
+                tileW += float(b->atlas.w);
+            }
+            const float texel = tileW > 0 ? std::max(rectW / tileW, 1.0f) : 1.0f;
+            std::vector<Rect> cells;
+            int texW = 0, texH = 0;
+            if (g.arc) {
+                // The innermost half-circle's radius follows the group's radius (thumbstick up and
+                // down while holding its bar): 6 cm for the top bar's 0.15, 24 cm for the block bar.
+                const float k = metresPerPixel() * g.scale * texel;
+                layoutFan(sizes, int(0.4f * g.radius / std::max(k, 1e-6f)), kGroupGap, cells, texW, texH);
+            } else {
+                layoutRows(sizes, groupMaxWidth(g, texel), kGroupGap, cells, texW, texH);
+            }
+            if (texW < 1 || texH < 1) continue;
+
+            GroupLive& gl = groups[kv.first];
+            Swapchain& sc = gl.swapchain;
+            if (sc.handle == XR_NULL_HANDLE || sc.w != texW || sc.h != texH) {
+                gl.ready = false;
+                if (!ensureSwapchain(sc, texW, texH, true)) continue;
+            }
+            gl.ready = fill(sc, [&](uint64_t image) {
+                if (g.arc) backend.clearImageClear(image, texW, texH);
+                else backend.clearImage(image, texW, texH);
+                for (size_t i = 0; i < buttons.size(); i++) {
+                    backend.copyPanelTile(buttons[i]->atlas, image, texW, texH, cells[i].x, cells[i].y);
+                    if (g.arc) backend.opaqueRect(image, texW, texH, cells[i]);
+                }
+                backend.generateMips(image);
+            });
+            gl.slots.clear();
+            for (size_t i = 0; i < buttons.size(); i++) gl.slots.push_back(PaneSlot{cells[i], buttons[i]->rect});
+            gl.texW = texW;
+            gl.texel = texel;
+            gl.texH = texH;
+            gl.lastSeen = frameCount;
+            shownGroups.push_back(kv.first);
+            if (headValid && known == groupStates.end()) {
+                // Docked defaults are placed by their size, known only now.
+                if (fresh.hand >= 0) dockGroup(fresh, fresh.hand, texW * metresPerPixel() * texel, texH * metresPerPixel() * texel);
+                groupStates[kv.first] = fresh;
+                fprintf(stderr, "[helper] group %s: %zu buttons, %dx%d, %s%s\n", kv.first.c_str(), buttons.size(), texW, texH,
+                        fresh.arc ? "an arc" : "a flat panel", fresh.hand >= 0 ? " on the left controller" : "");
+            }
         }
     }
 
@@ -686,6 +974,14 @@ struct XrHelper::Impl {
                 ++it;
             }
         }
+        for (auto it = groups.begin(); it != groups.end();) {
+            if (frameCount - it->second.lastSeen > kForgetFrames) {
+                destroySwapchain(it->second.swapchain);
+                it = groups.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     // The menus on show this frame, placed, for controllers and layers.
@@ -705,6 +1001,44 @@ struct XrHelper::Impl {
             t.rect = l->second.rect;
             out.push_back(t);
         }
+        for (const std::string& name : shownGroups) {
+            auto l = groups.find(name);
+            auto s = groupStates.find(name);
+            if (l == groups.end() || !l->second.ready || !l->second.swapchain.released || s == groupStates.end()) continue;
+            const GroupState& g = s->second;
+            if (g.hand >= 0 && !handValid[g.hand]) continue;
+            const GroupLive& gl = l->second;
+            float k = mpp * g.scale * gl.texel;
+            PaneTarget t;
+            t.name = name;
+            t.width = gl.texW * k;
+            t.height = gl.texH * k;
+            t.texW = gl.texW;
+            t.texH = gl.texH;
+            t.slots = gl.slots;
+            XrPosef middle = groupPose(g);
+            // Fans are flat panels with a see-through background (layoutFan); cylinder layers bent
+            // the toolbar around the player like a bracelet. Kept for a later "curved" choice.
+            if (false && g.arc && haveCylinder) {
+                t.cylinder = true;
+                t.radius = g.radius;
+                t.angle = std::min(t.width / g.radius, 6.2f);
+                t.pose = cylinderPose(middle, g.radius);
+            } else {
+                t.pose = middle;
+            }
+            out.push_back(t);
+            if (arrange) {  // its grab bar, above it
+                PaneTarget bar;
+                bar.name = "#" + name;
+                bar.handle = true;
+                bar.width = std::min(t.width, kBarMaxWidth);
+                bar.height = kBarThickness;
+                bar.pose = middle;
+                bar.pose.position = xr(add(of(middle.position), rotate(middle.orientation, {0, barOffset(gl, g), 0})));
+                out.push_back(bar);
+            }
+        }
         return out;
     }
 
@@ -714,7 +1048,17 @@ struct XrHelper::Impl {
         if (!input || !canClick || !input->pointer(backend.window(), x, y)) return false;
         for (size_t i = panes.size(); i-- > 0;) {
             const PaneTarget& p = panes[i];
-            if (!p.rect.contains(x, y)) continue;
+            if (!p.slots.empty()) {  // a group: the button the pointer is on, in the texture
+                for (const PaneSlot& sl : p.slots) {
+                    if (!sl.rect.contains(x, y)) continue;
+                    float px = sl.tex.x + (x - sl.rect.x) * float(sl.tex.w) / float(std::max(sl.rect.w, 1));
+                    float py = sl.tex.y + (y - sl.rect.y) * float(sl.tex.h) / float(std::max(sl.rect.h, 1));
+                    pose = paneSurfacePose(p, (px / p.texW - 0.5f) * p.width, (0.5f - py / p.texH) * p.height, 0.004f);
+                    return true;
+                }
+                continue;
+            }
+            if (p.handle || !p.rect.contains(x, y)) continue;
             float lx = ((x - p.rect.x) / float(p.rect.w) - 0.5f) * p.width;
             float ly = (0.5f - (y - p.rect.y) / float(p.rect.h)) * p.height;
             V3 at = add(of(p.pose.position), rotate(p.pose.orientation, {lx, ly, 0.004f}));
@@ -733,10 +1077,10 @@ struct XrHelper::Impl {
         if (!profilesLogged) logProfiles();
         profilesLogged = true;
         fprintf(stderr,
-                "[helper] %.0f headset fps, %d missed, slowest pass %.1f ms, %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, %zu menus%s%s\n",
+                "[helper] %.0f headset fps, %d missed, slowest pass %.1f ms, %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, %zu menus, %zu groups%s%s\n",
                 xrFrames / seconds, missedFrames, slowestMs, gameFrames / seconds, double(requests - lastRequests) / seconds,
                 gameFrames ? ageFrames / gameFrames : 0.0, lastExtraMs, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
-                shownPanes.size(), arrange ? ", arranging" : "", backend.captureStats().c_str());
+                shownPanes.size(), shownGroups.size(), arrange ? ", arranging" : "", backend.captureStats().c_str());
         statsStart = Clock::now();
         xrFrames = gameFrames = missedFrames = 0;
         slowestMs = 0;
@@ -752,12 +1096,27 @@ struct XrHelper::Impl {
 
     void submit(const XrFrameState& frame, const std::vector<PaneTarget>& panes, bool drawCursor, const XrPosef& cursorPose,
                 const Ray rays[2]) {
-        std::vector<XrCompositionLayerBaseHeader*> layers;
+        // Every layer with how much it matters, in drawing order. Over the runtime's limit the
+        // least important go: ordinary menus first (longest unseen first), then rays, grab bars,
+        // button groups, the cursor and last the eyes.
+        struct Entry {
+            XrCompositionLayerBaseHeader* layer;
+            int rank;
+            uint64_t seen;
+        };
+        constexpr int kRankPane = 0, kRankRay = 1, kRankBar = 2, kRankGroup = 3, kRankCursor = 4, kRankEyes = 5;
+        std::vector<Entry> layers;
         XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         std::vector<XrCompositionLayerQuad> quads;
-        quads.reserve(panes.size() + 5);  // layers point into it: it must never reallocate
+        quads.reserve(panes.size() + 8);  // layers point into these: they must never reallocate
+        std::vector<XrCompositionLayerCylinderKHR> cylinders;
+        cylinders.reserve(panes.size() + 1);
+        auto addQuad = [&](const XrCompositionLayerQuad& q, int rank, uint64_t seen) {
+            quads.push_back(q);
+            layers.push_back({(XrCompositionLayerBaseHeader*)&quads.back(), rank, seen});
+        };
 
         if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released && opt.eyeQuads) {
             // Each eye's picture on a quad kEyeQuadDistance metres out, filling exactly the
@@ -780,8 +1139,7 @@ struct XrHelper::Impl {
                 q.pose.orientation = ori;
                 q.pose.position = xr(add(V3{v.pos[0], v.pos[1], v.pos[2]}, rotate(ori, centre)));
                 q.size = {dist * (r - l), dist * (u - d)};
-                quads.push_back(q);
-                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+                addQuad(q, kRankEyes, 0);
             }
         } else if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
             for (int e = 0; e < 2; e++) {
@@ -795,13 +1153,46 @@ struct XrHelper::Impl {
             projection.space = local;
             projection.viewCount = 2;
             projection.views = views;
-            layers.push_back((XrCompositionLayerBaseHeader*)&projection);
+            layers.push_back({(XrCompositionLayerBaseHeader*)&projection, kRankEyes, 0});
         }
 
         if (frame.shouldRender) {
-            // Space-pinned menus, then view-pinned ones over them, each in the game's order.
+            // Space-pinned menus and button groups, then view-pinned menus over them, each in the
+            // game's order; grab bars on top.
             for (int pass = 0; pass < 2; pass++) {
                 for (const PaneTarget& t : panes) {
+                    if (t.handle) continue;
+                    if (!t.slots.empty()) {  // a group of buttons: one layer
+                        if (pass == 1) continue;
+                        const GroupLive& gl = groups.at(t.name);
+                        XrRect2Di whole{{0, 0}, {gl.swapchain.w, gl.swapchain.h}};
+                        if (t.cylinder) {
+                            XrCompositionLayerCylinderKHR c{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+                            c.space = local;
+                            c.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                            c.subImage.swapchain = gl.swapchain.handle;
+                            c.subImage.imageRect = whole;
+                            c.pose = t.pose;
+                            c.radius = t.radius;
+                            c.centralAngle = t.angle;
+                            c.aspectRatio = t.width / std::max(t.height, 1e-4f);
+                            cylinders.push_back(c);
+                            layers.push_back({(XrCompositionLayerBaseHeader*)&cylinders.back(), kRankGroup, gl.lastSeen});
+                        } else {
+                            XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                            q.space = local;
+                            q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                            q.subImage.swapchain = gl.swapchain.handle;
+                            q.subImage.imageRect = whole;
+                            q.pose = t.pose;
+                            q.size = {t.width, t.height};
+                            auto st = groupStates.find(t.name);
+                            if (st != groupStates.end() && st->second.arc)  // a fan: see-through between buttons
+                                q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                            addQuad(q, kRankGroup, gl.lastSeen);
+                        }
+                        continue;
+                    }
                     const PaneState& s = states.at(t.name);
                     if (s.view != (pass == 1)) continue;
                     const PaneLive& pane = live.at(t.name);
@@ -816,9 +1207,19 @@ struct XrHelper::Impl {
                     q.space = s.view ? view : local;
                     q.pose = s.view ? viewPose(s) : localPose(s);
                     q.size = {t.width, t.height};
-                    quads.push_back(q);
-                    layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+                    addQuad(q, kRankPane, pane.lastSeen);
                 }
+            }
+            for (const PaneTarget& t : panes) {
+                if (!t.handle || !barColor.released) continue;
+                XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = local;
+                q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                q.subImage.swapchain = barColor.handle;
+                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.pose = t.pose;
+                q.size = {t.width, t.height};
+                addQuad(q, kRankBar, 0);
             }
             for (int h = 0; h < 2; h++) {
                 if (!rays[h].show || !rayColor[h].released) continue;
@@ -829,8 +1230,7 @@ struct XrHelper::Impl {
                 q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
                 q.pose = rays[h].pose;
                 q.size = {0.003f, rays[h].length};
-                quads.push_back(q);
-                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+                addQuad(q, kRankRay, 0);
             }
             if (drawCursor && cursor.released) {
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -840,16 +1240,35 @@ struct XrHelper::Impl {
                 q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
                 q.pose = cursorPose;
                 q.size = {0.012f, 0.012f};
-                quads.push_back(q);
-                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+                addQuad(q, kRankCursor, 0);
             }
         }
+
+        // More layers than the runtime takes would fail the whole frame: drop the least important.
+        const size_t limit = maxLayers > 0 ? maxLayers : 16;
+        if (layers.size() > limit) {
+            size_t wanted = layers.size();
+            while (layers.size() > limit) {
+                size_t drop = 0;
+                for (size_t i = 1; i < layers.size(); i++)
+                    if (layers[i].rank < layers[drop].rank || (layers[i].rank == layers[drop].rank && layers[i].seen < layers[drop].seen))
+                        drop = i;
+                layers.erase(layers.begin() + long(drop));
+            }
+            if (!layerLimitLogged) {
+                layerLimitLogged = true;
+                fprintf(stderr, "[helper] %zu layers wanted but the runtime takes %zu: dropping menus unseen the longest first\n",
+                        wanted, limit);
+            }
+        }
+        std::vector<XrCompositionLayerBaseHeader*> submitted;
+        for (const Entry& e : layers) submitted.push_back(e.layer);
 
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = frame.predictedDisplayTime;
         end.environmentBlendMode = blend;
-        end.layerCount = uint32_t(layers.size());
-        end.layers = layers.data();
+        end.layerCount = uint32_t(submitted.size());
+        end.layers = submitted.data();
         check(xrEndFrame(session, &end), "xrEndFrame");
     }
 
@@ -857,6 +1276,11 @@ struct XrHelper::Impl {
     // is located for the same moment, so the ray matches the picture it picks in.
     void frame(HttpServer& http, const XrFrameState& frame, const PoseRecord& record, bool tracking, XrTime eyeTime) {
         frameCount++;
+        {
+            auto now = Clock::now();
+            frameDt = clampf(std::chrono::duration<float>(now - lastFrameAt).count(), 0.001f, 0.05f);
+            lastFrameAt = now;
+        }
         locateHead(frame.predictedDisplayTime);
         // (New eyes and menus were taken before xrWaitFrame: see run().)
         forgetOldPanes();
@@ -927,6 +1351,10 @@ struct XrHelper::Impl {
             http.publishModels(models);
         }
         for (const auto& move : result.moves) {
+            if (!move.first.empty() && move.first[0] == '#') {  // a group's grab bar
+                moveGroup(move.first.substr(1), move.second);
+                continue;
+            }
             auto it = states.find(move.first);
             if (it == states.end()) continue;
             undock(it->second);  // taken off its controller as soon as it is carried
@@ -934,7 +1362,19 @@ struct XrHelper::Impl {
             else it->second.world = move.second;
             statesDirty = true;
         }
+        for (const auto& adjust : result.adjusts) adjustGroup(adjust.name.substr(1), adjust.x, adjust.y);
         for (const auto& drop : result.drops) {
+            if (!drop.first.empty() && drop.first[0] == '#') {
+                auto g = groupStates.find(drop.first.substr(1));
+                auto gl = groups.find(drop.first.substr(1));
+                if (g != groupStates.end() && gl != groups.end() && drop.second >= 0) {
+                    float mpp = metresPerPixel();
+                    dockGroup(g->second, drop.second, gl->second.texW * mpp * gl->second.texel, gl->second.texH * mpp * gl->second.texel);
+                    fprintf(stderr, "[helper] %s docked to the %s controller\n", g->first.c_str(),
+                            drop.second == 0 ? "left" : "right");
+                }
+                continue;
+            }
             auto it = states.find(drop.first);
             auto l = live.find(drop.first);
             if (it == states.end() || l == live.end()) continue;
@@ -948,10 +1388,14 @@ struct XrHelper::Impl {
             }
         }
         for (const std::string& name : result.toggles) {
+            if (!name.empty() && name[0] == '#') {  // primary button on a grab bar: arc or flat
+                toggleArc(name.substr(1));
+                continue;
+            }
             auto it = states.find(name);
             if (it != states.end()) toggle(it->second);
         }
-        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty()) panes = targets();
+        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty() || !result.adjusts.empty()) panes = targets();
 
         // No request for a second: the game is closed, loading or paused. Show nothing
         // rather than a frozen last picture of it.
@@ -999,6 +1443,7 @@ bool XrHelper::init(const XrOptions& options, const std::atomic<bool>* quit) {
     if (!m.backend.createDevice(m.instance, m.system)) return false;
     if (!m.createSession()) return false;
     m.loadStates();
+    m.loadGroups();
     m.canClick = options.controllers && m.input && m.input->open();
     if (options.controllers) {
         m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr, m.hpControllers);

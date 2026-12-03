@@ -84,6 +84,17 @@ namespace BesiegeVR
         /// <summary>Draw each Besiege menu on its own, so overlapping menus do not show in each other's panels.</summary>
         public static bool MenusApart = true;
 
+        /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi); works without VR too.</summary>
+        public static bool FanUi = false;
+        public static string FanMenus = "TopBar";
+
+        /// <summary>
+        /// Report each button of the HUD menus named in ButtonMenus as its own pane, grouped by
+        /// menu (docs/DESIGN-BUTTONS.md). Off: those menus are one pane each, as before.
+        /// </summary>
+        public static bool Buttons = true;
+        public static string ButtonMenus = "TopBar,BottomBar";
+
         public static void Load()
         {
             try
@@ -127,6 +138,10 @@ namespace BesiegeVR
             Line(sb, "menuDistance", F(MenuDistance));
             Line(sb, "frameRate", FrameRate);
             Line(sb, "menusApart", MenusApart ? "true" : "false");
+            Line(sb, "fanUi", FanUi ? "true" : "false");
+            Line(sb, "fanMenus", FanMenus);
+            Line(sb, "buttons", Buttons ? "true" : "false");
+            Line(sb, "buttonMenus", ButtonMenus);
             try
             {
                 Modding.ModIO.WriteAllText(FileName, sb.ToString(), true);
@@ -163,6 +178,10 @@ namespace BesiegeVR
                 case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
                 case "menusApart": MenusApart = value == "true"; break;
+                case "fanUi": FanUi = value == "true"; break;
+                case "fanMenus": FanMenus = value; break;
+                case "buttons": Buttons = value == "true"; break;
+                case "buttonMenus": ButtonMenus = value; break;
             }
         }
 

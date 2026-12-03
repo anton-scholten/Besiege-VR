@@ -11,7 +11,10 @@ namespace BesiegeVR
         public Rect Rect;        // window pixels, top-left origin, at the game's full size
         public bool ViewPinned;  // default pin: bars along the screen's top or bottom edge
         public Rect Atlas;       // its tile in the window (VrAtlas); empty when it did not fit
-        public Transform Root;   // a Besiege mesh menu: its hierarchy, drawn on its own (VrRig.RenderUi)
+        public Transform Root;   // a Besiege mesh menu (or one button of it): its hierarchy, drawn on its own (VrRig.RenderUi)
+        public Transform Menu;   // for a button: the menu it belongs to (rendered once for all its buttons); else null
+        public string Group = "";   // for a button: its menu's name; "" for an ordinary menu
+        public int Order;        // for a button: its place among its group's buttons, left to right, then top to bottom
     }
 
     /// <summary>
@@ -32,6 +35,15 @@ namespace BesiegeVR
         static readonly Vector3[] corners = new Vector3[4];
         static Canvas[] canvases = new Canvas[0];
         static float nextCanvasScan;
+        static readonly List<VrPane> found = new List<VrPane>();
+        static readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
+
+        // Each button menu's buttons, found by walking its hierarchy: the block bar holds every
+        // block in the game, so the walk is repeated only every ButtonScan seconds; rectangles are
+        // measured every frame.
+        const float ButtonScan = 0.5f;
+        static readonly Dictionary<Transform, List<Transform>> buttonLists = new Dictionary<Transform, List<Transform>>();
+        static readonly Dictionary<Transform, float> buttonScanAt = new Dictionary<Transform, float>();
 
         // The title screen's interface root, and its children that are not menus: the planets'
         // hover labels (they belong beside the planets) and a full-screen fade.
@@ -62,8 +74,14 @@ namespace BesiegeVR
             {
                 foreach (Transform child in hud.transform)
                 {
+                    if (!child.gameObject.activeInHierarchy) continue;
+                    if (VrSettings.Buttons && IsButtonMenu(child.name))
+                    {
+                        AddButtons(child, clip);
+                        continue;
+                    }
                     Rect r;
-                    if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
+                    if (MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
                 }
             }
 
@@ -145,6 +163,151 @@ namespace BesiegeVR
             return box.ToRect(out rect);
         }
 
+        static bool IsButtonMenu(string name)
+        {
+            foreach (string m in VrSettings.ButtonMenus.Split(','))
+                if (m.Trim() == name) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// One pane per button of a menu (VrSettings.ButtonMenus): every transform with an enabled
+        /// collider and a Besiege button behaviour, nested ones included, measured by its collider.
+        /// </summary>
+        static void AddButtons(Transform menu, Rect clip)
+        {
+            found.Clear();
+            List<Transform> buttons;
+            float due;
+            if (!buttonLists.TryGetValue(menu, out buttons))
+            {
+                buttons = new List<Transform>();
+                buttonLists[menu] = buttons;
+            }
+            if (!buttonScanAt.TryGetValue(menu, out due) || Time.unscaledTime >= due)
+            {
+                buttons.Clear();
+                Collect(menu, buttons);
+                buttonScanAt[menu] = Time.unscaledTime + ButtonScan;
+            }
+            foreach (Transform b in buttons)
+            {
+                if (b == null || !b.gameObject.activeInHierarchy) continue;   // gone or hidden since the scan
+                Rect r, drawn;
+                // The clickable area, not everything the button draws: a tooltip or popup under it
+                // grew the drawn rectangle on hover, and the button with it.
+                if (!ColliderRect(b, out r) || !MeshRect(b, clip, out drawn)) continue;   // draws nothing
+                VrPane pane = Add(ButtonName(menu, b), r, clip, b);
+                if (pane == null) continue;
+                pane.Menu = menu;
+                found.Add(pane);
+            }
+            if (found.Count == 0) return;
+            string group = Sanitize(menu.name, 40);
+            found.Sort(ReadingOrder);
+            for (int i = 0; i < found.Count; i++)
+            {
+                found[i].Group = group;
+                found[i].Order = i;
+            }
+        }
+
+        // Every button, nested ones too: the block bar's blocks sit inside their category's tab,
+        // and stopping at the outermost button hid them all.
+        static void Collect(Transform t, List<Transform> buttons)
+        {
+            foreach (Transform child in t)
+            {
+                if (!child.gameObject.activeSelf) continue;
+                if (IsButton(child)) buttons.Add(child);
+                Collect(child, buttons);
+            }
+        }
+
+        /// <summary>A button's collider, projected through the camera that draws its layer.</summary>
+        public static bool ColliderRect(Transform t, out Rect rect)
+        {
+            rect = new Rect();
+            Collider c = ButtonCollider(t);
+            Camera camera = CameraFor(t.gameObject.layer);
+            if (c == null || camera == null) return false;
+            Bounds b = c.bounds;
+            if (b.size.sqrMagnitude <= 0f) return false;
+            Bounds2 box = new Bounds2();
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x,
+                                             (i & 2) == 0 ? b.min.y : b.max.y,
+                                             (i & 4) == 0 ? b.min.z : b.max.z);
+                Vector3 sp = camera.WorldToScreenPoint(corner);
+                box.Add(new Vector2(sp.x, sp.y));
+            }
+            return box.ToRect(out rect);
+        }
+
+        /// <summary>
+        /// An enabled collider and a MonoBehaviour that is a Besiege button: a type whose name
+        /// contains "Button", or one derived from ClickBehaviour. Names only: the types live in
+        /// a namespace the loader blacklists.
+        /// </summary>
+        /// <summary>
+        /// A button's collider: its own, or else one on a direct child. The top bar's tools keep
+        /// theirs on a child called BG, so requiring it on the button itself found none of them.
+        /// </summary>
+        public static Collider ButtonCollider(Transform t)
+        {
+            Collider c = t.GetComponent<Collider>();
+            if (c != null && c.enabled) return c;
+            foreach (Transform child in t)
+            {
+                if (!child.gameObject.activeSelf) continue;
+                c = child.GetComponent<Collider>();
+                if (c != null && c.enabled) return c;
+            }
+            return null;
+        }
+
+        public static bool IsButton(Transform t)
+        {
+            if (ButtonCollider(t) == null) return false;
+            t.GetComponents<MonoBehaviour>(behaviours);
+            foreach (MonoBehaviour b in behaviours)
+            {
+                if (b == null) continue;
+                for (System.Type type = b.GetType(); type != null && type != typeof(MonoBehaviour); type = type.BaseType)
+                {
+                    // Type.Name is blacklisted (MemberInfo); ToString() is the full name, namespace included.
+                    string full = type.ToString();
+                    if (full.Contains("Button") || full.EndsWith("ClickBehaviour")) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Menu_path/to/button, at most 36 characters: a longer one keeps its start and ends in a
+        /// hash of the whole path, so deep buttons stay apart. Two buttons with the same path
+        /// (siblings of one name) are told apart by Add, in hierarchy order, which is stable.
+        /// </summary>
+        static string ButtonName(Transform menu, Transform button)
+        {
+            string path = button.name;
+            for (Transform t = button.parent; t != null && t != menu; t = t.parent) path = t.name + "/" + path;
+            string full = Sanitize(menu.name + "_" + path, int.MaxValue);
+            if (full.Length <= 36) return full;
+            uint h = 2166136261u;
+            foreach (char ch in menu.name + "_" + path) h = (h ^ ch) * 16777619u;
+            return full.Substring(0, 29) + "_" + (h & 0xFFFFFFu).ToString("x6");
+        }
+
+        static int ReadingOrder(VrPane a, VrPane b)
+        {
+            float ax = Mathf.Round(a.Rect.x / 8f), bx = Mathf.Round(b.Rect.x / 8f);
+            if (ax != bx) return ax.CompareTo(bx);
+            int c = a.Rect.y.CompareTo(b.Rect.y);
+            return c != 0 ? c : string.CompareOrdinal(a.Name, b.Name);
+        }
+
         static bool MapperRect(out Rect rect)
         {
             rect = new Rect();
@@ -173,7 +336,7 @@ namespace BesiegeVR
         /// Faded out: HUD pieces that are "shown" but invisible (ZONE COMPLETE sits there
         /// all the time) keep their renderers and fade the material's colour instead.
         /// </summary>
-        static bool Transparent(Renderer r)
+        public static bool Transparent(Renderer r)
         {
             Material m = r.sharedMaterial;
             if (m == null) return false;
@@ -222,7 +385,7 @@ namespace BesiegeVR
         }
 
         /// <summary>The topmost camera drawing a layer: the interface is drawn last.</summary>
-        static Camera CameraFor(int layer)
+        public static Camera CameraFor(int layer)
         {
             Camera best = null;
             foreach (Camera c in Camera.allCameras)
@@ -234,14 +397,14 @@ namespace BesiegeVR
             return best;
         }
 
-        static void Add(string name, Rect r, Rect clip, Transform root = null)
+        static VrPane Add(string name, Rect r, Rect clip, Transform root = null)
         {
             float xMin = Mathf.Max(r.xMin, clip.xMin), yMin = Mathf.Max(r.yMin, clip.yMin);
             float xMax = Mathf.Min(r.xMax, clip.xMax), yMax = Mathf.Min(r.yMax, clip.yMax);
-            if (xMax - xMin < MinSize || yMax - yMin < MinSize) return;
+            if (xMax - xMin < MinSize || yMax - yMin < MinSize) return null;
             // Whole-screen "menus" are overlays Besiege keeps shown but invisible (ZONE COMPLETE);
             // one would shrink every real menu to fit it in.
-            if (name != "GameView" && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return;
+            if (name != "GameView" && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return null;
 
             string id = Sanitize(name);
             string unique = id;
@@ -257,16 +420,22 @@ namespace BesiegeVR
             pane.ViewPinned = false;
             pane.Root = root;
             panes.Add(pane);
+            return pane;
         }
 
         static string Sanitize(string name)
+        {
+            return Sanitize(name, 40);
+        }
+
+        static string Sanitize(string name, int limit)
         {
             StringBuilder sb = new StringBuilder(name.Length);
             foreach (char c in name)
             {
                 bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
                 sb.Append(ok ? c : '_');
-                if (sb.Length >= 40) break;
+                if (sb.Length >= limit) break;
             }
             return sb.Length > 0 ? sb.ToString() : "Pane";
         }

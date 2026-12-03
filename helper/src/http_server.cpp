@@ -86,6 +86,16 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
         if ((n != 5 && n != 9) || p.rect.empty()) continue;
         if (n == 5 || p.atlas.empty()) p.atlas = p.rect;
         p.viewPinned = pinned != 0;
+        // Optional, after the tile: ",group,order" for a button (protocol v2 additions).
+        if (n == 9) {
+            size_t at = comma;
+            for (int skip = 0; skip < 9 && at != std::string::npos; skip++) at = item.find(',', at + 1);
+            if (at != std::string::npos) {
+                size_t next = item.find(',', at + 1);
+                p.group = item.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
+                if (next != std::string::npos) p.order = atoi(item.c_str() + next + 1);
+            }
+        }
         panes.push_back(p);
     }
 }

@@ -55,6 +55,20 @@ public:
     // imageW x imageH, which may be larger: see fillsWholeImage.
     virtual void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) = 0;
 
+    // Copy a window rectangle of the last taken panel 1:1 into the imageW x imageH swapchain
+    // image with its top-left corner at (dx, dy) of the image, the right way up for the API:
+    // how a group's buttons are composed into one texture. The image's origin is its whole
+    // size, so a layer using it shows the whole image (imageRect 0,0,imageW,imageH).
+    virtual void copyPanelTile(const Rect& rect, uint64_t image, int imageW, int imageH, int dx, int dy) = 0;
+
+    // Fill a whole imageW x imageH swapchain image with opaque black (the gaps between buttons).
+    virtual void clearImage(uint64_t image, int imageW, int imageH) = 0;
+    // Fill the whole image with see-through black (alpha 0), for a fan of buttons on a blended layer.
+    virtual void clearImageClear(uint64_t image, int imageW, int imageH) { clearImage(image, imageW, imageH); }
+    // Set alpha to 1 inside a rectangle (top-left origin), leaving colour: captured tiles carry
+    // whatever alpha the game's interface render left, which must not show through.
+    virtual void opaqueRect(uint64_t /*image*/, int /*imageW*/, int /*imageH*/, const Rect& /*r*/) {}
+
     // Fill the smaller mip levels of a swapchain image from its first, after a copy. Menus
     // are drawn at full window size and shown far smaller: without mips their text shimmers
     // as the head moves. A backend may leave this out (one level is then sampled).

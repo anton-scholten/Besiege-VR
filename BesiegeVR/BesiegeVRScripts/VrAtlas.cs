@@ -24,6 +24,8 @@ namespace BesiegeVR
     {
         const float Gap = 4f;
         const float Step = 64f;        // tiles grow in these steps, so small size changes keep them
+        const float SmallStep = 16f;   // ... in finer ones when the tile is small (buttons): 64 would waste most of it
+        const float SmallTile = 128f;
         const float Grow = 1.15f;      // try a larger shrink factor only if this much larger fits
 
         static readonly Dictionary<string, Rect> kept = new Dictionary<string, Rect>();     // last tiles
@@ -84,7 +86,8 @@ namespace BesiegeVR
 
         static float Stepped(float v)
         {
-            return Mathf.Ceil(v / Step) * Step;
+            float step = v < SmallTile ? SmallStep : Step;
+            return Mathf.Ceil(v / step) * step;
         }
 
         static bool Place(float scale, bool assign)

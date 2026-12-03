@@ -233,6 +233,13 @@ struct D3D11Backend::Impl {
         if (!box(r, b)) return;
         context->CopySubresourceRegion((ID3D11Texture2D*)(uintptr_t)image, 0, 0, 0, 0, desktop, 0, &b);
     }
+
+    // The same, into the image at (dx, dy): a group's buttons composed into one texture.
+    void copyTo(const Rect& r, uint64_t image, int dx, int dy) {
+        D3D11_BOX b;
+        if (!box(r, b)) return;
+        context->CopySubresourceRegion((ID3D11Texture2D*)(uintptr_t)image, 0, UINT(dx), UINT(dy), 0, desktop, 0, &b);
+    }
 };
 
 D3D11Backend::D3D11Backend() : impl_(new Impl) {
@@ -344,6 +351,16 @@ void D3D11Backend::copyEyes(const Rect& rect, uint64_t image) { impl_->copy(rect
 
 // 1:1 into the top-left corner; D3D's image origin is top-left, so imageRect says it plainly.
 void D3D11Backend::copyPanel(const Rect& rect, uint64_t image, int, int) { impl_->copy(rect, image); }
+
+void D3D11Backend::copyPanelTile(const Rect& rect, uint64_t image, int, int, int dx, int dy) {
+    impl_->copyTo(rect, image, dx, dy);
+}
+
+void D3D11Backend::clearImage(uint64_t image, int imageW, int imageH) {
+    std::vector<uint8_t> pixels(size_t(imageW) * size_t(imageH) * 4, 0);
+    for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+    impl_->context->UpdateSubresource((ID3D11Texture2D*)(uintptr_t)image, 0, nullptr, pixels.data(), UINT(imageW * 4), 0);
+}
 
 bool D3D11Backend::fillsWholeImage() const { return false; }
 
