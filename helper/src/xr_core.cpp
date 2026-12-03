@@ -1029,6 +1029,7 @@ struct XrHelper::Impl {
             t.width = l->second.rect.w * mpp * s->second.scale;
             t.height = l->second.rect.h * mpp * s->second.scale;
             t.rect = l->second.rect;
+            t.seeThrough = p.keyed;
             out.push_back(t);
         }
         for (const std::string& name : shownGroups) {
@@ -1253,6 +1254,7 @@ struct XrHelper::Impl {
                     q.space = s.view ? view : local;
                     q.pose = s.view ? viewPose(s) : localPose(s);
                     q.size = {t.width, t.height};
+                    if (t.seeThrough) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     addQuad(q, kRankPane, pane.lastSeen);
                 }
             }

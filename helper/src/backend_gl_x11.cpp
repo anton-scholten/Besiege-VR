@@ -258,7 +258,9 @@ struct GlX11Backend::Impl {
                     if (slot < X11Capture::kSlots && p.atlas.x >= a.x && p.atlas.y >= a.y && p.atlas.right() <= a.right() &&
                         p.atlas.bottom() <= a.bottom())
                         pixels = capture.grab(slot, p.atlas, stride);
-                    p.hidden = !pixels || looksEmpty(pixels, stride, p.atlas.w, p.atlas.h);
+                    // A raised part is only sent while it shows; drawn alone over black, a dark
+                    // tile looks empty.
+                    p.hidden = !pixels || (p.lift == 0 && looksEmpty(pixels, stride, p.atlas.w, p.atlas.h));
                     if (p.hidden) {
                         t.rect = Rect{};
                         continue;
@@ -272,11 +274,11 @@ struct GlX11Backend::Impl {
                             memcpy(dst + size_t(y) * size_t(panelStride), pixels + size_t(y) * size_t(stride), row);
                         t.stride = panelStride;
                         t.pixels.clear();
-                        if (p.lift > 0) keyBlack(dst, panelStride, p.atlas.w, p.atlas.h);
+                        if (p.keyed) keyBlack(dst, panelStride, p.atlas.w, p.atlas.h);
                     } else {
                         t.stride = stride;
                         t.pixels.assign(pixels, pixels + size_t(stride) * size_t(p.atlas.h));
-                        if (p.lift > 0) keyBlack(t.pixels.data(), stride, p.atlas.w, p.atlas.h);
+                        if (p.keyed) keyBlack(t.pixels.data(), stride, p.atlas.w, p.atlas.h);
                     }
                 }
                 std::lock_guard<std::mutex> lock(mutex);

@@ -133,8 +133,9 @@ namespace BesiegeVR
                 first = false;
                 sb.Append(p.Name).Append(',').Append(R(p.Rect)).Append(',').Append(p.ViewPinned ? '1' : '0')
                   .Append(',').Append(R(p.Atlas));
-                if (p.Group.Length > 0 || p.Lift > 0) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
-                if (p.Lift > 0) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
+                bool keyed = p.Lift > 0 || p.SeeThrough;
+                if (p.Group.Length > 0 || keyed) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
+                if (keyed) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
             }
             return sb.ToString();
         }

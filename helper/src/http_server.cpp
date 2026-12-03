@@ -97,6 +97,7 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                 // Then ",lift,parent": drawn a little in front of that menu (VrFanUi.Raised).
                 size_t liftAt = next == std::string::npos ? std::string::npos : item.find(',', next + 1);
                 if (liftAt != std::string::npos) {
+                    p.keyed = true;
                     p.lift = atoi(item.c_str() + liftAt + 1);
                     size_t parentAt = item.find(',', liftAt + 1);
                     if (parentAt != std::string::npos) p.parent = item.substr(parentAt + 1);

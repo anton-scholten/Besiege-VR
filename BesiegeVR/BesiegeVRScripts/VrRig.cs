@@ -669,6 +669,10 @@ namespace BesiegeVR
         {
             if (!VrSettings.FanUi) return;
             int count = panes.Count;
+            // The fanned bars float as their buttons, without the black between them.
+            foreach (string raw in VrSettings.FanMenus.Split(','))
+                for (int i = 0; i < count; i++)
+                    if (panes[i].Name == raw.Trim()) panes[i].SeeThrough = true;
             foreach (VrFanUi.Raised r in fanUi.RaisedParts)
             {
                 bool parent = false;
@@ -680,6 +684,7 @@ namespace BesiegeVR
                 p.Rect = r.Rect;
                 p.Lift = r.Lift;
                 p.Parent = r.Parent;
+                p.SeeThrough = true;
                 panes.Add(p);
             }
         }
@@ -790,6 +795,7 @@ namespace BesiegeVR
         /// </summary>
         void RenderMenusApart()
         {
+            uguiDrawn = false;
             apart.Clear();
             apartMenus.Clear();
             // Not while a scene loads: its menus are being destroyed under us.
@@ -848,7 +854,51 @@ namespace BesiegeVR
                 }
             }
             hiddenMenus.Clear();
+            // Unity UI windows (no Root) are cut from the shared picture, where a mesh menu may
+            // lie under them: an invisible popup showed a strip of the fanned top bar. Drawn once
+            // more with every mesh menu hidden, for them.
+            bool ugui = false;
+            foreach (VrPane p in panes)
+                if (p.Root == null && p.Lift == 0 && p.Atlas.width > 0f) ugui = true;
+            if (!ugui) return;
+            foreach (Transform menu in apartMenus)
+            {
+                if (menu == null) continue;
+                foreach (Renderer r in menu.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (!r.enabled) continue;
+                    r.enabled = false;
+                    hiddenMenus.Add(r);
+                }
+            }
+            foreach (Camera c in uiStack)
+            {
+                c.targetTexture = apartTexture;
+                c.Render();
+                c.targetTexture = null;
+            }
+            foreach (Renderer r in hiddenMenus)
+                if (r != null) r.enabled = true;
+            hiddenMenus.Clear();
+            // Into a picture of their own: copied into the shared one, they covered the mesh
+            // menus under them (the top bar's tools).
+            if (uguiTexture == null || uguiTexture.width != uiTexture.width || uguiTexture.height != uiTexture.height)
+            {
+                if (uguiTexture != null)
+                {
+                    uguiTexture.Release();
+                    Destroy(uguiTexture);
+                }
+                uguiTexture = new RenderTexture(uiTexture.width, uiTexture.height, 0, RenderTextureFormat.ARGB32);
+                uguiTexture.name = "BesiegeVR Unity UI";
+                uguiTexture.Create();
+            }
+            Graphics.CopyTexture(apartTexture, uguiTexture);
+            uguiDrawn = true;
         }
+
+        RenderTexture uguiTexture;
+        bool uguiDrawn;
 
         static Transform MenuOf(VrPane p)
         {
@@ -878,7 +928,7 @@ namespace BesiegeVR
                     }
                     Rect drawn;
                     if (!uiRects.TryGetValue(p.Name, out drawn)) continue;   // not in the picture yet
-                    DrawOpaque(FromTop(p.Atlas), uiTexture, TextureRect(drawn));
+                    DrawOpaque(FromTop(p.Atlas), p.Root == null && uguiDrawn ? uguiTexture : uiTexture, TextureRect(drawn));
                 }
             }
             stamp.Draw(FromTop(layout.Stamp), renderedPoseId);

@@ -101,6 +101,23 @@ What was checked, and how:
 Not checked: grabbing menus with a controller trigger (Monado's simulated controllers
 cannot press buttons).
 
+### The fanned bars and raised parts on Monado
+
+How the toolbars were checked without a headset (December 2026):
+
+- Start the helper on Monado first, then Besiege through Steam: the helper Steam starts with
+  the game cannot bind the port and leaves VR to yours. A command line that contains the
+  helper's name must not `pkill -f` it (it matches the shell running the command).
+- The simulated headset has no controllers, so the bars, docked to the controllers by
+  default, never show: give `TopBar` and `BottomBar` a space-pinned line in `panes.txt` (anchor
+  0) for the test, and remove it after so the docking default applies again.
+- With VR on, the title screen is laid out for VR and cannot be clicked like the flat game:
+  switch VR off (`Alt+V`), enter a level, switch it on.
+- Monado's window opens at 640x360 and covers whatever is under it: enlarge it and move it off
+  the part of the game window you point at, or the mouse hovers Monado instead of Besiege.
+- A lift of a centimetre or two does not show in a flat screenshot. A build with lift 0 shows
+  whether a raised part sits exactly in the gap it rose from; a 30 cm one, that it is drawn at all.
+
 ## 4. World pointing and frame rate
 
 Without controllers, `--test-pointer` makes the helper point into the world where the
