@@ -31,6 +31,7 @@ namespace BesiegeVR
         VrArrange arrange;
         readonly VrPointer pointer = new VrPointer();
         readonly VrPace pace = new VrPace();
+        readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
@@ -53,6 +54,11 @@ namespace BesiegeVR
         readonly List<Vector3> savedPosition = new List<Vector3>();
         readonly List<Quaternion> savedRotation = new List<Quaternion>();
         readonly List<Rect> savedRect = new List<Rect>();
+        readonly List<float> savedFov = new List<float>();
+        readonly List<VrPane> apart = new List<VrPane>();
+        readonly List<Renderer> hiddenMenus = new List<Renderer>();
+        RenderTexture apartTexture;
+        readonly Dictionary<string, Rect> uiRects = new Dictionary<string, Rect>();  // menu rectangles as last rendered
         bool active;
 
         // Screen mode: a scene with no perspective game camera -- the title screen, its
@@ -250,6 +256,7 @@ namespace BesiegeVR
                 panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
                 pace.Update(Link.RefreshRate);
+                titleFx.Update(titleCamera != null);
             }
             else
             {
@@ -270,7 +277,8 @@ namespace BesiegeVR
         /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
         string BuildQuery()
         {
-            return layout.Query(panes) + arrange.TakeQuery();
+            return layout.Query(panes) + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                   + arrange.TakeQuery();
         }
 
         IEnumerator EndOfFrame()
@@ -340,6 +348,21 @@ namespace BesiegeVR
             return pace.Target;
         }
 
+        /// <summary>
+        /// How far, in real metres, what the eyes mostly show is: the helper places the eye
+        /// images at that depth, so it stays put as the head moves between render and display.
+        /// Title: its planets. Table: the table. Follow: what the game camera orbits.
+        /// </summary>
+        float FocusMetres()
+        {
+            if (titleCamera != null) return VrSettings.TitleDistance;
+            if (VrSettings.Mode == VrSettings.ModeTable)
+                return Mathf.Sqrt(VrSettings.TableDistance * VrSettings.TableDistance + VrSettings.TableHeight * VrSettings.TableHeight);
+            if (MouseOrbit.hasInstance() && MouseOrbit.Instance.distance > 0f)
+                return MouseOrbit.Instance.distance / Mathf.Max(CurrentScale(), 0.01f);
+            return 0f;
+        }
+
         public float CurrentScale()
         {
             return VrSettings.Mode == VrSettings.ModeTable ? VrSettings.TableScale : VrSettings.FollowScale;
@@ -388,6 +411,7 @@ namespace BesiegeVR
             }
             Application.runInBackground = runInBackgroundBefore;
             pace.Restore();
+            titleFx.Restore();
             pointer.Release();
             hands.Destroy();
             arrange.SetActive(false);
@@ -506,6 +530,12 @@ namespace BesiegeVR
         /// </summary>
         void RenderUi()
         {
+            // Where each menu is in the picture about to be rendered: the composite crops with
+            // these, not with where the menus are by the time it paints (a frame or two later,
+            // with uirate 2). Cropping by the newer rectangle showed pieces of neighbouring menus
+            // while one moved or resized (the block bar inside the level editor's window).
+            uiRects.Clear();
+            foreach (VrPane p in panes) uiRects[p.Name] = p.Rect;
             if (uiTexture == null || uiTexture.width != Screen.width || uiTexture.height != Screen.height)
             {
                 if (uiTexture != null)
@@ -538,7 +568,67 @@ namespace BesiegeVR
                 c.Render();
                 c.targetTexture = null;
             }
+            RenderMenusApart();
             haveUi = true;
+        }
+
+        /// <summary>
+        /// Each Besiege menu drawn again with the other menus hidden, and its rectangle copied over
+        /// the shared picture. On a monitor menus overlap (the block bar's popup rises over the level
+        /// editor's window); in VR each is its own panel, and the overlap showed as pieces of one
+        /// menu inside another. Hiding is Renderer.enabled, put back at once: no game code runs.
+        /// Unity UI windows (no Root) keep the shared picture.
+        /// </summary>
+        void RenderMenusApart()
+        {
+            apart.Clear();
+            // Not while a scene loads: its menus are being destroyed under us.
+            if (!VrSettings.MenusApart || Application.isLoadingLevel) return;
+            foreach (VrPane p in panes)
+                if (p.Root != null && p.Atlas.width > 0f && p.Rect.width >= 1f && p.Rect.height >= 1f) apart.Add(p);
+            if (apart.Count < 2) return;
+            if (apartTexture == null || apartTexture.width != uiTexture.width || apartTexture.height != uiTexture.height)
+            {
+                if (apartTexture != null)
+                {
+                    apartTexture.Release();
+                    Destroy(apartTexture);
+                }
+                apartTexture = new RenderTexture(uiTexture.width, uiTexture.height, 24, RenderTextureFormat.ARGB32);
+                apartTexture.name = "BesiegeVR one menu";
+                apartTexture.Create();
+            }
+            foreach (VrPane p in apart)
+            {
+                hiddenMenus.Clear();
+                if (p.Root == null) continue;   // destroyed since Detect
+                foreach (VrPane other in apart)
+                {
+                    if (other == p || other.Root == null) continue;
+                    foreach (Renderer r in other.Root.GetComponentsInChildren<Renderer>(false))
+                    {
+                        if (!r.enabled) continue;
+                        r.enabled = false;
+                        hiddenMenus.Add(r);
+                    }
+                }
+                foreach (Camera c in uiStack)
+                {
+                    c.targetTexture = apartTexture;
+                    c.Render();
+                    c.targetTexture = null;
+                }
+                foreach (Renderer r in hiddenMenus)
+                    if (r != null) r.enabled = true;
+                // Texture rows count from the bottom; the pane's rectangle is from the top.
+                int x = Mathf.Clamp((int)p.Rect.x, 0, uiTexture.width - 1);
+                int w = Mathf.Clamp((int)p.Rect.width, 1, uiTexture.width - x);
+                int top = Mathf.Clamp((int)p.Rect.y, 0, uiTexture.height - 1);
+                int h = Mathf.Clamp((int)p.Rect.height, 1, uiTexture.height - top);
+                int y = uiTexture.height - top - h;
+                Graphics.CopyTexture(apartTexture, 0, 0, x, y, w, h, uiTexture, 0, 0, x, y);
+            }
+            hiddenMenus.Clear();
         }
 
         /// <summary>Called from the compositor camera's OnPostRender: paints the whole window.</summary>
@@ -553,7 +643,12 @@ namespace BesiegeVR
             if (haveUi)
             {
                 foreach (VrPane p in panes)
-                    if (p.Atlas.width > 0f) DrawOpaque(FromTop(p.Atlas), uiTexture, TextureRect(p.Rect));
+                {
+                    if (p.Atlas.width <= 0f) continue;
+                    Rect drawn;
+                    if (!uiRects.TryGetValue(p.Name, out drawn)) continue;   // not in the picture yet
+                    DrawOpaque(FromTop(p.Atlas), uiTexture, TextureRect(drawn));
+                }
             }
             stamp.Draw(FromTop(layout.Stamp), renderedPoseId);
             GL.PopMatrix();
@@ -857,6 +952,7 @@ namespace BesiegeVR
             savedPosition.Clear();
             savedRotation.Clear();
             savedRect.Clear();
+            savedFov.Clear();
             foreach (Camera c in stack)
             {
                 savedPosition.Add(c.transform.localPosition);
@@ -879,6 +975,14 @@ namespace BesiegeVR
                 // takes some orthographic paths from the flag rather than the matrix.
                 bool ortho = c.orthographic;
                 if (ortho) c.orthographic = false;
+                // Image effects (volumetric fog, ColorfulFog, planar water reflections) rebuild
+                // world positions from fieldOfView and aspect, not the projection matrix. Left at
+                // the game's 45 degrees under a 100-degree eye, the level's fog sat as a band that
+                // slid against head turns and swallowed the mountains when looking down. The
+                // properties are set first: setting them resets the projection matrix.
+                savedFov.Add(c.fieldOfView);
+                c.fieldOfView = 2f * Mathf.Atan((tan[2] - tan[3]) * 0.5f) * Mathf.Rad2Deg;
+                c.aspect = (tan[1] - tan[0]) / Mathf.Max(tan[2] - tan[3], 1e-4f);
                 c.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], c.nearClipPlane, c.farClipPlane + extraFar);
                 c.Render();
                 if (ortho)
@@ -893,6 +997,8 @@ namespace BesiegeVR
             {
                 Camera c = stack[i];
                 c.targetTexture = null;
+                c.fieldOfView = savedFov[i];
+                c.ResetAspect();
                 c.ResetProjectionMatrix();
                 c.rect = savedRect[i];
                 c.transform.localPosition = savedPosition[i];
@@ -933,6 +1039,12 @@ namespace BesiegeVR
                 uiTexture.Release();
                 Destroy(uiTexture);
                 uiTexture = null;
+            }
+            if (apartTexture != null)
+            {
+                apartTexture.Release();
+                Destroy(apartTexture);
+                apartTexture = null;
             }
         }
     }

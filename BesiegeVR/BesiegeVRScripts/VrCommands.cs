@@ -72,6 +72,10 @@ namespace BesiegeVR
                     VrLog.Info("framerate " + VrSettings.FrameRate + ": game held to " + rig.PaceTarget() + " fps"
                                + " (auto, full, half or off)");
                     return;
+                case "menusapart":
+                    VrSettings.MenusApart = value != "off";
+                    VrSettings.Save();
+                    break;
                 case "screenui":
                     VrSettings.ScreenInterface = value == "on";
                     VrSettings.Save();

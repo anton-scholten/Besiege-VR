@@ -55,6 +55,11 @@ public:
     // imageW x imageH, which may be larger: see fillsWholeImage.
     virtual void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) = 0;
 
+    // Fill the smaller mip levels of a swapchain image from its first, after a copy. Menus
+    // are drawn at full window size and shown far smaller: without mips their text shimmers
+    // as the head moves. A backend may leave this out (one level is then sampled).
+    virtual void generateMips(uint64_t /*image*/) {}
+
     // True: copyPanel stretches the rectangle over the whole image. False: it copies it
     // 1:1 into the image's top-left corner. Decides the imageRect the layer uses.
     virtual bool fillsWholeImage() const = 0;
@@ -66,6 +71,9 @@ public:
 
     // Mean milliseconds per eye capture since the last call.
     virtual double grabMs() = 0;
+    // Capture counts since the last call, for the 5 s report (empty if the backend has none):
+    // eye frames captured, captured but replaced before the frame loop took them, menu grab ms.
+    virtual std::string captureStats() { return ""; }
 };
 
 }  // namespace bvr

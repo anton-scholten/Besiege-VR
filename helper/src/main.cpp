@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <thread>
 #include <vector>
@@ -145,7 +146,8 @@ void usage() {
             "\n"
             "  --port N            port the mod polls (default 47811)\n"
             "  --window NAME       game window title or class to capture (default besiege)\n"
-            "  --latency-ms N      extra pose prediction for the game (default: one display period)\n"
+            "  --latency-ms N      predict the game's pose N ms ahead (default: one display period;\n"
+            "                      -2: as far as the eyes are measured to take to reach the headset)\n"
             "  --panel-distance M  UI panel distance, metres (default 1.1)\n"
             "  --panel-drop M      UI panel height below eye level, metres (default 0.35)\n"
             "  --panel-width M     UI panel width, metres (default 1.0)\n"
@@ -158,6 +160,9 @@ void usage() {
             "  --no-controllers    don't let tracked controllers move the mouse or press keys\n"
             "  --test-pointer      no controllers: point into the world where you look (testing)\n"
             "  --no-menus          capture the eyes only (measuring)\n"
+            "  --projection-eyes   submit the eyes as a projection layer, not as two far quads\n"
+            "                      (only for runtimes that reproject projection layers)\n"
+            "  --eyes-at-focus     place the eye quads at the depth the mod reports, not far away\n"
             "  --verbose           print timing every 5 seconds\n"
 #ifndef _WIN32
             "  --no-xr             no headset: serve a synthetic swaying head, check the game's\n"
@@ -299,6 +304,29 @@ void runBesideGame(HttpServer& http, const XrOptions& options, bool explicitRunt
     }
 }
 
+// The game died: Unity overwrites its log on the next start, so keep a copy beside ours.
+// Linux only for now (Unity 5.4 on Windows writes output_log.txt beside the game instead).
+void keepGameLog() {
+#ifndef _WIN32
+    std::string from = envOr("HOME", "") + "/.config/unity3d/Spiderling Games/Besiege/Player.log";
+    char stamp[32];
+    time_t now = time(nullptr);
+    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&now));
+    std::string to = configFile(std::string("crash-") + stamp + ".log");
+    FILE* in = fopen(from.c_str(), "rb");
+    if (!in) return;
+    FILE* out = fopen(to.c_str(), "wb");
+    if (out) {
+        char buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+        fclose(out);
+        fprintf(stderr, "[helper] kept the game's log: %s\n", to.c_str());
+    }
+    fclose(in);
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -340,6 +368,8 @@ int main(int argc, char** argv) {
         else if (a == "--test-pointer") options.testPointer = true;
         else if (a == "--no-menus") options.menus = false;
         else if (a == "--no-runtime-models") options.runtimeModels = false;
+        else if (a == "--projection-eyes") options.eyeQuads = false;
+        else if (a == "--eyes-at-focus") options.eyeQuadsAtFocus = true;
         else if (a == "--no-xr") synthetic = true;
         else {
             usage();
@@ -425,5 +455,6 @@ int main(int argc, char** argv) {
     }
     while (game.running()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     fprintf(stderr, "[helper] the game exited (%d)\n", game.exitCode());
+    if (game.exitCode() != 0 && gameGone) keepGameLog();
     return game.exitCode();
 }

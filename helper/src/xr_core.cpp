@@ -28,7 +28,8 @@ constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
-constexpr float kLaserLength = 1.0f;     // metres of visible ray from a hand pointing into the world
+constexpr float kLaserLength = 1.0f;       // metres of visible ray from a hand pointing into the world
+constexpr float kEyeQuadDistance = 50.0f;  // metres, when the mod sends no focus depth: rotation only
 
 using Clock = std::chrono::steady_clock;
 
@@ -43,6 +44,7 @@ struct Swapchain {
     int w = 0, h = 0;
     std::vector<uint64_t> images;
     bool released = false;  // an image has been released, so the swapchain may be submitted
+    bool mips = false;      // created with a full mip chain
 };
 
 // Where a menu lives, remembered across runs. View-pinned: angles and distance from the
@@ -123,6 +125,11 @@ struct XrHelper::Impl {
     XrTime lastDisplayTime = 0;
     double slowestMs = 0;     // longest frame-loop pass since the last report, wait excluded
     double uploadMs = 0, ageFrames = 0;
+    // How many display periods a pose is old when its eyes are shown, smoothed: the game's
+    // pose is predicted that far ahead, so the picture matches the head when it is seen.
+    double seenAge = 1.0;
+    float shownFocus = 0;  // the mod's focus depth for the eyes on show, metres
+    double lastExtraMs = 0;
     uint64_t lastRequests = 0;
 
     const std::atomic<bool>* quit = nullptr;  // init gives up waiting for a headset when set
@@ -334,8 +341,9 @@ struct XrHelper::Impl {
         s = Swapchain{};
     }
 
-    bool ensureSwapchain(Swapchain& s, int w, int h) {
-        if (s.handle != XR_NULL_HANDLE && s.w == w && s.h == h) return true;
+    // `mips`: a full mip chain, for menus shown smaller than they are drawn.
+    bool ensureSwapchain(Swapchain& s, int w, int h, bool mips = false) {
+        if (s.handle != XR_NULL_HANDLE && s.w == w && s.h == h && s.mips == mips) return true;
         destroySwapchain(s);
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
@@ -346,8 +354,12 @@ struct XrHelper::Impl {
         ci.height = uint32_t(h);
         ci.faceCount = 1;
         ci.arraySize = 1;
-        ci.mipCount = 1;
+        uint32_t levels = 1;
+        if (mips)
+            for (int m = std::max(w, h); m > 1; m >>= 1) levels++;
+        ci.mipCount = levels;
         if (!check(xrCreateSwapchain(session, &ci, &s.handle), "xrCreateSwapchain")) return false;
+        s.mips = mips;
         if (!backend.images(s.handle, s.images)) {
             fprintf(stderr, "[helper] cannot enumerate swapchain images\n");
             destroySwapchain(s);
@@ -405,6 +417,14 @@ struct XrHelper::Impl {
             v.ori[0] = p.orientation.x, v.ori[1] = p.orientation.y, v.ori[2] = p.orientation.z, v.ori[3] = p.orientation.w;
             v.fov[0] = views[e].fov.angleLeft, v.fov[1] = views[e].fov.angleRight;
             v.fov[2] = views[e].fov.angleUp, v.fov[3] = views[e].fov.angleDown;
+            if (opt.eyeQuads) {
+                // Centred: the game renders exactly this, and the eye quad is fitted to it, so it
+                // may be larger than the display's off-centre view. The level's fog effects assume
+                // a centred view; with the G2's off-centre eyes they slid sideways in opposite
+                // directions per eye, and with the head tilted hid the mountains in one eye.
+                float h = std::max(-v.fov[0], v.fov[1]), u = std::max(v.fov[2], -v.fov[3]);
+                v.fov[0] = -h, v.fov[1] = h, v.fov[2] = u, v.fov[3] = -u;
+            }
         }
         return (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
     }
@@ -580,20 +600,23 @@ struct XrHelper::Impl {
     // --- per frame ------------------------------------------------------------
 
     // Takes whatever the backend has captured since last frame into the swapchains.
-    void uploadPending() {
+    // `takeNewEyes` false: keep the eyes on show (reprojection test), menus still update.
+    void uploadPending(bool takeNewEyes) {
         uint32_t id = 0;
         Layout l;
         auto t0 = Clock::now();
-        if (backend.takeEyes(id, l) && ring[id % kRing].id == id) {
+        if (takeNewEyes && backend.takeEyes(id, l) && ring[id % kRing].id == id) {
             bool ok = ensureSwapchain(eyes[0], l.left.w, l.left.h) && ensureSwapchain(eyes[1], l.right.w, l.right.h) &&
                       fill(eyes[0], [&](uint64_t image) { backend.copyEyes(l.left, image); }) &&
                       fill(eyes[1], [&](uint64_t image) { backend.copyEyes(l.right, image); });
             uploadMs += msSince(t0);
             if (ok) {
                 shown = ring[id % kRing];
+                shownFocus = l.focus;
                 eyesReady = true;
                 gameFrames++;
                 ageFrames += double(nextId - id);
+                seenAge += (double(nextId - id) - seenAge) * 0.05;
             }
         }
 
@@ -618,14 +641,40 @@ struct XrHelper::Impl {
                 int w = (p.atlas.w + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
                 int h = (p.atlas.h + kPaneBucket - 1) / kPaneBucket * kPaneBucket;
                 pane.ready = false;
-                if (!ensureSwapchain(sc, w, h)) continue;
+                if (!ensureSwapchain(sc, w, h, true)) continue;
             }
-            pane.ready = fill(sc, [&](uint64_t image) { backend.copyPanel(p.atlas, image, sc.w, sc.h); });
+            pane.ready = fill(sc, [&](uint64_t image) {
+                backend.copyPanel(p.atlas, image, sc.w, sc.h);
+                backend.generateMips(image);
+            });
+            keepContentStill(p.name, pane.rect, p.rect);
             pane.rect = p.rect;
             pane.atlas = p.atlas;
             pane.lastSeen = frameCount;
             if (headValid && states.find(p.name) == states.end()) states[p.name] = defaultState(p);
         }
+    }
+
+    // A menu's rectangle grows and shrinks with what it shows (a tooltip under the top bar).
+    // The quad is centred on the rectangle, so the menu itself jumped by half the growth: move
+    // the quad by the centre's shift instead, so what was on show stays where it was.
+    void keepContentStill(const std::string& name, const Rect& was, const Rect& now) {
+        if (was.empty() || (was.x == now.x && was.y == now.y && was.w == now.w && was.h == now.h)) return;
+        auto it = states.find(name);
+        if (it == states.end()) return;
+        PaneState& s = it->second;
+        float k = metresPerPixel() * s.scale;
+        float dx = ((now.x + now.w * 0.5f) - (was.x + was.w * 0.5f)) * k;
+        float dy = -((now.y + now.h * 0.5f) - (was.y + was.h * 0.5f)) * k;  // window rows run down
+        if (s.hand >= 0) {
+            s.world.position = xr(add(of(s.world.position), rotate(s.world.orientation, {dx, dy, 0})));
+            return;
+        }
+        XrPosef pose = localPose(s);
+        pose.position = xr(add(of(pose.position), rotate(pose.orientation, {dx, dy, 0})));
+        if (s.view) setViewFrom(s, of(compose(inverse(head), pose).position));
+        else s.world.position = pose.position;
+        statesDirty = true;
     }
 
     void forgetOldPanes() {
@@ -684,10 +733,10 @@ struct XrHelper::Impl {
         if (!profilesLogged) logProfiles();
         profilesLogged = true;
         fprintf(stderr,
-                "[helper] %.0f headset fps, %d missed, slowest pass %.1f ms, %.0f game fps, %.0f requests/s, pose age %.1f frames, grab %.1f ms, upload %.1f ms, %zu menus%s\n",
+                "[helper] %.0f headset fps, %d missed, slowest pass %.1f ms, %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, %zu menus%s%s\n",
                 xrFrames / seconds, missedFrames, slowestMs, gameFrames / seconds, double(requests - lastRequests) / seconds,
-                gameFrames ? ageFrames / gameFrames : 0.0, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
-                shownPanes.size(), arrange ? ", arranging" : "");
+                gameFrames ? ageFrames / gameFrames : 0.0, lastExtraMs, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
+                shownPanes.size(), arrange ? ", arranging" : "", backend.captureStats().c_str());
         statsStart = Clock::now();
         xrFrames = gameFrames = missedFrames = 0;
         slowestMs = 0;
@@ -708,9 +757,33 @@ struct XrHelper::Impl {
                                                      {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         std::vector<XrCompositionLayerQuad> quads;
-        quads.reserve(panes.size() + 3);
+        quads.reserve(panes.size() + 5);  // layers point into it: it must never reallocate
 
-        if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
+        if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released && opt.eyeQuads) {
+            // Each eye's picture on a quad kEyeQuadDistance metres out, filling exactly the
+            // frustum it was rendered with. Unchanged head: the same image as a projection
+            // layer. Turned head: the runtime draws the quad where it is in the room, which is
+            // rotational reprojection done by the compositor's own layer placement, every frame.
+            // At the depth of what the eyes mostly show (the mod's focus), so head movement
+            // between render and display shifts that content correctly, not only rotation.
+            const float dist = opt.eyeQuadsAtFocus && shownFocus > 0 ? clampf(shownFocus, 0.3f, kEyeQuadDistance) : kEyeQuadDistance;
+            for (int e = 0; e < 2; e++) {
+                const EyeView& v = shown.eye[e];
+                XrQuaternionf ori{v.ori[0], v.ori[1], v.ori[2], v.ori[3]};
+                float l = std::tan(v.fov[0]), r = std::tan(v.fov[1]), u = std::tan(v.fov[2]), d = std::tan(v.fov[3]);
+                V3 centre{dist * (l + r) / 2, dist * (u + d) / 2, -dist};
+                XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = local;
+                q.eyeVisibility = e == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
+                q.subImage.swapchain = eyes[e].handle;
+                q.subImage.imageRect = {{0, 0}, {eyes[e].w, eyes[e].h}};
+                q.pose.orientation = ori;
+                q.pose.position = xr(add(V3{v.pos[0], v.pos[1], v.pos[2]}, rotate(ori, centre)));
+                q.size = {dist * (r - l), dist * (u - d)};
+                quads.push_back(q);
+                layers.push_back((XrCompositionLayerBaseHeader*)&quads.back());
+            }
+        } else if (frame.shouldRender && eyesReady && eyes[0].released && eyes[1].released) {
             for (int e = 0; e < 2; e++) {
                 const EyeView& v = shown.eye[e];
                 views[e].pose.position = {v.pos[0], v.pos[1], v.pos[2]};
@@ -785,7 +858,7 @@ struct XrHelper::Impl {
     void frame(HttpServer& http, const XrFrameState& frame, const PoseRecord& record, bool tracking, XrTime eyeTime) {
         frameCount++;
         locateHead(frame.predictedDisplayTime);
-        if (frame.shouldRender) uploadPending();
+        // (New eyes and menus were taken before xrWaitFrame: see run().)
         forgetOldPanes();
 
         Layout latest = http.layout();
@@ -948,12 +1021,36 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
     m.backend.startCapture(http, m.opt.windowMatch, m.opt.menus);
     if (m.haveRenderModels) http.setModelSource([&m](int hand) { return m.renderModels.asset(hand); });
 
-    while (!quit && !m.exitRequested) {
+    // Leaving (the game quit, or a signal): ask the runtime to end the session and keep the
+    // frame loop going until it reaches STOPPING and xrEndSession is called. Destroying a
+    // running session outright crashed Steam's web helper, which draws SteamVR's library,
+    // every time Besiege quit.
+    bool askedToExit = false;
+    auto askedAt = Clock::now();
+    while (!m.exitRequested) {
+        if (quit) {
+            if (!m.sessionRunning) break;
+            if (!askedToExit) {
+                askedToExit = true;
+                askedAt = Clock::now();
+                if (XR_FAILED(xrRequestExitSession(m.session))) break;
+                fprintf(stderr, "[helper] ending the headset session\n");
+            } else if (Clock::now() - askedAt > std::chrono::seconds(2)) {
+                fprintf(stderr, "[helper] the runtime did not end the session in 2 s\n");
+                break;
+            }
+        }
         m.pollEvents();
         if (!m.sessionRunning) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+
+        // Copy whatever the game sent since last frame before waiting for the runtime, not
+        // after: everything between xrWaitFrame and xrEndFrame delays the submit, and a frame
+        // submitted late is shown a refresh later but placed for the planned moment, so the
+        // eye quads wobbled on fast head turns. Swapchain work may happen outside a frame.
+        m.uploadPending(!http.freezeEyes);
 
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frame{XR_TYPE_FRAME_STATE};
@@ -971,7 +1068,14 @@ void XrHelper::run(HttpServer& http, const std::atomic<bool>& quit) {
 
         // The game shows this pose roughly one of its frames from now; the
         // stamped pose is what gets submitted, and reprojection covers the rest.
-        XrTime extra = m.opt.latencyMs >= 0 ? XrTime(m.opt.latencyMs) * 1000000 : frame.predictedDisplayPeriod;
+        // Predicted for when the picture will be in the headset, not the next display: eyes
+        // reach it some frames after the pose is taken (game render, window, capture), and a
+        // pose that old shows as lag wherever the runtime does not reproject it. Clamped: a
+        // longer guess overshoots when the head stops.
+        XrTime extra = m.opt.latencyMs >= 0    ? XrTime(m.opt.latencyMs) * 1000000
+                       : m.opt.latencyMs == -2 ? XrTime(std::min(std::max(m.seenAge, 1.0), 8.0) * double(frame.predictedDisplayPeriod))
+                                               : frame.predictedDisplayPeriod;
+        m.lastExtraMs = double(extra) / 1e6;
         PoseRecord record;
         record.id = ++m.nextId;
         bool tracking = m.locate(frame.predictedDisplayTime + extra, record);

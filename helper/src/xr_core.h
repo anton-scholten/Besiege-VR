@@ -14,7 +14,7 @@
 namespace bvr {
 
 struct XrOptions {
-    int latencyMs = -1;          // extra prediction for the game's pose; -1 = one display period
+    int latencyMs = -1;          // how far ahead the game's pose is predicted; -1 = one display period, -2 = as far as measured
     float panelDistance = 1.1f;  // metres in front of the LOCAL origin
     float panelDrop = 0.35f;     // metres below it
     float panelWidth = 1.0f;     // metres
@@ -25,6 +25,13 @@ struct XrOptions {
     bool menus = true;           // capture menu tiles (off: eyes only, for measuring)
     bool runtimeModels = true;   // ask the runtime for its controller models (XR_EXT_render_model)
     bool verbose = false;
+    // Eyes as one far quad layer per eye, placed in the room where that eye's view was when
+    // drawn, so the runtime holds them still as the head turns. Off: a projection layer,
+    // which SteamVR on Linux/NVIDIA shows at the head instead of reprojecting.
+    bool eyeQuads = true;
+    // Eye quads at the mod's focus depth instead of far away: corrects head movement for
+    // near content, but SteamVR then drew them over nearer menus (flicker as the head moved).
+    bool eyeQuadsAtFocus = false;
 };
 
 class XrHelper {

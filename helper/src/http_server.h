@@ -38,6 +38,11 @@ public:
     Layout layout();
     std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call
     uint64_t requestCount();
+
+    // Testing reprojection: GET /debug/freeze toggles this; while set, the helper keeps
+    // submitting the last eyes with the pose they were rendered at. A runtime that
+    // reprojects keeps them fixed in the room as the head turns; one that does not, on the face.
+    std::atomic<bool> freezeEyes{false};
     double secondsSinceRequest();
 
 private:

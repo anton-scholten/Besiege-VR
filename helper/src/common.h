@@ -50,6 +50,7 @@ struct Layout {
     std::vector<Pane> panes;  // in drawing order, last on top
     bool arrange = false;     // arrange mode: menus are being moved, not used
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
+    float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
 
     bool valid() const { return winW > 0 && winH > 0 && !left.empty() && !right.empty() && cell > 0 && bits == 64; }
     Rect stamp() const { return Rect{stampX, stampY, cell * bits, cell}; }

@@ -11,6 +11,7 @@ namespace BesiegeVR
         public Rect Rect;        // window pixels, top-left origin, at the game's full size
         public bool ViewPinned;  // default pin: bars along the screen's top or bottom edge
         public Rect Atlas;       // its tile in the window (VrAtlas); empty when it did not fit
+        public Transform Root;   // a Besiege mesh menu: its hierarchy, drawn on its own (VrRig.RenderUi)
     }
 
     /// <summary>
@@ -62,7 +63,7 @@ namespace BesiegeVR
                 foreach (Transform child in hud.transform)
                 {
                     Rect r;
-                    if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add(child.name, r, clip);
+                    if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
                 }
             }
 
@@ -75,7 +76,7 @@ namespace BesiegeVR
                     {
                         if (System.Array.IndexOf(TitleHudSkip, child.name) >= 0) continue;
                         Rect r;
-                        if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add("Title_" + child.name, r, clip);
+                        if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add("Title_" + child.name, r, clip, child);
                     }
                 }
             }
@@ -94,7 +95,7 @@ namespace BesiegeVR
             {
                 GameObject g = rootMenus[i];
                 Rect r;
-                if (g != null && g.activeInHierarchy && MeshRect(g.transform, clip, out r)) Add(RootMenus[i], r, clip);
+                if (g != null && g.activeInHierarchy && MeshRect(g.transform, clip, out r)) Add(RootMenus[i], r, clip, g.transform);
             }
 
             Rect mapper;
@@ -233,7 +234,7 @@ namespace BesiegeVR
             return best;
         }
 
-        static void Add(string name, Rect r, Rect clip)
+        static void Add(string name, Rect r, Rect clip, Transform root = null)
         {
             float xMin = Mathf.Max(r.xMin, clip.xMin), yMin = Mathf.Max(r.yMin, clip.yMin);
             float xMax = Mathf.Min(r.xMax, clip.xMax), yMax = Mathf.Min(r.yMax, clip.yMax);
@@ -250,9 +251,11 @@ namespace BesiegeVR
             VrPane pane = new VrPane();
             pane.Name = unique;
             pane.Rect = new Rect(Mathf.Floor(xMin), Mathf.Floor(yMin), Mathf.Ceil(xMax - xMin), Mathf.Ceil(yMax - yMin));
-            float h = yMax - yMin;
-            pane.ViewPinned = name != "GameView" && xMax - xMin > clip.width * 0.6f && h < clip.height * 0.25f
-                              && (yMin <= clip.yMin + clip.height * 0.1f || yMax >= clip.yMax - clip.height * 0.1f);
+            // Every menu starts pinned in space, the toolbars too: fixed in the room they stay put
+            // as the head moves, which was easier to use than bars following the view. Alt+P
+            // still pins one to the view.
+            pane.ViewPinned = false;
+            pane.Root = root;
             panes.Add(pane);
         }
 

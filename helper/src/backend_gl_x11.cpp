@@ -120,6 +120,9 @@ struct GlX11Backend::Impl {
     Captured workEyes, workPanel;      // frame loop only
     double grabTotal = 0;              // guarded by mutex
     int grabCount = 0;                 // guarded by mutex
+    int eyesCaptured = 0, eyesReplaced = 0;  // guarded by mutex: for captureStats
+    double menuGrabTotal = 0;          // guarded by mutex
+    int menuGrabs = 0;                 // guarded by mutex
     PixelBuffer buffers[2][kBuffers];  // [eyes, menus]
     size_t bytesWanted[2] = {0, 0};    // guarded by mutex: what the capture needs, per pool
 
@@ -152,6 +155,8 @@ struct GlX11Backend::Impl {
     void captureLoop(HttpServer* http, std::string match) {
         Clock::time_point lastAttach = Clock::now() - std::chrono::seconds(10);
         Clock::time_point lastPanel = Clock::now();
+        std::string lastPacking;  // the menus' packing in the window at the last poll
+        Clock::time_point packingSince = Clock::now();  // when it last changed
         std::vector<uint8_t> eyesBuffer;
         std::vector<Tile> tiles;
         uint32_t lastId = 0;
@@ -192,6 +197,8 @@ struct GlX11Backend::Impl {
                     else
                         eyesBuffer.assign(pixels, pixels + bytes);
                     std::lock_guard<std::mutex> lock(mutex);
+                    if (sharedEyes.fresh) eyesReplaced++;  // the frame loop never took the previous one
+                    eyesCaptured++;
                     if (sharedEyes.fresh && sharedEyes.buffer >= 0) buffers[kEyePool][sharedEyes.buffer].state = kFree;  // never taken
                     if (buffer >= 0) buffers[kEyePool][buffer].state = kFilled;
                     else sharedEyes.pixels.swap(eyesBuffer);
@@ -208,7 +215,27 @@ struct GlX11Backend::Impl {
                 }
             }
 
-            if (menus && !layout.panel.empty() && secondsSince(lastPanel) > 0.033) {
+            // Menus straight after a new eye frame, when the next is still most of a game frame
+            // away. On their own timer the 5 ms menu grab held up an eye frame now and then, which
+            // then arrived bunched with the next and one of the two was never shown (about 10 of
+            // 85 a second). Without eye frames (paused, loading) they are still taken, less often.
+            const double sincePanel = secondsSince(lastPanel);
+            // The mod repacks menus in the window when one appears or the scale changes, and the
+            // window shows the new packing a frame or two after the layout says so. Cutting tiles
+            // by the new layout from the old picture showed pieces of other menus (the block bar
+            // inside the level editor's window while it was dragged): wait until the packing has
+            // stayed the same for 50 ms, a few game frames.
+            std::string packing;
+            for (const Pane& p : layout.panes)
+                packing += p.name + ':' + std::to_string(p.atlas.x) + ',' + std::to_string(p.atlas.y) + ',' +
+                           std::to_string(p.atlas.w) + ',' + std::to_string(p.atlas.h) + ';';
+            if (packing != lastPacking) {
+                lastPacking = packing;
+                packingSince = Clock::now();
+            }
+            const bool settled = secondsSince(packingSince) > 0.05;
+            if (menus && settled && !layout.panel.empty() && ((gotEyes && sincePanel > 0.033) || sincePanel > 0.2)) {
+                auto menuStart = Clock::now();
                 const Rect& a = layout.panel;
                 const int panelStride = a.w * 4;
                 int buffer = claimBuffer(kMenuPool, size_t(panelStride) * size_t(a.h));
@@ -251,6 +278,8 @@ struct GlX11Backend::Impl {
                 sharedPanel.layout = layout;
                 sharedPanel.fresh = true;
                 lastPanel = Clock::now();
+                menuGrabTotal += msSince(menuStart);
+                menuGrabs++;
             }
 
             if (!gotEyes) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -525,6 +554,12 @@ void GlX11Backend::copyPanel(const Rect& rect, uint64_t image, int imageW, int i
     impl_->blit(1, rect, GLuint(image), imageW, imageH);
 }
 
+void GlX11Backend::generateMips(uint64_t image) {
+    glBindTexture(GL_TEXTURE_2D, GLuint(image));
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 bool GlX11Backend::fillsWholeImage() const { return true; }
 
 void GlX11Backend::paintCursor(uint64_t image, int size) {
@@ -555,6 +590,16 @@ void GlX11Backend::paintColor(uint64_t image, int, uint8_t r, uint8_t g, uint8_t
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
+}
+
+std::string GlX11Backend::captureStats() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    char text[160];
+    snprintf(text, sizeof text, ", captured %d (%d replaced unshown), menu grab %.1f ms", impl_->eyesCaptured,
+             impl_->eyesReplaced, impl_->menuGrabs ? impl_->menuGrabTotal / impl_->menuGrabs : 0.0);
+    impl_->eyesCaptured = impl_->eyesReplaced = impl_->menuGrabs = 0;
+    impl_->menuGrabTotal = 0;
+    return text;
 }
 
 double GlX11Backend::grabMs() {

@@ -13,10 +13,21 @@ namespace BesiegeVR
     /// window can take the column while wide bars still get the whole width underneath it.
     /// Tallest first, each into the free rectangle it fits most snugly, and every free
     /// rectangle it touches split around it.
+    ///
+    /// Sticky: menus change size all the time (a list grows, a popup rises over the block bar),
+    /// and packing afresh every frame moved them between the column and the strip from one frame
+    /// to the next. Each repack is a window the helper has to wait out and a resize in the
+    /// headset. So a menu keeps last frame's tile while it still fits there, tiles grow in steps,
+    /// and the shrink factor only changes when the menus no longer fit or clearly could be larger.
     /// </summary>
     public static class VrAtlas
     {
         const float Gap = 4f;
+        const float Step = 64f;        // tiles grow in these steps, so small size changes keep them
+        const float Grow = 1.15f;      // try a larger shrink factor only if this much larger fits
+
+        static readonly Dictionary<string, Rect> kept = new Dictionary<string, Rect>();     // last tiles
+        static readonly Dictionary<string, Rect> placed = new Dictionary<string, Rect>();   // this pass
 
         static readonly List<VrPane> order = new List<VrPane>();
         static readonly List<Rect> free = new List<Rect>();
@@ -36,8 +47,14 @@ namespace BesiegeVR
             column = layout.FreeColumn;
             strip = layout.FreeStrip;
 
-            float scale = 1f;
-            if (!Place(1f, false))
+            // Keep the last factor while it works and a clearly larger one does not.
+            float last = Scale > 0f ? Scale : 1f;
+            float scale;
+            if (Place(last, false))
+                scale = last < 1f && Place(Mathf.Min(1f, last * Grow), false) ? Mathf.Min(1f, last * Grow) : last;
+            else if (Place(1f, false))
+                scale = 1f;
+            else
             {
                 float lo = 0.05f, hi = 1f;
                 for (int i = 0; i < 12; i++)
@@ -48,8 +65,15 @@ namespace BesiegeVR
                 }
                 scale = lo;
             }
+            if (Mathf.Abs(scale - last) > 1e-4f) kept.Clear();   // a new factor: every tile changes size anyway
             Place(scale, true);
             Scale = scale;
+            kept.Clear();
+            foreach (VrPane p in order)
+            {
+                Rect r;
+                if (placed.TryGetValue(p.Name, out r)) kept[p.Name] = r;
+            }
         }
 
         static int TallerFirst(VrPane a, VrPane b)
@@ -58,15 +82,36 @@ namespace BesiegeVR
             return c != 0 ? c : string.CompareOrdinal(a.Name, b.Name);
         }
 
+        static float Stepped(float v)
+        {
+            return Mathf.Ceil(v / Step) * Step;
+        }
+
         static bool Place(float scale, bool assign)
         {
             free.Clear();
+            placed.Clear();
             if (column.width > 0f && column.height > 0f) free.Add(column);
             if (strip.width > 0f && strip.height > 0f) free.Add(strip);
             bool all = true;
+
+            // Menus that still fit their last tile stay in it.
             foreach (VrPane p in order)
             {
-                float w = Mathf.Ceil(p.Rect.width * scale) + Gap, h = Mathf.Ceil(p.Rect.height * scale) + Gap;
+                Rect last;
+                if (!kept.TryGetValue(p.Name, out last)) continue;
+                float cw = Mathf.Ceil(p.Rect.width * scale), ch = Mathf.Ceil(p.Rect.height * scale);
+                if (cw + Gap > last.width || ch + Gap > last.height || !InsideAnyFree(last)) continue;
+                placed[p.Name] = last;
+                if (assign) p.Atlas = new Rect(last.x, last.y, cw, ch);
+                Split(last);
+            }
+
+            foreach (VrPane p in order)
+            {
+                if (placed.ContainsKey(p.Name)) continue;
+                float cw = Mathf.Ceil(p.Rect.width * scale), ch = Mathf.Ceil(p.Rect.height * scale);
+                float w = Stepped(cw + Gap), h = Stepped(ch + Gap);
                 int best = -1;
                 float bestShort = float.MaxValue, bestLong = float.MaxValue;
                 for (int i = 0; i < free.Count; i++)
@@ -84,11 +129,20 @@ namespace BesiegeVR
                 }
                 if (best < 0)
                 {
-                    all = false;
-                    continue;
+                    // A stepped tile can miss where the exact size fits: try that before giving up.
+                    w = cw + Gap;
+                    h = ch + Gap;
+                    for (int i = 0; i < free.Count && best < 0; i++)
+                        if (w <= free[i].width && h <= free[i].height) best = i;
+                    if (best < 0)
+                    {
+                        all = false;
+                        continue;
+                    }
                 }
                 Rect used = new Rect(free[best].x, free[best].y, w, h);
-                if (assign) p.Atlas = new Rect(used.x, used.y, w - Gap, h - Gap);
+                placed[p.Name] = used;
+                if (assign) p.Atlas = new Rect(used.x, used.y, cw, ch);
                 Split(used);
             }
             return all;
@@ -115,6 +169,13 @@ namespace BesiegeVR
                     break;
                 }
             }
+        }
+
+        static bool InsideAnyFree(Rect r)
+        {
+            foreach (Rect f in free)
+                if (Inside(r, f)) return true;
+            return false;
         }
 
         static bool Inside(Rect inner, Rect outer)

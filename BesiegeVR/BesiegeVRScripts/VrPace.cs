@@ -9,15 +9,19 @@ namespace BesiegeVR
     /// Every game frame is a new pair of eyes. Faster than the headset is wasted GPU time the
     /// runtime's compositor needs (SteamVR on Linux with NVIDIA has no async reprojection, so a
     /// busy GPU drops headset frames); a little slower than the headset is worse, an uneven
-    /// cadence (81 fps on 90 Hz repeats a frame every ninth) that judders. So: the headset's
-    /// rate when the game keeps up, half of it -- every frame shown exactly twice, head turns
-    /// still smooth through reprojection -- when it does not. `auto` measures and decides, and
-    /// tries the full rate again in each new scene.
+    /// cadence that judders, though the helper's reprojection hides most of that. So: the
+    /// headset's rate, or half of it -- every frame shown exactly twice -- when the game manages
+    /// less than KeepUp of it. `auto` measures and decides, and tries the full rate again in
+    /// each new scene. Measured: level editor 77 fps uncapped; halved to 45 it doubled the
+    /// picture's age (6 headset frames against 3) and its frames showed double.
     /// </summary>
     public class VrPace
     {
         const float Window = 5f;         // seconds measured before deciding
-        const float KeepUp = 0.9f;       // share of the full rate that counts as keeping up
+        // Share of the full rate that counts as keeping up. Low: the helper reprojects the eyes
+        // every headset frame, so an uneven 77 fps on 90 Hz is smoother, and half as late, as an
+        // even 45. Halving is for a game that really cannot keep up.
+        const float KeepUp = 0.6f;
         const float Hitch = 0.25f;       // a frame this long is a load or a stall, not the pace
 
         bool applied;

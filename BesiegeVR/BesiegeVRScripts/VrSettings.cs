@@ -81,6 +81,9 @@ namespace BesiegeVR
         /// </summary>
         public static string FrameRate = "auto";
 
+        /// <summary>Draw each Besiege menu on its own, so overlapping menus do not show in each other's panels.</summary>
+        public static bool MenusApart = true;
+
         public static void Load()
         {
             try
@@ -123,6 +126,7 @@ namespace BesiegeVR
             Line(sb, "menuSize", F(MenuSize));
             Line(sb, "menuDistance", F(MenuDistance));
             Line(sb, "frameRate", FrameRate);
+            Line(sb, "menusApart", MenusApart ? "true" : "false");
             try
             {
                 Modding.ModIO.WriteAllText(FileName, sb.ToString(), true);
@@ -158,6 +162,7 @@ namespace BesiegeVR
                 case "menuSize": MenuSize = Parse(value, MenuSize); break;
                 case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
+                case "menusApart": MenusApart = value == "true"; break;
             }
         }
 

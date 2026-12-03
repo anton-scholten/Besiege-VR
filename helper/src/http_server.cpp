@@ -126,6 +126,8 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
             e.kind = PaneEvent::TogglePin;
             e.name = v;
             events.push_back(e);
+        } else if (k == "f") {
+            l.focus = float(atof(v.c_str()));
         } else if (k == "z" && v == "1") {
             PaneEvent e;
             e.kind = PaneEvent::Reset;
@@ -375,6 +377,17 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
         }
         const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
         return sendAll(fd, busy, strlen(busy)) && !closeAfter;
+    }
+
+    if (path == "/debug/freeze") {
+        bool now = !freezeEyes.load();
+        freezeEyes = now;
+        fprintf(stderr, "[helper] eyes %s\n", now ? "frozen (reprojection test)" : "live again");
+        std::string text = now ? "frozen\n" : "live\n";
+        char head[160];
+        int n = snprintf(head, sizeof head, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %u\r\n\r\n",
+                         unsigned(text.size()));
+        return sendAll(fd, head, size_t(n)) && sendAll(fd, text.data(), text.size()) && !closeAfter;
     }
 
     if (path == "/model") {

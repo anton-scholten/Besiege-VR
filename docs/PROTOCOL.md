@@ -30,6 +30,7 @@ Optional parameters, all about Besiege's menus:
 | --- | --- | --- |
 | `m` | `x,y` | The window pixel the mod's picking cameras aim through; the helper parks the mouse there to point into the world. |
 | `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window beside and below the eyes at up to full size — what to capture. Names are `[A-Za-z0-9_]`, stable across frames. (Protocol v1 sent only the first five; the tile was the same rectangle.) |
+| `f` | metres | Optional. How far away what the eyes mostly show is (title planets, table, orbit target). The helper places the eye images at that depth so they stay put as the head moves; without it, 50 m. |
 | `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
 | `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
 | `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |

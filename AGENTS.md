@@ -101,12 +101,24 @@ for end of frame, when every game camera has its final transform.
 main camera. Each is posed, rendered into the eye texture and restored within the same
 end of frame, local poses restored so parented cameras come back right.
 
+**Eye renders set fieldOfView and aspect as well as the projection.** The level's image
+effects (VolumetricFog, ColorfulFog, planar water reflections) rebuild world positions from
+those two properties, not the matrix; left at the game's 45 degrees under a 100-degree eye,
+fog sat as a band that slid against head turns and hid the mountains when looking down.
+
 **Follow mode keeps only the camera's heading.** Pitch and roll come from the head;
 inheriting the game camera's pitch tilts the horizon, which makes people sick.
 
-**The runtime's reprojection does the latency work.** The helper predicts one display
-period ahead, the mod renders that pose, the helper submits the image with the pose it
-was rendered at. Nothing else tries to be clever about timing.
+**The eyes are quads, because SteamVR here does not reproject.** A picture reaches the
+headset about 6 display periods after its pose is taken (64 ms at 90 Hz, game at 45 fps).
+SteamVR on NVIDIA/Linux shows a projection layer at the head regardless of the pose it was
+submitted with (frozen eyes moved with the head: `GET /debug/freeze`), and predicting the pose
+further ahead (`--latency-ms -2`) did not help. So each eye is a quad layer, visible to that
+eye only, filling the frustum it was rendered with, 50 m out. The runtime places quads by the
+current head pose every frame, which is reprojection (rotation only). At the depth the mod
+reports as its focus (`f=`, `--eyes-at-focus`) near content would also follow head movement,
+but the menus then flickered behind the eye quads as the head moved. `--projection-eyes` brings the projection layer back for
+runtimes that do reproject it.
 
 **UnityWebRequest, not anything else, carries the pose.** It is the one network API
 the blacklist allows; one request in flight at a time keeps pace with the frame rate.
@@ -163,6 +175,11 @@ the whole window as viewport (legacy mouse events skip render-texture cameras) b
 nothing for that render (`QuietPreCull`); at end of frame they render again into a
 window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
 finds beside and below the eyes (MaxRects over two overlapping free rectangles).
+Each Besiege mesh menu is then drawn again with the other menus' renderers switched off and
+its rectangle copied over (`RenderMenusApart`, `vr menusapart off`): menus overlap on a
+monitor (the block bar's popup over the level editor's window), and in VR that showed as
+pieces of one menu inside another's panel. The composite crops by the menu rectangles from
+the render, not the frame it paints in.
 Measured costs and the dead ends (texture-from-pixmap, shared upload context) are in
 [docs/MODDING-NOTES.md](docs/MODDING-NOTES.md); do not try them again without a new reason.
 
@@ -219,8 +236,9 @@ the planets.
 
 **The game is held to the headset's frame rate** (`VrPace`). Faster wastes GPU the runtime's
 compositor needs (no async reprojection on SteamVR with NVIDIA on Linux); a little slower is
-an uneven cadence that judders. Below 90 % of the rate for 5 s, it drops to exactly half, and
-tries full again in each new scene. vsync and the game's own cap are put back when VR stops.
+an uneven cadence, which the eye quads' reprojection mostly hides. Below 60 % of the rate for
+5 s it drops to exactly half; at 90 % it halved the level editor's 77 fps to 45, which doubled
+latency and showed double images. It tries full again in each new scene. vsync and the game's own cap are put back when VR stops.
 
 **Menus dock to controllers.** A fourth placement beside space and view: `PaneState.hand`,
 `world` then relative to that controller's aim pose. Let go of a menu within 25 cm of the
