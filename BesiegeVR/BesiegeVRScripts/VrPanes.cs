@@ -75,7 +75,7 @@ namespace BesiegeVR
                 foreach (Transform child in hud.transform)
                 {
                     if (!child.gameObject.activeInHierarchy) continue;
-                    if (VrSettings.Buttons && IsButtonMenu(child.name))
+                    if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(child.name)) && IsButtonMenu(child.name))
                     {
                         AddButtons(child, clip);
                         continue;
@@ -161,6 +161,15 @@ namespace BesiegeVR
                 box.Merge(one);
             }
             return box.ToRect(out rect);
+        }
+
+        // A toolbar the fan arranges in the game (VrFanUi) goes to the helper whole: one menu,
+        // already laid out, not a group of buttons to lay out again.
+        static bool IsFanMenu(string name)
+        {
+            foreach (string m in VrSettings.FanMenus.Split(','))
+                if (m.Trim() == name) return true;
+            return false;
         }
 
         static bool IsButtonMenu(string name)

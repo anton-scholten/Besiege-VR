@@ -46,6 +46,7 @@ BesiegeVR/                    the folder Besiege loads (Workshop upload)
     VrPanes.cs                finds Besiege's menus on screen, one rectangle each
     VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
     VrPace.cs                 holds the game to the headset's frame rate (or half)
+    VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
 helper/                       C++17 OpenXR app
   src/main.cpp                options, picks the platform backend; --no-xr synthetic mode (Linux);
                               beside a game it started: VR while SteamVR runs
@@ -256,6 +257,14 @@ on half-circles with a see-through background (cylinder layers looked like a bra
 code is kept, switched off), because runtimes cap layers per frame
 (`maxLayerCount`, logged; lowest-ranked layers are dropped past it). Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
+
+**The toolbars are fanned in the game** (`VrFanUi`, on by default, `vr fan off`). Besiege's own
+`TopBar` and `BottomBar` buttons are moved and turned onto arcs every frame, on rounded tiles;
+the helper gets each bar as one ordinary menu and docks it to a controller (top bar left, block
+bar right), so the button groups below are off while the fan is on. What the game places late
+(tooltips, drop-downs, the skin picker, the info panel) is moved only for drawing, some of it
+between `Camera.onPreRender` and `onPostRender`, with colliders left where it was drawn; never
+switch a renderer off in that window (it crashed the player). Details: [docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every

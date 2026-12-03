@@ -869,7 +869,14 @@ struct XrHelper::Impl {
             pane.rect = p.rect;
             pane.atlas = p.atlas;
             pane.lastSeen = frameCount;
-            if (headValid && states.find(p.name) == states.end()) states[p.name] = defaultState(p);
+            if (headValid && states.find(p.name) == states.end()) {
+                PaneState s = defaultState(p);
+                // The toolbars, fanned in the game (VrFanUi), stand on the controllers: the
+                // tools on the left, the blocks on the right.
+                if (p.name == "TopBar") dock(s, 0, pane);
+                else if (p.name == "BottomBar") dock(s, 1, pane);
+                states[p.name] = s;
+            }
         }
     }
 

@@ -85,7 +85,7 @@ namespace BesiegeVR
         public static bool MenusApart = true;
 
         /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi); works without VR too.</summary>
-        public static bool FanUi = false;
+        public static bool FanUi = true;
         public static string FanMenus = "TopBar";
 
         /// <summary>

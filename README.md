@@ -101,8 +101,9 @@ arrange mode, where the game ignores clicks:
 | | Hold the bar, thumbstick up/down / left/right | Fan wider or narrower / buttons bigger or smaller |
 | | A or X on the bar | Toolbar as a fan ↔ flat rows |
 
-The top bar's tools start as a fan standing on your left controller, the block bar as a fan
-in front of you at waist height. `vr buttons off` brings back whole menus.
+The toolbars are laid out as fans in the game itself, on screen as in the headset: the top
+bar stands on your left controller, the block bar on your right (`Alt+O` puts them back there).
+`vr fan off` brings back Besiege's flat bars.
 
 ## If something is wrong
 
