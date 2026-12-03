@@ -94,6 +94,13 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                 size_t next = item.find(',', at + 1);
                 p.group = item.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
                 if (next != std::string::npos) p.order = atoi(item.c_str() + next + 1);
+                // Then ",lift,parent": drawn a little in front of that menu (VrFanUi.Raised).
+                size_t liftAt = next == std::string::npos ? std::string::npos : item.find(',', next + 1);
+                if (liftAt != std::string::npos) {
+                    p.lift = atoi(item.c_str() + liftAt + 1);
+                    size_t parentAt = item.find(',', liftAt + 1);
+                    if (parentAt != std::string::npos) p.parent = item.substr(parentAt + 1);
+                }
             }
         }
         panes.push_back(p);

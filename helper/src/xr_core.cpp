@@ -869,6 +869,7 @@ struct XrHelper::Impl {
             pane.rect = p.rect;
             pane.atlas = p.atlas;
             pane.lastSeen = frameCount;
+            if (p.lift > 0) continue;  // raised: placed by its parent menu, nothing of its own to keep
             if (headValid && states.find(p.name) == states.end()) {
                 PaneState s = defaultState(p);
                 // The toolbars, fanned in the game (VrFanUi), stand on the controllers: the
@@ -997,6 +998,28 @@ struct XrHelper::Impl {
         float mpp = metresPerPixel();
         for (const Pane& p : shownPanes) {
             auto l = live.find(p.name);
+            if (p.lift > 0) {
+                // In front of its parent menu, by the same offset as on screen, a little off its
+                // surface towards the viewer: a hovered button 1.5 cm, a popup or tip 3 cm.
+                if (l == live.end() || !l->second.ready || !l->second.swapchain.released) continue;
+                const PaneTarget* parent = nullptr;
+                for (const PaneTarget& o : out)
+                    if (o.name == p.parent && !o.raised) parent = &o;
+                if (!parent || parent->rect.w <= 0 || parent->rect.h <= 0) continue;
+                float k = parent->width / float(parent->rect.w);
+                const Rect& r = l->second.rect;
+                float lx = ((r.x + r.w * 0.5f) - (parent->rect.x + parent->rect.w * 0.5f)) * k;
+                float ly = -((r.y + r.h * 0.5f) - (parent->rect.y + parent->rect.h * 0.5f)) * k;
+                PaneTarget t;
+                t.name = p.name;
+                t.raised = true;
+                t.pose = paneSurfacePose(*parent, lx, ly, p.lift >= 2 ? 0.03f : 0.015f);
+                t.width = r.w * k;
+                t.height = r.h * k;
+                t.rect = r;
+                out.push_back(t);
+                continue;
+            }
             auto s = states.find(p.name);
             if (l == live.end() || !l->second.ready || !l->second.swapchain.released || s == states.end()) continue;
             if (s->second.hand >= 0 && !handValid[s->second.hand]) continue;  // that controller is not tracked
@@ -1169,6 +1192,22 @@ struct XrHelper::Impl {
             for (int pass = 0; pass < 2; pass++) {
                 for (const PaneTarget& t : panes) {
                     if (t.handle) continue;
+                    if (t.raised) {  // over its parent, after both passes
+                        if (pass == 0) continue;
+                        const PaneLive& pane = live.at(t.name);
+                        XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                        q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                        q.subImage.swapchain = pane.swapchain.handle;
+                        q.subImage.imageRect = backend.fillsWholeImage()
+                                                   ? XrRect2Di{{0, 0}, {pane.swapchain.w, pane.swapchain.h}}
+                                                   : XrRect2Di{{0, 0}, {pane.atlas.w, pane.atlas.h}};
+                        q.space = local;
+                        q.pose = t.pose;
+                        q.size = {t.width, t.height};
+                        addQuad(q, kRankPane, pane.lastSeen);
+                        continue;
+                    }
                     if (!t.slots.empty()) {  // a group of buttons: one layer
                         if (pass == 1) continue;
                         const GroupLive& gl = groups.at(t.name);

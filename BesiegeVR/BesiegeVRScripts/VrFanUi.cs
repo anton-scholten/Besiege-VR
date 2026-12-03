@@ -1090,6 +1090,18 @@ namespace BesiegeVR
                 // In front of the buttons its panel opens over, and its colliders too.
                 m.T.position -= camera.transform.forward * Lift;
             }
+            // Where these were drawn, for raising them in VR (they are back in the game's place
+            // by the time the raised pictures are measured).
+            if (drawnRectsFrame != Time.frameCount)
+            {
+                drawnRectsFrame = Time.frameCount;
+                drawnRects.Clear();
+                foreach (Transform t in blockTips) NoteDrawn(t);
+                foreach (Moved m in turnedAtDraw)
+                    foreach (Transform f in m.T)
+                        if (IsFoldOut(f)) NoteDrawn(f);
+                foreach (RowAlign ra in rowAligns) NoteDrawn(ra.Bg != null ? ra.Bg.transform.parent : null);
+            }
         }
 
         public void AfterRender(Camera camera)
@@ -1281,7 +1293,24 @@ namespace BesiegeVR
                 Rect after;
                 if (LocalRect(rend, sel.T, out after)) t.position += sel.T.TransformVector(new Vector3(0f, d.yMax - after.yMax, 0f));
             }
+            // Open: something of it stands well above the block (not just the tab). Where it is
+            // drawn, without the parts shrunk away, for raising it in VR.
+            skinOpen = false;
+            bool any = false;
+            foreach (Renderer rend in holder.GetComponentsInChildren<Renderer>(false))
+            {
+                Rect d, q;
+                if (!rend.enabled || skinOff.Contains(rend) || VrPanes.Transparent(rend) || !RendRect(rend, out q)) continue;
+                if (!rend.transform.IsChildOf(skinOverlay.transform) && LocalRect(rend, sel.T, out d) && d.yMax > sc.yMax + sc.height) skinOpen = true;
+                skinRect = any ? Rect.MinMaxRect(Mathf.Min(skinRect.xMin, q.xMin), Mathf.Min(skinRect.yMin, q.yMin), Mathf.Max(skinRect.xMax, q.xMax), Mathf.Max(skinRect.yMax, q.yMax)) : q;
+                any = true;
+            }
+            skinOpenFrame = Time.frameCount;
         }
+
+        bool skinOpen;
+        Rect skinRect;
+        int skinOpenFrame = -1;
 
         void UnplaceSkinPicker(bool note)
         {
@@ -1635,6 +1664,164 @@ namespace BesiegeVR
             int paren = name.IndexOf('(');
             if (paren > 0) name = name.Substring(0, paren);
             return name.Replace(" ", "").ToLower();
+        }
+
+        // --- raised in VR -----------------------------------------------------------------------
+
+        /// <summary>
+        /// Something drawn a little in front of its menu in VR: the hovered button, and every
+        /// popup or tip that is open. Keep: what it draws; Skip: inside Keep, raised on its own.
+        /// VrRig draws each alone into its own picture and leaves it out of its menu's.
+        /// </summary>
+        public class Raised
+        {
+            public string Name, Parent;
+            public int Lift;
+            public Rect Rect;
+            public readonly List<Transform> Keep = new List<Transform>();
+            public readonly List<Transform> Skip = new List<Transform>();
+        }
+
+        public readonly List<Raised> RaisedParts = new List<Raised>();
+        readonly Dictionary<Transform, Rect> drawnRects = new Dictionary<Transform, Rect>();
+        int drawnRectsFrame = -1;
+        readonly Dictionary<string, int> raisedCount = new Dictionary<string, int>();
+
+        void NoteDrawn(Transform t)
+        {
+            Rect r;
+            if (t != null && ShownRect(t, out r)) drawnRects[t] = r;
+        }
+
+        // Where it is drawn: as measured at draw time for what is placed then, else now.
+        bool DrawnRect(Transform t, out Rect r)
+        {
+            if (drawnRectsFrame == Time.frameCount && drawnRects.TryGetValue(t, out r)) return true;
+            return ShownRect(t, out r);
+        }
+
+        // As AnyRect, counting only what draws: a tip fading out stays active, see-through.
+        static bool ShownRect(Transform t, out Rect rect)
+        {
+            rect = new Rect();
+            bool any = false;
+            foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+            {
+                Rect d;
+                if (!r.enabled || VrPanes.Transparent(r) || !RendRect(r, out d)) continue;
+                rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, d.xMin), Mathf.Min(rect.yMin, d.yMin), Mathf.Max(rect.xMax, d.xMax), Mathf.Max(rect.yMax, d.yMax)) : d;
+                any = true;
+            }
+            return any;
+        }
+
+        static string MenuName(Transform t)
+        {
+            for (; t != null && t.parent != null; t = t.parent)
+                if (t.parent.name == "HUD") return t.name;
+            return "";
+        }
+
+        Raised AddRaised(string parent, int lift, string kind, Transform keep, Rect rect)
+        {
+            int n;
+            raisedCount.TryGetValue(parent + kind, out n);
+            raisedCount[parent + kind] = n + 1;
+            Raised r = new Raised();
+            r.Name = "Up" + parent + "_" + kind + (n > 0 ? n.ToString() : "");
+            r.Parent = parent;
+            r.Lift = lift;
+            r.Rect = rect;
+            r.Keep.Add(keep);
+            RaisedParts.Add(r);
+            return r;
+        }
+
+        bool Open(Transform t, float minW, float minH, out Rect r)
+        {
+            return t != null && t.gameObject.activeInHierarchy && DrawnRect(t, out r) && r.width >= minW && r.height >= minH
+                || Fail(out r);
+        }
+
+        static bool Fail(out Rect r)
+        {
+            r = new Rect();
+            return false;
+        }
+
+        /// <summary>
+        /// What rises in VR this frame (VrRig calls this after the interface is drawn): every open
+        /// popup and tip of the fanned bars, then the button under the mouse, if the mouse is not
+        /// on one of those.
+        /// </summary>
+        public void FindRaised()
+        {
+            RaisedParts.Clear();
+            raisedCount.Clear();
+            if (!VrSettings.FanUi) return;
+            Rect r;
+            foreach (Moved m in moved)
+            {
+                if (m.T == null || !m.T.gameObject.activeInHierarchy) continue;
+                string menu = MenuName(m.T);
+                if (menu.Length == 0) continue;
+                if (Open(m.T.Find("Tooltip"), 30f, 30f, out r)) AddRaised(menu, 2, "tip", m.T.Find("Tooltip"), r);
+                foreach (Transform child in m.T)
+                {
+                    if (!child.gameObject.activeInHierarchy) continue;
+                    // Symmetry's options (not while slid away) and a tool's options.
+                    Transform cap = child.Find("BG Top");
+                    Rect capRect, c;
+                    if (cap != null && ColliderLocal(m.T, out c) && LocalRect(cap.GetComponent<Renderer>(), m.T, out capRect)
+                        && capRect.center.y <= c.center.y + c.height * 0.03f && Open(child, 30f, 30f, out r))
+                        AddRaised(menu, 2, "drop", child, r);
+                    if (child.name == "BG")
+                        foreach (Transform options in child)
+                            if (options.name.StartsWith("Advanced") && Open(options, 30f, 30f, out r))
+                                AddRaised(menu, 2, "drop", options, r);
+                    // A fold-out open below its button (more, info).
+                    if (IsFoldOut(child) && Open(child, m.W * 0.5f, m.H * 1.5f, out r)) AddRaised(menu, 2, "fold", child, r);
+                }
+            }
+            // Settings' panel, at the right edge.
+            GameObject settings = GameObject.Find("HUD/TopBar/Align (Top Right)/SettingsContainer/Settings (Fold Out)");
+            if (settings != null && Open(settings.transform, 100f, 300f, out r)) AddRaised("TopBar", 2, "fold", settings.transform, r);
+            foreach (Transform t in blockTips)
+                if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 2, "tip", t, r);
+            if (skinHolder != null && skinOpen && skinOpenFrame == Time.frameCount)
+                AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
+
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            foreach (Raised up in RaisedParts)
+                if (up.Rect.Contains(mouse)) return;
+            Moved hover = null;
+            float best = float.MaxValue;
+            foreach (Moved m in moved)
+            {
+                Rect br;
+                if (m.T == null || !m.T.gameObject.activeInHierarchy || !Measure(m.T, out br) || !br.Contains(mouse)) continue;
+                float d = (br.center - mouse).sqrMagnitude;
+                if (d < best)
+                {
+                    best = d;
+                    hover = m;
+                }
+            }
+            if (hover == null) return;
+            string hm = MenuName(hover.T);
+            if (hm.Length == 0) return;
+            // The button with its own tile, less what rises on its own.
+            Rect tile = new Rect();
+            bool any = false;
+            Transform backing = hover.T.Find(BackingName);
+            if (backing != null && ShownRect(backing, out tile)) any = true;
+            Rect mr;
+            if (Measure(hover.T, out mr)) tile = any ? Rect.MinMaxRect(Mathf.Min(tile.xMin, mr.xMin), Mathf.Min(tile.yMin, mr.yMin), Mathf.Max(tile.xMax, mr.xMax), Mathf.Max(tile.yMax, mr.yMax)) : mr;
+            Raised h = AddRaised(hm, 1, "hover", hover.T, tile);
+            foreach (Raised up in RaisedParts)
+                if (up != h)
+                    foreach (Transform k in up.Keep)
+                        if (k.IsChildOf(hover.T)) h.Skip.Add(k);
         }
 
         // --- what was found, once per change ---------------------------------------------------

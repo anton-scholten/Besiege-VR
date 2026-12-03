@@ -59,6 +59,15 @@ bool looksEmpty(const uint8_t* pixels, int stride, int w, int h) {
     return black * 100 >= sampled * 98;
 }
 
+// A raised menu (a hovered button, a popup) is drawn by the mod over black: black is where it
+// has nothing, see-through; everything else opaque. In BGRA/BGRX, alpha is the fourth byte.
+void keyBlack(uint8_t* pixels, int stride, int w, int h) {
+    for (int y = 0; y < h; y++) {
+        uint8_t* p = pixels + size_t(y) * size_t(stride);
+        for (int x = 0; x < w; x++, p += 4) p[3] = (p[0] | p[1] | p[2]) > 2 ? 255 : 0;
+    }
+}
+
 // A capture handed from the capture thread to the frame loop: one region (the eyes),
 // or separate tiles within an area (the menus).
 struct Captured {
@@ -263,9 +272,11 @@ struct GlX11Backend::Impl {
                             memcpy(dst + size_t(y) * size_t(panelStride), pixels + size_t(y) * size_t(stride), row);
                         t.stride = panelStride;
                         t.pixels.clear();
+                        if (p.lift > 0) keyBlack(dst, panelStride, p.atlas.w, p.atlas.h);
                     } else {
                         t.stride = stride;
                         t.pixels.assign(pixels, pixels + size_t(stride) * size_t(p.atlas.h));
+                        if (p.lift > 0) keyBlack(t.pixels.data(), stride, p.atlas.w, p.atlas.h);
                     }
                 }
                 std::lock_guard<std::mutex> lock(mutex);

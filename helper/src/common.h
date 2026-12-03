@@ -42,6 +42,8 @@ struct Pane {
     bool hidden = false;      // set by the capture: nothing of its own is drawn (see backend)
     std::string group;        // a button of this group (docs/DESIGN-BUTTONS.md); empty: a whole menu
     int order = 0;            // its place in the group
+    int lift = 0;             // raised over its parent menu: 1 a hovered button, 2 a popup or tip
+    std::string parent;       // the menu it is raised over
 };
 
 // Where the mod put each part of the VR frame in its window; sent with every request.

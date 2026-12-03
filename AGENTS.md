@@ -264,7 +264,9 @@ the helper gets each bar as one ordinary menu and docks it to a controller (top 
 bar right), so the button groups below are off while the fan is on. What the game places late
 (tooltips, drop-downs, the skin picker, the info panel) is moved only for drawing, some of it
 between `Camera.onPreRender` and `onPostRender`, with colliders left where it was drawn; never
-switch a renderer off in that window (it crashed the player). Details: [docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
+switch a renderer off in that window (it crashed the player). In the headset the hovered button and
+open popups and tips rise in front of their bar as menus of their own (`,L,P` in `n`). Details:
+[docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every

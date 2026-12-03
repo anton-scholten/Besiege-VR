@@ -37,6 +37,7 @@ struct PaneTarget {
     int texW = 0, texH = 0;       // groups: the texture the slots are in, pixels
     std::vector<PaneSlot> slots;  // groups: one per button
     bool handle = false;          // a group's grab bar: only grabbed, never clicked through
+    bool raised = false;          // drawn in front of its parent menu, see-through where black
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`

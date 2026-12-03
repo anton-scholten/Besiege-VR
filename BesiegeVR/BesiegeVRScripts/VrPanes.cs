@@ -15,6 +15,8 @@ namespace BesiegeVR
         public Transform Menu;   // for a button: the menu it belongs to (rendered once for all its buttons); else null
         public string Group = "";   // for a button: its menu's name; "" for an ordinary menu
         public int Order;        // for a button: its place among its group's buttons, left to right, then top to bottom
+        public int Lift;         // raised over its menu in VR (VrFanUi.Raised): 1 a hovered button, 2 a popup or tip
+        public string Parent = "";  // the menu it rises from
     }
 
     /// <summary>

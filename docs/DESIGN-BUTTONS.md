@@ -99,3 +99,10 @@ These moves, and the others made only for drawing, are undone after every camera
 parts the game places late; more and info stay upright for the game and are turned only while
 drawn. What the game does that this has to undo is in the shared notes (`notes/20`, "Moving the
 toolbars' buttons yourself").
+
+In the headset the button under the pointer rises a little off its bar, and every open popup
+and tip (tool options, symmetry, toggles, info, settings, the skins panel, tooltips) a little
+more: `VrFanUi.FindRaised` names them after each interface render, `VrRig.RenderRaised` draws
+each alone over black into a picture of its own and leaves it out of its bar's picture, and the
+helper shows each as its own blended quad in front of the bar (`n`'s `,L,P`; the Linux capture
+makes black see-through, the Windows one does not yet).
