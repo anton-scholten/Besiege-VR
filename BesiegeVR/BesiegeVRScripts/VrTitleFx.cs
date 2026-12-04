@@ -33,8 +33,6 @@ namespace BesiegeVR
         readonly List<Camera> textCams = new List<Camera>();
         Camera textCam;
         GameObject credit;
-        Transform orbit;
-        Vector3 orbitHome, orbitSet;
         float nextScan;
         const string CreditText = "A VR MOD BY WIZZ6RD";
         static System.Type dynamicText;
@@ -51,6 +49,7 @@ namespace BesiegeVR
             }
             KeepTextCam(title, ortho);
             MoveOrbit(title);
+            stars.Update(title);
             if (Time.unscaledTime < nextScan) return;
             nextScan = Time.unscaledTime + ScanInterval;
             StandInTexts(title);
@@ -59,13 +58,48 @@ namespace BesiegeVR
                 if (s.particleSys != null) Hide(s.particleSys.GetComponent<Renderer>());
             foreach (SoundRipple r in Object.FindObjectsOfType<SoundRipple>())
                 Hide(r.GetComponent<Renderer>());
+            if (Time.unscaledTime >= nextBackdropScan) HideBackdrop();
         }
+
+        float nextBackdropScan;
+
+        /// <summary>
+        /// Besiege's sky is flat: a starfield picture and large additive glows ("Bg GlowPlanet",
+        /// the haze behind the planet) on quads behind the planets. In the headset they are a
+        /// wall with a cloud painted on it, in front of the stars round the player (VrStars), so
+        /// they are switched off while the title shows in VR, back on with the rest.
+        /// </summary>
+        void HideBackdrop()
+        {
+            nextBackdropScan = Time.unscaledTime + 2f;
+            int before = hidden.Count;
+            foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+            {
+                if (!r.enabled || r.gameObject.name.StartsWith("BesiegeVR")) continue;
+                string n = r.gameObject.name;
+                Material m = r.sharedMaterial;
+                string tex = m != null && m.mainTexture != null ? m.mainTexture.name : "";
+                if (tex.StartsWith("Starfield") || n.StartsWith("STARS BG") || n.StartsWith("Bg GlowPlanet"))
+                    Hide(r);
+            }
+            if (hidden.Count > before && !backdropLogged)
+            {
+                backdropLogged = true;
+                VrLog.Info("title: flat sky hidden (" + (hidden.Count - before) + " renderers)");
+            }
+        }
+        bool backdropLogged;
+
+        readonly VrStars stars = new VrStars();
 
         public void Restore()
         {
+            stars.Destroy();
             foreach (Renderer r in hidden)
                 if (r != null) r.enabled = true;
             hidden.Clear();
+            nextBackdropScan = 0f;
+            backdropLogged = false;
             for (int i = 0; i < texts.Count; i++)
                 if (texts[i] != null && (Camera)camField.GetValue(texts[i]) == textCam)
                     camField.SetValue(texts[i], textCams[i]);
@@ -75,27 +109,92 @@ namespace BesiegeVR
             textCam = null;
             if (credit != null) Object.Destroy(credit);
             credit = null;
-            if (orbit != null && orbit.position == orbitSet) orbit.position = orbitHome;
-            orbit = null;
+            for (int i = 0; i < nudged.Length; i++)
+            {
+                if (nudged[i] != null && nudged[i].localPosition == nudgeSet[i]) nudged[i].localPosition = nudgeHome[i];
+                nudged[i] = null;
+            }
+            worldRenderers = null;
+            nearMetres = 0f;
         }
+
+        // Title objects brought towards the player: the ring orbiting the planet (the moon, the
+        // level editor, the other worlds) and the statue that opens the sandboxes and expansions.
+        // Offsets in metres towards the camera, and a share of the way to the middle sideways.
+        static readonly string[] nudgePaths = { "Mover/MAIN/Orbit", "Mover/MAIN/SANDBOXES", "Mover/SANDBOXES" };
+        readonly Transform[] nudged = new Transform[3];
+        readonly Vector3[] nudgeHome = new Vector3[3], nudgeSet = new Vector3[3];
 
         void MoveOrbit(Camera title)
         {
-            if (orbit == null)
-            {
-                GameObject o = GameObject.Find("Mover/MAIN/Orbit");
-                if (o == null) return;
-                orbit = o.transform;
-                orbitHome = orbit.position;
-            }
-            else if (orbit.position != orbitSet)
-            {
-                orbitHome = orbit.position;   // the game moved it since
-            }
             // TitleSize metres span the title camera's 2 x orthographicSize units.
-            float units = VrSettings.TitleOrbitCloser * 2f * title.orthographicSize / Mathf.Max(0.1f, VrSettings.TitleSize);
-            orbitSet = orbitHome - title.transform.forward * units;
-            orbit.position = orbitSet;
+            float perMetre = 2f * title.orthographicSize / Mathf.Max(0.1f, VrSettings.TitleSize);
+            Nudge(0, title, VrSettings.TitleOrbitCloser * perMetre, 0f);
+            Nudge(1, title, VrSettings.TitleExpansionsCloser * perMetre, 0.35f);
+            Nudge(2, title, VrSettings.TitleSandboxesCloser * perMetre, 0f);   // the expansions' worlds
+        }
+
+        // In the parent's space: Mover, above them, moves (to the sandboxes and back), and
+        // re-homing on the world position each time took the offset in with it, so the ring crept
+        // towards the camera frame by frame until the level editor and sandbox were behind the player.
+        void Nudge(int i, Camera title, float units, float inward)
+        {
+            if (nudged[i] == null)
+            {
+                GameObject o = GameObject.Find(nudgePaths[i]);
+                if (o == null) return;
+                nudged[i] = o.transform;
+                nudgeHome[i] = nudged[i].localPosition;
+            }
+            else if (nudged[i].localPosition != nudgeSet[i])
+            {
+                nudgeHome[i] = nudged[i].localPosition;   // the game moved it since
+            }
+            Transform t = nudged[i], parent = t.parent;
+            Vector3 towards = -title.transform.forward * units;
+            if (inward > 0f && parent != null)
+            {
+                // Sideways towards the planet's middle (the parent's origin), on the screen's plane.
+                Vector3 home = parent.TransformPoint(nudgeHome[i]);
+                Vector3 side = Vector3.Project(parent.position - home, title.transform.right);
+                towards += side * inward;
+            }
+            nudgeSet[i] = nudgeHome[i] + (parent != null ? parent.InverseTransformVector(towards) : towards);
+            t.localPosition = nudgeSet[i];
+        }
+
+        Renderer[] worldRenderers;
+        float nextNear, nearMetres, loggedNear;
+
+        /// <summary>
+        /// How far, in metres, the nearest of the expansions' worlds is in front of the title's
+        /// eye, or 0 with none in view. They come nearer than the planet the title's focus is
+        /// set by, and the windows opened over them have to stand in front of them.
+        /// </summary>
+        public float NearestWorldMetres(Camera title)
+        {
+            if (Time.unscaledTime < nextNear) return nearMetres;
+            nextNear = Time.unscaledTime + 0.25f;
+            nearMetres = 0f;
+            Transform worlds = nudged[2];
+            if (title == null || worlds == null || !worlds.gameObject.activeInHierarchy || VrRig.TitleEye == Vector3.zero) return 0f;
+            if (worldRenderers == null) worldRenderers = worlds.GetComponentsInChildren<Renderer>(true);
+            Vector3 eye = VrRig.TitleEye, forward = title.transform.forward;
+            float best = float.MaxValue;
+            foreach (Renderer r in worldRenderers)
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                Vector3 to = r.bounds.center - eye;
+                if (Vector3.Dot(to.normalized, forward) < 0.6f) continue;   // out of view, roughly
+                best = Mathf.Min(best, Mathf.Sqrt(r.bounds.SqrDistance(eye)));
+            }
+            if (best < float.MaxValue) nearMetres = best / Mathf.Max(0.01f, VrRig.TitleScale);
+            if (Mathf.Abs(nearMetres - loggedNear) > 0.25f * Mathf.Max(loggedNear, 0.5f))
+            {
+                loggedNear = nearMetres;
+                VrLog.Info("title: nearest world " + nearMetres.ToString("F2") + " m (" + worldRenderers.Length + " renderers)");
+            }
+            return nearMetres;
         }
 
         void AddCredit()
@@ -131,6 +230,8 @@ namespace BesiegeVR
             t.color = source.color;
             t.text = CreditText;
             credit.GetComponent<MeshRenderer>().sharedMaterial = sourceRenderer.sharedMaterial;
+            // Grows under the mouse like "BY SPIDERLING" (its ScaleOnMouseOver), opens the mod's page.
+            VrMeshButton.Make(credit, VrMeshButton.TitleHoverStyle(), VrVersion.RepositoryUrl);
             VrLog.Info("title: credit added under " + parent.name);
         }
 
@@ -178,6 +279,326 @@ namespace BesiegeVR
             if (r == null || !r.enabled) return;
             r.enabled = false;
             hidden.Add(r);
+        }
+    }
+}
+
+namespace BesiegeVR
+{
+    /// <summary>
+    /// Stars all round the player on the title screen. The title's sky is a picture behind the
+    /// planets, which in the headset is a wall in front; this is a sphere of small stars about
+    /// the eyes, with a few soft brighter clouds like the picture's, drawn by the title camera
+    /// (additive, behind everything that writes depth). Made while the title shows in VR,
+    /// destroyed when it is left or VR stops.
+    /// </summary>
+    public class VrStars
+    {
+        const int Count = 2600;
+        const int Clouds = 14;
+        const float RadiusMetres = 40f;
+
+        GameObject root;
+        bool logged;
+        Material starMaterial, cloudMaterial;
+
+        public void Update(Camera title)
+        {
+            if (title == null)
+            {
+                Destroy();
+                return;
+            }
+            if (root == null)
+            {
+                Make(title);
+                logged = false;
+            }
+            if (root == null) return;
+            float radius = Mathf.Min(RadiusMetres * VrRig.TitleScale, VrRig.TitleFar * 0.85f);
+            if (!logged && VrRig.TitleEye != Vector3.zero)
+            {
+                logged = true;
+                VrLog.Info("title: stars at " + VrRig.TitleEye + ", radius " + radius + " (far " + VrRig.TitleFar + ", scale " + VrRig.TitleScale + ")");
+            }
+            root.transform.position = VrRig.TitleEye;
+            root.transform.rotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one * radius;
+            UpdateComets();
+        }
+
+        // --- comets: a few far away, crossing the sky now and then, a faint trail behind ---
+
+        const int Comets = 3;
+        Mesh cometMesh;
+        Material cometMaterial;
+        readonly Vector3[] cometAxis = new Vector3[Comets];
+        readonly Vector3[] cometStart = new Vector3[Comets];
+        readonly float[] cometT = new float[Comets];       // seconds since it set out; < 0: waiting
+        readonly float[] cometSpeed = new float[Comets];   // radians a second
+        readonly float[] cometArc = new float[Comets];     // how far it goes before it fades
+        readonly System.Random cometRng = new System.Random(4242);
+        Vector3[] cv;
+        Color[] cc;
+
+        void MakeComets(int layer)
+        {
+            Shader additive = Shader.Find("Particles/Additive");
+            cometMaterial = new Material(additive);
+            cometMaterial.mainTexture = TrailTexture();
+            cometMaterial.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            cometMesh = new Mesh();
+            cometMesh.MarkDynamic();
+            cv = new Vector3[Comets * 4];
+            cc = new Color[Comets * 4];
+            Vector2[] uv = new Vector2[Comets * 4];
+            int[] tri = new int[Comets * 6];
+            for (int i = 0; i < Comets; i++)
+            {
+                int o = i * 4;
+                uv[o] = new Vector2(0f, 0f);       // tail
+                uv[o + 1] = new Vector2(0f, 1f);
+                uv[o + 2] = new Vector2(1f, 1f);   // head
+                uv[o + 3] = new Vector2(1f, 0f);
+                int t = i * 6;
+                tri[t] = o; tri[t + 1] = o + 1; tri[t + 2] = o + 2;
+                tri[t + 3] = o; tri[t + 4] = o + 2; tri[t + 5] = o + 3;
+                cometT[i] = -(2f + 8f * i);   // staggered first appearances
+            }
+            cometMesh.vertices = cv;
+            cometMesh.uv = uv;
+            cometMesh.colors = cc;
+            cometMesh.triangles = tri;
+            cometMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 2.2f);
+            Part("Comets", cometMesh, cometMaterial, layer);
+        }
+
+        void UpdateComets()
+        {
+            if (cometMesh == null) return;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            for (int i = 0; i < Comets; i++)
+            {
+                int o = i * 4;
+                cometT[i] += dt;
+                if (cometT[i] < 0f)
+                {
+                    for (int k = 0; k < 4; k++) cc[o + k] = Color.clear;
+                    continue;
+                }
+                if (cometSpeed[i] == 0f) Launch(i);
+                float a = cometT[i] * cometSpeed[i];
+                if (a > cometArc[i])
+                {
+                    cometT[i] = -(6f + 14f * (float)cometRng.NextDouble());
+                    cometSpeed[i] = 0f;
+                    for (int k = 0; k < 4; k++) cc[o + k] = Color.clear;
+                    continue;
+                }
+                const float trail = 0.16f;   // radians of sky behind the head
+                Vector3 head = Quaternion.AngleAxis(a * Mathf.Rad2Deg, cometAxis[i]) * cometStart[i] * 0.97f;
+                Vector3 tail = Quaternion.AngleAxis(Mathf.Max(0f, a - trail) * Mathf.Rad2Deg, cometAxis[i]) * cometStart[i] * 0.97f;
+                Vector3 side = Vector3.Cross(head, head - tail).normalized * 0.0035f;
+                cv[o] = tail - side;
+                cv[o + 1] = tail + side;
+                cv[o + 2] = head + side;
+                cv[o + 3] = head - side;
+                // Fades in and out at the ends of its run.
+                float f = Mathf.Clamp01(a / 0.15f) * Mathf.Clamp01((cometArc[i] - a) / 0.25f) * 0.85f;
+                Color c = new Color(0.85f * f, 0.95f * f, f, 1f);
+                for (int k = 0; k < 4; k++) cc[o + k] = c;
+            }
+            cometMesh.vertices = cv;
+            cometMesh.colors = cc;
+        }
+
+        void Launch(int i)
+        {
+            Vector3 start = OnSphere(cometRng);
+            start.y = Mathf.Abs(start.y) * 0.8f + 0.05f;   // above the horizon, where it is seen
+            start.Normalize();
+            Vector3 axis = Vector3.Cross(start, OnSphere(cometRng)).normalized;
+            if (axis.sqrMagnitude < 0.5f) axis = Vector3.up;
+            cometStart[i] = start;
+            cometAxis[i] = axis;
+            cometSpeed[i] = 0.05f + 0.06f * (float)cometRng.NextDouble();
+            cometArc[i] = 0.9f + 0.8f * (float)cometRng.NextDouble();
+        }
+
+        // Bright at the head (u 1), fading to nothing at the tail; soft across.
+        static Texture2D TrailTexture()
+        {
+            const int w = 128, h = 16;
+            Texture2D t = new Texture2D(w, h, TextureFormat.RGBA32, true);
+            t.wrapMode = TextureWrapMode.Clamp;
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w, across = (y + 0.5f) / h * 2f - 1f;
+                    float along = u * u * u;
+                    float head = Mathf.Exp(-Mathf.Pow((1f - u) * 14f, 2f)) * 1.5f;   // the bright nucleus
+                    float a = Mathf.Clamp01((along + head) * Mathf.Exp(-across * across * 4f));
+                    px[y * w + x] = new Color(a, a, a, a);
+                }
+            t.SetPixels(px);
+            t.Apply(true);
+            return t;
+        }
+
+        public void Destroy()
+        {
+            if (cometMaterial != null) Object.Destroy(cometMaterial);
+            if (cometMesh != null) Object.Destroy(cometMesh);
+            cometMaterial = null;
+            cometMesh = null;
+            if (root != null) Object.Destroy(root);
+            root = null;
+            if (starMaterial != null) Object.Destroy(starMaterial);
+            if (cloudMaterial != null) Object.Destroy(cloudMaterial);
+            starMaterial = cloudMaterial = null;
+        }
+
+        void Make(Camera title)
+        {
+            Shader additive = Shader.Find("Particles/Additive");
+            if (additive == null)
+            {
+                VrLog.Info("title: no stars (no Particles/Additive)");
+                return;
+            }
+            // On a layer the title camera draws: the planet's.
+            GameObject planet = GameObject.Find("Mover/MAIN/Planet");
+            int layer = planet != null ? planet.layer : 0;
+            if ((title.cullingMask & (1 << layer)) == 0)
+            {
+                VrLog.Info("title: no stars (layer " + layer + " not drawn)");
+                return;
+            }
+
+            root = new GameObject("BesiegeVR Stars");
+            root.layer = layer;
+            starMaterial = new Material(additive);
+            starMaterial.mainTexture = SoftDot(32, 1.4f);
+            starMaterial.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            cloudMaterial = new Material(additive);
+            cloudMaterial.mainTexture = SoftDot(64, 1f);
+            cloudMaterial.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+
+            System.Random rng = new System.Random(1607);
+            // Clouds first: stars are a little denser inside them, as in the picture.
+            Vector3[] cloudAt = new Vector3[Clouds];
+            for (int i = 0; i < Clouds; i++) cloudAt[i] = OnSphere(rng);
+
+            Mesh stars = new Mesh();
+            Vector3[] v = new Vector3[Count * 4];
+            Vector2[] uv = new Vector2[Count * 4];
+            Color[] col = new Color[Count * 4];
+            int[] tri = new int[Count * 6];
+            for (int i = 0; i < Count; i++)
+            {
+                Vector3 d = OnSphere(rng);
+                if (i % 3 == 0) d = (cloudAt[rng.Next(Clouds)] + d * 0.35f).normalized;   // clustered
+                float r = (float)rng.NextDouble();
+                float size = 0.0024f + 0.006f * r * r * r;          // mostly tiny, a few large
+                float bright = 0.25f + 0.75f * (float)rng.NextDouble();
+                Color c = Color.Lerp(new Color(0.65f, 0.8f, 1f), new Color(1f, 0.92f, 0.8f), (float)rng.NextDouble()) * bright;
+                c.a = 1f;
+                // At different depths (from about half the sphere out), the same size to the eye:
+                // in stereo the near ones stand in front of the far ones.
+                float depth = 0.45f + 0.55f * Mathf.Sqrt((float)rng.NextDouble());
+                Quad(v, uv, col, tri, i, d * depth, size * depth, c);
+            }
+            stars.vertices = v;
+            stars.uv = uv;
+            stars.colors = col;
+            stars.triangles = tri;
+            stars.bounds = new Bounds(Vector3.zero, Vector3.one * 2.2f);
+            Part("Stars", stars, starMaterial, layer);
+            MakeComets(layer);
+
+            Mesh clouds = new Mesh();
+            v = new Vector3[Clouds * 4];
+            uv = new Vector2[Clouds * 4];
+            col = new Color[Clouds * 4];
+            tri = new int[Clouds * 6];
+            Color[] tints = { new Color(0.05f, 0.12f, 0.25f), new Color(0.03f, 0.18f, 0.2f), new Color(0.12f, 0.06f, 0.22f) };
+            for (int i = 0; i < Clouds; i++)
+            {
+                Color c = tints[i % tints.Length] * (0.5f + 0.5f * (float)rng.NextDouble());
+                c.a = 1f;
+                Quad(v, uv, col, tri, i, cloudAt[i] * 0.98f, 0.25f + 0.3f * (float)rng.NextDouble(), c);
+            }
+            clouds.vertices = v;
+            clouds.uv = uv;
+            clouds.colors = col;
+            clouds.triangles = tri;
+            clouds.bounds = new Bounds(Vector3.zero, Vector3.one * 2.2f);
+            Part("Clouds", clouds, cloudMaterial, layer);
+        }
+
+        void Part(string name, Mesh mesh, Material material, int layer)
+        {
+            GameObject go = new GameObject(name);
+            go.layer = layer;
+            go.transform.SetParent(root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+        }
+
+        static Vector3 OnSphere(System.Random rng)
+        {
+            float z = 2f * (float)rng.NextDouble() - 1f;
+            float a = 2f * Mathf.PI * (float)rng.NextDouble();
+            float s = Mathf.Sqrt(1f - z * z);
+            return new Vector3(s * Mathf.Cos(a), z, s * Mathf.Sin(a));
+        }
+
+        // A square facing the sphere's centre at direction d (unit sphere), half-size h.
+        static void Quad(Vector3[] v, Vector2[] uv, Color[] col, int[] tri, int i, Vector3 d, float h, Color c)
+        {
+            Vector3 right = Vector3.Cross(Mathf.Abs(d.y) > 0.9f ? Vector3.right : Vector3.up, d).normalized * h;
+            Vector3 up = Vector3.Cross(d, right).normalized * h;
+            int o = i * 4;
+            v[o] = d - right - up;
+            v[o + 1] = d - right + up;
+            v[o + 2] = d + right + up;
+            v[o + 3] = d + right - up;
+            uv[o] = new Vector2(0f, 0f);
+            uv[o + 1] = new Vector2(0f, 1f);
+            uv[o + 2] = new Vector2(1f, 1f);
+            uv[o + 3] = new Vector2(1f, 0f);
+            for (int k = 0; k < 4; k++) col[o + k] = c;
+            int t = i * 6;
+            tri[t] = o;
+            tri[t + 1] = o + 1;
+            tri[t + 2] = o + 2;
+            tri[t + 3] = o;
+            tri[t + 4] = o + 2;
+            tri[t + 5] = o + 3;
+        }
+
+        // A round soft dot, white, alpha in colour too (additive): `sharp` above 1 for a star's
+        // bright core, 1 for a cloud's gaussian.
+        static Texture2D SoftDot(int n, float sharp)
+        {
+            Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, true);
+            t.wrapMode = TextureWrapMode.Clamp;
+            Color[] px = new Color[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
+                    float r2 = dx * dx + dy * dy;
+                    float a = Mathf.Exp(-r2 * 4f * sharp) * Mathf.Clamp01((1f - r2) * 4f);
+                    px[y * n + x] = new Color(a, a, a, a);
+                }
+            t.SetPixels(px);
+            t.Apply(true);
+            return t;
         }
     }
 }

@@ -42,6 +42,7 @@ struct PaneTarget {
     bool noHit = false;           // drawn only: the ray goes through to what is under it (a tip)
     bool unseen = false;          // hit only: drawn as part of something else (handles painted into their menu)
     int eyeOnly = 0;              // 1 left, 2 right: one eye's half of a stereo pair (a model preview)
+    bool modal = false;           // a window that takes all input while open (the Home menu), or part of one
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`
@@ -68,6 +69,9 @@ struct ControllerResult {
     std::vector<std::pair<std::string, int>> nearDocks;
     // The left thumbstick out of its rest: the player walks, x right, y forward (-1..1).
     bool walk = false;
+    // The right thumbstick pushed sideways: the game's camera orbits its target, x right (-1..1).
+    bool orbit = false;
+    float orbitX = 0;
     float walkX = 0, walkY = 0;
     // A menu's resize corner held: its size against when it was grabbed; then its release.
     std::vector<std::pair<std::string, float>> resizes;

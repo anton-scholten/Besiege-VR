@@ -39,12 +39,14 @@ Optional parameters, all about Besiege's menus:
 | `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
 | `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
 | `z` | `1` | Arrange mode: put every menu back in its default place. |
+| `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
+| `o` | 0-1 | How opaque menus' dark backgrounds are (`menuOpacity`, the VR MOD options tab): menus other than the game view are keyed by brightness with at least this alpha. 0: no background, only what Besiege draws bright; 1: opaque. Default 0.72. |
 
 `d`, `t` and `z` are events: each request carries only what happened since the one
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 204 bytes, little-endian:
+Answer `200`, 212 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -60,6 +62,7 @@ Answer `200`, 204 bytes, little-endian:
 | 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
 | 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
+| 204 | 2 × f32 | right thumbstick (x right, y unused, 0), if flags bit 5: the game camera orbits round its target, 90° a second at full tilt |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -85,7 +88,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 204 bytes:
+does, Monado does not), the answer continues after the 212 bytes:
 
 | Size | Field |
 | --- | --- |

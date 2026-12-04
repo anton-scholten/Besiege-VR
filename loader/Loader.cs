@@ -72,6 +72,7 @@ namespace BesiegeVRLoader
                     if (m.Name == "OnUnityReady") ready = m;
                 cctor.Body.GetILProcessor().InsertBefore(cctor.Body.Instructions[0],
                     Instruction.Create(OpCodes.Call, ue.MainModule.Import(ready)));
+                PatchOpenURL(ue, self);
 
                 MemoryStream ms = new MemoryStream();
                 ue.Write(ms);
@@ -82,6 +83,67 @@ namespace BesiegeVRLoader
             {
                 Log("loader failed, the game is left as it was: " + e);
             }
+        }
+
+        /// <summary>
+        /// Application.OpenURL(string) is an internal call, with no body to put a call into. It
+        /// becomes a managed method that tells us, then calls an internal-call overload
+        /// OpenURL(string, bool): Mono binds internal calls by class and method name when no
+        /// signature was registered (Unity registers none), so the overload reaches the same
+        /// native function, which ignores the extra argument. Any failure leaves it as it was.
+        /// </summary>
+        static void PatchOpenURL(AssemblyDefinition ue, ModuleDefinition self)
+        {
+            try
+            {
+                TypeDefinition app = ue.MainModule.GetType("UnityEngine.Application");
+                MethodDefinition open = null;
+                if (app != null)
+                    foreach (MethodDefinition m in app.Methods)
+                        if (m.Name == "OpenURL" && m.IsInternalCall && m.Parameters.Count == 1 &&
+                            m.Parameters[0].ParameterType.FullName == "System.String")
+                            open = m;
+                MethodDefinition hook = null;
+                foreach (MethodDefinition m in self.GetType("BesiegeVRLoader.Loader").Methods)
+                    if (m.Name == "OnOpenURL") hook = m;
+                if (open == null || hook == null)
+                {
+                    Log("Application.OpenURL is not an internal call here: opened links are not noticed");
+                    return;
+                }
+                MethodDefinition native = new MethodDefinition("OpenURL", open.Attributes, open.ReturnType);
+                native.ImplAttributes = open.ImplAttributes;
+                native.Parameters.Add(new ParameterDefinition("url", Mono.Cecil.ParameterAttributes.None, open.Parameters[0].ParameterType));
+                native.Parameters.Add(new ParameterDefinition("unused", Mono.Cecil.ParameterAttributes.None, ue.MainModule.TypeSystem.Boolean));
+                foreach (CustomAttribute a in open.CustomAttributes) native.CustomAttributes.Add(a);
+                app.Methods.Add(native);
+
+                open.ImplAttributes = Mono.Cecil.MethodImplAttributes.IL | Mono.Cecil.MethodImplAttributes.Managed;
+                open.CustomAttributes.Clear();
+                open.Body = new Mono.Cecil.Cil.MethodBody(open);
+                ILProcessor il = open.Body.GetILProcessor();
+                il.Append(il.Create(OpCodes.Ldarg_0));
+                il.Append(il.Create(OpCodes.Call, ue.MainModule.Import(hook)));
+                il.Append(il.Create(OpCodes.Ldarg_0));
+                il.Append(il.Create(OpCodes.Ldc_I4_0));
+                il.Append(il.Create(OpCodes.Call, native));
+                il.Append(il.Create(OpCodes.Ret));
+                Log("Application.OpenURL patched: opened links are noticed");
+            }
+            catch (Exception e)
+            {
+                Log("Application.OpenURL not patched: " + e.Message);
+            }
+        }
+
+        /// <summary>Links opened in the browser since the game started (Application.OpenURL);
+        /// the mod polls it to say so in the headset.</summary>
+        public static int UrlsOpened;
+
+        public static void OnOpenURL(string url)
+        {
+            UrlsOpened++;
+            Log("link opened: " + url);
         }
 
         /// <summary>Called first thing in UnityEngine.Input's static constructor.</summary>

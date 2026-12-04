@@ -87,6 +87,7 @@ struct Controllers::Impl {
     bool haveHead = false;
 
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
+    bool middleDown = false;  // right stick click: Besiege's middle click (centre the camera there)
     bool primaryWas[2] = {false, false};
     bool handleTriggerWas[2] = {false, false};
     int pointingHand = -1;
@@ -191,6 +192,7 @@ struct Controllers::Impl {
             grab[h] = Grab{};
         }
         arrangeKeys.set(input, false);
+        setButton(middleDown, 2, false);
         pointingHand = -1;
     }
 
@@ -313,6 +315,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
     m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
     m.primary = m.makeAction("primary", "Primary button / pin menu", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.secondary = m.makeAction("secondary", "Secondary button", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    // Left stick click: arrange menus; right: a middle click (centre the camera on what it points at).
     m.arrangeToggle = m.makeAction("arrange", "Arrange menus", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
@@ -330,7 +333,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.stick, "input/thumbstick", "input/thumbstick"},
                {m.primary, "input/a/click", "input/a/click"},
                {m.secondary, "input/b/click", "input/b/click"},
-               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
+               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/oculus/touch_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
@@ -339,7 +342,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.stick, "input/thumbstick", "input/thumbstick"},
                {m.primary, "input/x/click", "input/a/click"},
                {m.secondary, "input/y/click", "input/b/click"},
-               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
+               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
@@ -347,7 +350,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/trackpad", "input/trackpad"},
                {m.secondary, "input/menu/click", "input/menu/click"},
-               {m.arrangeToggle, "input/trackpad/click", nullptr}});
+               {m.arrangeToggle, "input/trackpad/click", "input/trackpad/click"}});
     if (hpProfile)
         m.suggest("/interaction_profiles/hp/mixed_reality_controller",
                   {{m.aim, aimPose, aimPose},
@@ -357,7 +360,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                    {m.stick, "input/thumbstick", "input/thumbstick"},
                    {m.primary, "input/x/click", "input/a/click"},
                    {m.secondary, "input/y/click", "input/b/click"},
-                   {m.arrangeToggle, "input/thumbstick/click", nullptr}});
+                   {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
@@ -365,7 +368,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
                {m.secondary, "input/menu/click", "input/menu/click"},
-               {m.arrangeToggle, "input/thumbstick/click", nullptr}});
+               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
 
     for (int h = 0; h < 2; h++) {
         XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
@@ -386,7 +389,8 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
     }
 
     // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, right B = close,
-    // left X = recentre, left Y = follow/table, left stick click = arrange menus.
+    // left X = recentre, left Y = follow/table, left stick click = arrange menus, right stick
+    // sideways = orbit the camera, right stick click = middle click.
     m.buttonKeys[kRight][0].keys = {"space"};
     m.buttonKeys[kRight][1].keys = {"Escape"};
     m.buttonKeys[kLeft][0].keys = {"Alt_L", "r"};
@@ -617,8 +621,15 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         out.walkY = left.y;
     }
 
-    // Right stick up/down zooms, a notch every few frames while held.
+    // Right stick up/down zooms, a notch every few frames while held; sideways orbits the camera
+    // (the mod turns Besiege's MouseOrbit); its click is a middle click where the ray points,
+    // which in Besiege centres the camera on the block or object under it.
     XrVector2f right = m.getStick(kRight);
+    if (!m.barHeld(kRight) && std::fabs(right.x) > kStickDead && std::fabs(right.x) > std::fabs(right.y)) {
+        out.orbit = true;
+        out.orbitX = right.x;
+    }
+    if (!arrange) m.setButton(m.middleDown, 2, m.getBool(m.arrangeToggle, kRight));
     if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight)) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;

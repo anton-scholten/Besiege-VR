@@ -110,6 +110,10 @@ namespace BesiegeVR
             }
             canvasIds.Clear();
             canvasList.Clear();
+            for (int i = 0; i < credits.Count; i++)
+                if (credits[i] != null) credits[i].scrollSpeed = creditSpeeds[i];
+            credits.Clear();
+            creditSpeeds.Clear();
 
             if (uiCamera != null) uiCamera.enabled = false;
             if (clearCamera != null) clearCamera.enabled = false;
@@ -129,9 +133,38 @@ namespace BesiegeVR
                     canvas.worldCamera = uiCamera;
                     canvas.planeDistance = 10f;
                 }
-                if (canvasIds.Contains(id)) mask |= 1 << canvas.gameObject.layer;
+                if (canvasIds.Contains(id))
+                {
+                    mask |= 1 << canvas.gameObject.layer;
+                    KeepScrollSpeed(canvas);
+                }
             }
             uiCamera.cullingMask = mask;
+        }
+
+        // The credits scroll with Translate in Space.Self, which moves in world units: one a
+        // pixel on an overlay canvas, about a hundredth of one on a camera canvas, where the
+        // credits ran by in a second and the title came back. Their speed is scaled to the
+        // canvas's world units per pixel while it is converted, and put back with it.
+        readonly List<CreditsNewController> credits = new List<CreditsNewController>();
+        readonly List<float> creditSpeeds = new List<float>();
+
+        void KeepScrollSpeed(Canvas canvas)
+        {
+            CreditsNewController[] found = canvas.GetComponentsInChildren<CreditsNewController>(true);
+            if (found.Length == 0) return;
+            float perPixel = canvas.transform.lossyScale.y / Mathf.Max(0.0001f, canvas.scaleFactor);
+            foreach (CreditsNewController c in found)
+            {
+                int i = credits.IndexOf(c);
+                if (i < 0)
+                {
+                    credits.Add(c);
+                    creditSpeeds.Add(c.scrollSpeed);
+                    i = credits.Count - 1;
+                }
+                c.scrollSpeed = creditSpeeds[i] * perPixel;
+            }
         }
 
         void EnsureCameras()

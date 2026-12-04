@@ -25,6 +25,7 @@ find_package(Threads REQUIRED)
 # soname: its header is only in libxtst-dev, and input_x11.cpp declares the calls it uses.
 add_library(besiegevr SHARED
     src/plugin.cpp
+    src/fetch.cpp
     src/steamvr.cpp
     src/link.cpp
     src/x11_errors.cpp
@@ -42,4 +43,4 @@ target_include_directories(besiegevr BEFORE PRIVATE
 target_include_directories(besiegevr PRIVATE ${DEPS_INCLUDE_DIRS})
 target_link_options(besiegevr PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
 target_link_libraries(besiegevr PRIVATE -lGL -lX11 -l:libXtst.so.6
-    -Wl,--no-as-needed -l:libjsoncpp.so.26 -l:libopenxr_loader.so.1 -Wl,--as-needed Threads::Threads)
+    -Wl,--no-as-needed -l:libjsoncpp.so.26 -l:libopenxr_loader.so.1 -Wl,--as-needed Threads::Threads ${CMAKE_DL_LIBS})

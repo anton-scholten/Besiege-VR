@@ -22,6 +22,9 @@ namespace BesiegeVR
                 GameObject go = new GameObject("BesiegeVR");
                 Object.DontDestroyOnLoad(go);
                 go.AddComponent<VrRig>();
+                go.AddComponent<VrUpdate>();
+                go.AddComponent<VrOptionsTab>();
+                go.AddComponent<VrDragScroll>();
                 VrNative.Start();
                 VrLog.Info("loaded");
             }

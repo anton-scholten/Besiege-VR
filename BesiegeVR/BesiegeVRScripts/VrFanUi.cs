@@ -1864,6 +1864,7 @@ namespace BesiegeVR
             public int Lift;
             public Rect Rect;
             public Rect Content;     // what it draws, measured where it is drawn; Rect is rounded up (Settle)
+            public Vector2 Shift;    // window pixels (y down) it is moved by for its own render: Besiege put it partly off screen
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -1947,7 +1948,20 @@ namespace BesiegeVR
             r.Parent = parent;
             r.Lift = lift;
             r.Kind = kind;
-            r.Rect = rect;
+            if (kind == "tip")
+            {
+                // Besiege puts the level editor's tips to the left of their button, and the window
+                // is at the screen's left edge: "reset rotation" ran off it and was cut. A tip is
+                // moved onto the screen for its own render (VrRig.RenderRaised).
+                r.Shift = new Vector2(Mathf.Max(0f, -rect.xMin) - Mathf.Max(0f, rect.xMax - Screen.width),
+                                      Mathf.Max(0f, -rect.yMin) - Mathf.Max(0f, rect.yMax - Screen.height));
+                rect.position += r.Shift;
+            }
+            // Clipped to the window, like any menu (VrPanes.Add): the settings fold-out reached
+            // 140 px above the top, never drawn, and its picture and the pointer's mapping onto
+            // it disagreed by that much (the tip of the row below showed).
+            r.Rect = Rect.MinMaxRect(Mathf.Max(0f, rect.xMin), Mathf.Max(0f, rect.yMin),
+                                     Mathf.Min(Screen.width, rect.xMax), Mathf.Min(Screen.height, rect.yMax));
             r.Keep.Add(keep);
             RaisedParts.Add(r);
             return r;
@@ -2040,7 +2054,8 @@ namespace BesiegeVR
             // The other menus' tips (the level editor's list): each a window of its own, in front.
             for (int i = 0; i < hoverMenus.Count && !VrRig.Experiment("nomenutips"); i++)
             {
-                if (hoverMenus[i] == null) continue;
+                // The destroy question's lines are named TooltipText: its text, not tips.
+                if (hoverMenus[i] == null || hoverMenuNames[i] == "DestroyConfirm") continue;
                 tipList.Clear();
                 Tooltips(hoverMenus[i], tipList);
                 foreach (Transform tip in tipList)
@@ -2120,7 +2135,10 @@ namespace BesiegeVR
                 if (hoverMenus[i] != null && hoverMenuRects[i].Contains(mouse)
                     && (menu < 0 || Area(hoverMenuRects[i]) < Area(hoverMenuRects[menu])))
                     menu = i;
-            if (menu < 0) return;
+            // Windows floated flat in front (the mod list, options, the Home menu) show Besiege's own
+            // hover where it is: raised, the mod list's close button drew as a broken square, and
+            // its rows' buttons and scrollbar went wrong the same way.
+            if (menu < 0 || FlatWindow(hoverMenuNames[menu])) return;
             // Its buttons found again twice a second, or when the mouse moves to another menu.
             if (hoverMenus[menu] != scannedMenu || Time.unscaledTime >= rescanAt)
             {
@@ -2140,6 +2158,12 @@ namespace BesiegeVR
                 hover = b;
             }
             if (hover != null) RaiseHover(hover, hoverMenuNames[menu]);
+        }
+
+        static bool FlatWindow(string name)
+        {
+            return name == "Mod List" || name == "Mod_List" || name == "OptionsMenu" || name == "Title_OptionsMenu" ||
+                   name == "RETURN TO MENU" || name == "RETURN_TO_MENU";
         }
 
         static float Area(Rect r)
@@ -2198,6 +2222,9 @@ namespace BesiegeVR
                         h = Mathf.Max(h, was.Rect.height);
                     }
                     up.Rect = new Rect(up.Rect.center.x - w * 0.5f, up.Rect.center.y - h * 0.5f, w, h);
+                    // Kept on the screen, where alone it is drawn.
+                    if (w <= Screen.width) up.Rect.x = Mathf.Clamp(up.Rect.x, 0f, Screen.width - w);
+                    if (h <= Screen.height) up.Rect.y = Mathf.Clamp(up.Rect.y, 0f, Screen.height - h);
                 }
                 if (!lastRaised.ContainsKey(up.Name)) lastRaisedNames.Add(up.Name);
                 lastRaised[up.Name] = up;

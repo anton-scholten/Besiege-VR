@@ -53,8 +53,14 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrPace.cs                 holds the game to the headset's frame rate (or half)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
-    VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit
-loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, starts BesiegeVR.dll
+    VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit,
+                              expansions statue nearer, the star field round the player (VrStars)
+    VrMeshUi.cs               buttons and windows in Besiege's mesh style; drag-scrolling lists (VrDragScroll)
+    VrOptionsTab.cs           the "VR MOD" tab in Besiege's options window
+    VrUpdate.cs               updates from GitHub releases (VrVersion is the mod's version)
+    VrLinkNotice.cs           "Link opened in your browser" window, from the loader's OpenURL count
+loader/Loader.cs              UnityDoorstop's target: patches Input..cctor and Application.OpenURL,
+                              starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
 plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
@@ -70,6 +76,7 @@ plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/xr_math.h               pose arithmetic for placing menus
   src/group.h                 button groups: row layout, ray-cylinder hit, slot -> window pixel
   src/x11_errors.*            X error handler, chained to Unity's, for our threads only
+  src/fetch.cpp               HTTPS GET for the updater through the system's libcurl (bvr_fetch_*)
   third_party/openxr/         OpenXR 1.1.63 headers (render model extensions)
 tools/build.sh                compiles the mod and the loader with Besiege's own compiler
 tools/verify-build.sh         run after editing any .cs
@@ -195,7 +202,8 @@ override is released before the eyes render and re-applied after. `vr pick` prov
 the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
 nothing for that render (`QuietPreCull`); at end of frame they render again into a
 window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
-finds in the window (MaxRects).
+finds in the window (MaxRects). When they do not all fit, only the largest shrink, down to a
+common size (`cap`): one factor for all, the skin picker opening blurred every menu.
 Each Besiege mesh menu is then drawn again with the other menus' renderers switched off and
 its rectangle copied over (`RenderMenusApart`, `vr menusapart off`): menus overlap on a
 monitor (the block bar's popup over the level editor's window), and in VR that showed as
@@ -303,9 +311,20 @@ cards crowded the window's packing. A "Tooltip" with a collider is a button (`To
 settings): raised as a tip, it showed as a bare red square.
 
 **Menus are see-through like on the monitor.** Unraised menus other than the game view are keyed
-by brightness with alpha at least 0.72 (key 3 in `backend_unity_gl.cpp`): drawn opaque, their
-dark backgrounds were much darker than Besiege's translucent ones. A model's picture (key 4) is
-cut hard at black.
+by brightness with alpha at least the player's menu opacity (key 3 in `backend_unity_gl.cpp`):
+drawn opaque, their dark backgrounds were much darker than Besiege's translucent ones. A model's
+picture (key 4) is cut hard at black. Menus of icons (the fanned bars, key 1; the level editor's
+window, key 6) are opaque from 0.08 brightness: their backgrounds are at most 0.031, the blocks
+and objects mostly above, and on the gentler ramp the blocks' shaded sides let the world through.
+Tips and the block and object info (lift 3, key 5) are opaque wherever not black, to be read
+over anything. A menu with handles is not made opaque under them (`paintFramed`): it was, and
+the level editor's window ignored the opacity setting.
+
+**The world behind translucent menus is blurred** (`menuBlur`, `mb=1`). After each eye is copied
+into its swapchain, the plugin draws every translucent menu's quad, as that eye saw it from the
+pose it was rendered with (`blurQuads`), filled from a quarter-size copy of the eye softened by 13
+taps (`blurBehind`). The menus are placed as they are now, not when the eye was rendered; the
+blur's soft edge hides the difference.
 
 **A stalled game shows a spinner and takes no input.** A level load blocks Besiege's frame whole.
 With no new eyes for 0.3 s (not `vr freeze`), or while the mod reports a load (`b=1`), the plugin shows a turning ring a metre ahead in
@@ -403,6 +422,92 @@ hairline on the screen's edge, hidden every frame it is one. Details:
 pointing at the quad and moving the real pointer to the matching window pixel makes every
 menu work with no change to the mod. The bindings in `controllers.cpp` mirror
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
+
+**Windows that cannot be open together stand fixed in front.** The title's options, mod list and
+achievements, the Home menu (`RETURN_TO_MENU`), the level's options, the credits, the destroy
+question (`DestroyConfirm`) and the link notice are `fixedWindow`s in the plugin: no handles,
+placed by `placeFixed` when first seen or after 30 frames unseen, at the mod list's scale. On the
+title they face the way the logo does, and stand at 0.65 of the scene's focus depth (no nearer
+than 0.35 m), shrunk to look as large as at the logo's distance (`fixedScale`), so they are in
+front of the planets; when the scene comes nearer (the expansions' worlds swing in, the mod's
+focus follows the nearest, `NearestWorldMetres`) they move in again. Elsewhere they stand
+straight ahead. The black-sample probe never hides them: the title's options window is mostly
+empty and measured as hidden.
+The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, the big options
+(title and level), the destroy question and the link notice. While one is open it is the only menu
+drawn (the rest could not be used and showed through), only it takes the controllers, and the mod
+darkens the eyes (`VrRig.DimEye`) while `VrPanes.ModalOpen`. Outside the title they stand where the
+play space faces (LOCAL -Z), not where the head looked. A veil quad near the head darkened the
+world first; Monado did not draw a quad much wider than the view that close. The destroy
+question's lines are named `TooltipText`: not tips (`VrPanes.InTooltip`, `FindRaised`).
+
+**"Link opened in your browser, check your desktop!"** `Application.OpenURL` is an internal call
+with no body; the loader gives it one that counts the links (`Loader.UrlsOpened`) and calls an
+internal-call overload `OpenURL(string, bool)`, which Mono binds to the same native function
+(by class and name: Unity registered no signature). `VrLinkNotice` polls the count and shows a
+uGUI window (pane `BesiegeVRLink_Notice`, modal) for 5 s or until OK. Test with a fake `xdg-open`
+first in `PATH`, or the browser opens on the desktop.
+
+**Tips Besiege puts off the screen are moved onto it for their own render.** The level editor's
+window is at the left edge and its tips open leftwards: "RESET ROTATION" started 120 px off
+screen. `Raised.Shift` moves the tip through the orthographic HUD camera for the raised render and
+back (`VrRig.ShiftKept`). Every raised part is clipped to the window (`AddRaised`): the settings
+fold-out reached 140 px above it, and its picture and the pointer's mapping disagreed by that
+much (the tip of the row below showed).
+
+**Buttons Besiege grows on hover are measured at rest.** `ScaleOnMouseOver` scales the hovered
+button by 1.4; measured grown, the title's options and mod list changed size as the pointer
+crossed them. `VrPanes.MeshRect` shrinks such a renderer's bounds about its pivot by rest / now
+(`startScale`, private) and touches no transform: scaling them back for the measure, mid-frame,
+crashed the player in Unity's transform code during the level editor's load.
+
+**Masked lists are clipped to their mask.** The mod list's rows draw with `Custom/Stencil/*`
+shaders under a `Custom/Stencil/Mask` renderer; their bounds run far below the window. Renderers
+with a stencil shader count only inside the union of the mask renderers, so the window keeps its
+size as the list scrolls. `VrDragScroll` scrolls any `UIScrollbar` list by pressing and dragging in
+it (12 px before it counts as a drag, the rows' colliders muted until two frames after release so
+nothing in them toggles).
+
+**The credits keep their speed.** `CreditsNewController` scrolls with `Translate` in `Space.Self`,
+world units: on the overlay canvas one a pixel, on the camera canvas the mod makes of it about a
+hundredth, and the credits ran by in a second. While its canvas is converted, its `scrollSpeed` is
+scaled by the canvas's world units per pixel (`VrPanel.KeepScrollSpeed`), put back with the canvas.
+The credits are one window ("Credits"), not header, names and footer apart.
+
+**The title's sky is round the player** (`VrStars`, in VrTitleFx). Besiege's starfield is a picture
+behind the planets, a wall in the headset; it and the glows behind the planets (`STARS BG`,
+`Bg GlowPlanet*`) are hidden (`HideBackdrop`). A mesh of 2600 additive star quads, each at 45-100 %
+of the radius, and a few faint tinted clouds on a sphere about the title's eye anchor
+(`VrRig.TitleEye`, 40 m at the title's scale or within the far plane) is drawn by the title camera
+on the planets' layer, with three comets (a dynamic mesh, heads on great circles with fading
+trails, 6-20 s apart); all destroyed when the title is left. The expansions' worlds
+(`Mover/SANDBOXES`) come `titleSandboxesCloser` metres nearer, like the orbit ring.
+
+**A world's islands are seen level, and turn with the right stick.** In `LevelSelect*` the camera
+looks down 28°; taken whole, the islands tilted forward. `TitleAnchor` keeps the eye on the
+camera's line through the scene at the title's distance but turns it to yaw only, about the islands
+by `islandYaw` (right stick, reset in each scene). The isle's name (`Title_KingdomName`) takes the
+logo's place and scale every frame, and a level's name and objectives (`Title_<LEVEL>_TT`) stand
+just below it (`placeByLogo`).
+
+**The mod updates itself from GitHub releases** (`VrUpdate`). At start, unless `checkUpdates` is
+off, it asks the GitHub API for the latest release; a tag above `VrVersion.Current` carrying the
+release archive (an uncompressed tar laid out as the game folder: the game's Mono has no zlib) is
+offered in a title window in Besiege's style. Update writes each file beside its target and renames
+it over (rename(2)), so the running game keeps the files it has mapped and goes on with the version
+it started with; the next start loads the new one. A copy over a mapped library would crash the game.
+Installs whose files are links (tools/install.sh) are not touched. The request goes through the plugin's libcurl (`fetch.cpp`): Unity 5.4's TLS
+cannot reach GitHub, and the game exports `Curl_*` symbols of its own, so libcurl is opened with
+`RTLD_DEEPBIND`.
+
+**The mod's options are a tab of Besiege's options window** (`VrOptionsTab`). `MainOptionsMenu`
+builds its pages from data, so a copy of the CONTROLS tab button and a fifth entry in its private
+`tabData` give the mod's settings Besiege's own sliders and arrows (`mod` options show their plain
+name). Saved to settings.txt half a second after the last change.
+
+**The right stick orbits the camera; its click is a middle click.** Right stick sideways (flag 32,
+offset 204) turns `MouseOrbit.x` 90° a second; pressing the stick is the middle mouse button,
+which in Besiege centres the camera on what the pointer is on.
 
 ## Testing
 

@@ -80,6 +80,19 @@ namespace BesiegeVR
         public static float TitleLower = 0.3f;
         /// <summary>Metres the moons and planets orbiting the title's planet are brought towards you.</summary>
         public static float TitleOrbitCloser = 0.25f;
+        /// <summary>Metres the statue that opens the sandboxes and expansions is brought towards you.</summary>
+        public static float TitleExpansionsCloser = 0.35f;
+        /// <summary>Metres the sandboxes' worlds (behind the expansions statue) come nearer.</summary>
+        public static float TitleSandboxesCloser = 0.3f;
+
+        /// <summary>Look for a newer release on GitHub at start, and offer it on the title screen.</summary>
+        public static bool CheckUpdates = true;
+
+        /// <summary>How opaque menu backgrounds are in the headset: 0 none (only buttons and
+        /// text), 1 solid. Besiege's own look is about 0.72.</summary>
+        public static float MenuOpacity = 0.72f;
+        /// <summary>The world behind the translucent menus is blurred in the eyes (the plugin).</summary>
+        public static bool MenuBlur = true;
 
         /// <summary>The title's logo and buttons: a nearer layer, this high and this far away, metres.</summary>
         public static float MenuSize = 0.5f;
@@ -157,6 +170,11 @@ namespace BesiegeVR
             Line(sb, "titleDistance", F(TitleDistance));
             Line(sb, "titleLower", F(TitleLower));
             Line(sb, "titleOrbitCloser", F(TitleOrbitCloser));
+            Line(sb, "titleExpansionsCloser", F(TitleExpansionsCloser));
+            Line(sb, "titleSandboxesCloser", F(TitleSandboxesCloser));
+            Line(sb, "checkUpdates", CheckUpdates ? "true" : "false");
+            Line(sb, "menuOpacity", F(MenuOpacity));
+            Line(sb, "menuBlur", MenuBlur ? "true" : "false");
             Line(sb, "menuSize", F(MenuSize));
             Line(sb, "menuDistance", F(MenuDistance));
             Line(sb, "frameRate", FrameRate);
@@ -200,6 +218,11 @@ namespace BesiegeVR
                 case "titleDistance": TitleDistance = Parse(value, TitleDistance); break;
                 case "titleLower": TitleLower = Parse(value, TitleLower); break;
                 case "titleOrbitCloser": TitleOrbitCloser = Parse(value, TitleOrbitCloser); break;
+                case "titleExpansionsCloser": TitleExpansionsCloser = Parse(value, TitleExpansionsCloser); break;
+                case "titleSandboxesCloser": TitleSandboxesCloser = Parse(value, TitleSandboxesCloser); break;
+                case "checkUpdates": CheckUpdates = value.Trim().ToLower() != "false"; break;
+                case "menuOpacity": MenuOpacity = Mathf.Clamp01(Parse(value, MenuOpacity)); break;
+                case "menuBlur": MenuBlur = value.Trim().ToLowerInvariant() != "false"; break;
                 case "menuSize": MenuSize = Parse(value, MenuSize); break;
                 case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;

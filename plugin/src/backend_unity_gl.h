@@ -44,6 +44,7 @@ public:
     bool takeEyes(uint32_t& id, Layout& layout) override;
     bool takePanel(Layout& layout) override;
     void copyEyes(const Rect& rect, uint64_t image) override;
+    void blurBehind(int eye, uint64_t image, int w, int h, const std::vector<std::array<float, 8>>& quads) override;
     void copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) override;
     void copyPanelTile(const Rect& rect, uint64_t image, int imageW, int imageH, int dx, int dy) override;
     void clearImage(uint64_t image, int imageW, int imageH) override;

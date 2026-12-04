@@ -226,3 +226,51 @@ would hide every part, and keeps the model on the grip between located frames.
 Besiege loads a scene inside one frame. The plugin's own loop goes on, so it sees the game
 stop handing frames: after 0.3 s it shows a spinner and holds the controllers, which needs no
 hook into the game's loading at all and so cannot break it.
+
+## The credits ran by in a second
+
+Clicking "BY SPIDERLING" loads the `CREDITS` scene, and in VR it was back on the title almost at
+once. `CreditsNewController.RollCredits` moves its text with `Translate(0, speed, 0, Space.Self)`
+until the last line passes the top of its canvas; `Translate` moves in world units, which on an
+overlay canvas are pixels and on the camera canvas the mod turns it into about a hundredth of one.
+The fix scales `scrollSpeed` while the canvas is converted. The scene's canvas has three children
+(header, the masked names, footer); they are one window now, at 3640 × 2160 above the 90 %
+whole-screen rule, so the name `Credits` is exempt from it.
+
+## The settings fold-out's tips (December 2026)
+
+Reported: the tips of the settings fold-out (opened from the tools' cog) sat offset. Measured on
+Monado with the fold-out open and the pointer on its tooltip switch: the tip's renderers in the
+window and the raised tip in the headset agree to about 30 pixels, and Besiege itself places a
+right-column switch's tip over the left column (its `Tooltip` at local x -1.06 beside a column
+0.76 wide). Tips ease in from the right for a few frames; the first rectangle the mod logs is
+from that. Nothing in the mod moved them; if it is seen again, note which switch and where the
+tip stood.
+
+## Monado and the opaque window probe
+
+The title's options window was invisible in VR: the plugin hides a menu whose 24 × 24 nearest
+sample is all but black, and that window is a few lines of text on a large empty card. Fixed
+windows skip the probe. A see-through veil for modal windows, a quad layer 2.4 or 8 m wide half a metre
+from the head (VIEW or LOCAL space), was not drawn by Monado at all; 0.3 m wide was. The
+darkening is drawn into the eyes by the mod instead.
+
+## Menu round of December 2026: what was measured
+
+- **Expansion worlds in front of a window.** With `titleDistance` 0.9 m the expansions' worlds,
+  brought 0.4 m nearer, came to 0.49 m from the eye: a window in front of them would have been at
+  0.32 m. `titleSandboxesCloser` is 0.3 (worlds at about 0.52 m) and fixed windows on the title
+  stay at least 0.35 m away. The title's focus depth follows the nearest world in view
+  (`VrTitleFx.NearestWorldMetres`, logged as "title: nearest world").
+- **Mod list glide.** The test machine's mod list scrolls barely two rows, so the drag glide
+  (`VrDragScroll`, deceleration 0.135 a second like `ScrollRect`) could not be seen there; it
+  ends at the list's ends.
+- **Icon brightness.** In the level editor's window and the fanned bars the backgrounds measured
+  (3,3,8) to (6,6,8); the objects' and blocks' pixels mostly above 20/255. The icon ramp (key 1
+  and 6) is opaque from 0.08.
+- **Testing links without a browser.** `PATH=<dir with a fake xdg-open>:$PATH` before the launch
+  script: Unity's `OpenURL` ran the fake (it logged the Discord invite), the loader logged
+  "link opened", the notice showed.
+- **Test hooks used.** `BESIEGEVR_CLICK_UI="Buttons/Destroy"` opens the destroy question in the
+  level editor; `BESIEGEVR_CLICK_ISLAND=LevelSelect` (or 2-4) opens a world's islands;
+  `BESIEGEVR_DUMP_TREE` now prints each RectTransform's rect and anchors and each Graphic's alpha.

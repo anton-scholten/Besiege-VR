@@ -21,6 +21,41 @@ namespace BesiegeVR
         [DllImport(Lib)] static extern int bvr_eyes_drawn(uint poseId, int width, int height, int eyeWidth, int eyeHeight);
         [DllImport(Lib)] static extern int bvr_request(string target, out int length);
         [DllImport(Lib)] static extern int bvr_response(byte[] buffer, int capacity);
+        [DllImport(Lib)] static extern int bvr_fetch(string url);
+        [DllImport(Lib)] static extern int bvr_fetch_status(out int length);
+        [DllImport(Lib)] static extern int bvr_fetch_read(byte[] buffer, int capacity);
+        [DllImport(Lib)] static extern int bvr_fetch_error(System.Text.StringBuilder buffer, int capacity);
+
+        /// <summary>Starts an HTTPS GET through the plugin's libcurl (Unity 5.4's own TLS fails on
+        /// GitHub). False if the plugin is missing or a fetch is still running.</summary>
+        public static bool Fetch(string url)
+        {
+            if (!available) return false;
+            return bvr_fetch(url) != 0;
+        }
+
+        /// <summary>0 while the fetch runs; then the HTTP status, or -1 with FetchError.</summary>
+        public static int FetchStatus()
+        {
+            int length;
+            return available ? bvr_fetch_status(out length) : -1;
+        }
+
+        public static byte[] FetchBody()
+        {
+            int length;
+            bvr_fetch_status(out length);
+            byte[] body = new byte[length];
+            if (length > 0) bvr_fetch_read(body, length);
+            return body;
+        }
+
+        public static string FetchError()
+        {
+            System.Text.StringBuilder b = new System.Text.StringBuilder(512);
+            bvr_fetch_error(b, 512);
+            return b.ToString();
+        }
 
         static bool available;
         static IntPtr renderEvent;

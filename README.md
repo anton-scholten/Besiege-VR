@@ -58,7 +58,9 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | --- | --- | --- |
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
-| | Left stick / right stick | Walk where you look / zoom |
+| | Left stick | Walk where you look |
+| | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
+| | Right stick click | Middle click: centre the camera on what you point at |
 | | Right A / B | `Space` (simulate) / `Escape` |
 | `Alt+V` | | VR on / off |
 | `Alt+R` | Left X | Recentre |
@@ -74,11 +76,14 @@ Keys are rebound in `~/.config/besiege-vr/keys.txt`: `vr-toggle=LeftAlt+V`, Unit
 Each menu floats on its own: **pinned in space** (stays put in the room), **pinned to your
 view** (follows your head) or **docked to a controller** (hovers above it, several stacked
 one above another). Point at a menu and two handles show under it, as in SteamVR's own
-windows (always shown, in the toolbars' dark grey, lighter while you point at one): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
+windows (always shown, in Besiege's dark see-through, red while you point at one): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
 controller to dock it there, anywhere else to leave it in the room; while it is close enough a
 light outline shows where it will go), on the bottom right **corner** to make it bigger or
 smaller. The pause menu, options, the level editor and the block mapper open straight in front
-of you. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
+of you. Windows that only open one at a time (the title's options, mods and achievements, the
+Home menu, the options from the settings panel's `...`, the credits) have no handles: they open
+in front of you at one size, and the Home menu and options darken the world behind them and take
+the controllers until they close. Lists such as the mod list scroll by dragging in them. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
 handles. Arrange mode, where the game ignores clicks, does the same and more:
 
 | Keys | Controller | What it does |
@@ -104,6 +109,25 @@ off.
 The title screen stands around you in 3D. In `settings.txt`: `titleDistance` and `titleSize`
 (metres away and high), `titleLower` (how far below eye level) and `titleOrbitCloser` (how
 much nearer the moons and worlds orbiting the planet come).
+
+**Options:** Besiege's options window has a **VR MOD** tab, right of Controls: how see-through
+the menus' backgrounds are (0: none behind the buttons, 100: opaque), whether the world behind
+them is blurred, the frame rate, fanned toolbars, 3D block previews, drawn controllers, and
+whether to check for updates. They are saved in `~/.config/besiege-vr/settings.txt`.
+
+**Important windows** (the Home menu, the big options window, "destroy your machine?") open
+straight ahead, alone: the other menus are hidden and the world darkened until you close them.
+When the game opens a link (the Discord button, the mod's credit line), a small window says so:
+the page is in your browser on the desktop.
+
+**A world's islands** (click a continent on the title's planet) are seen level from above; turn
+round them with the right stick. Their name stands where the Besiege logo stood.
+
+**Updates:** at start the mod looks for a newer release on GitHub. If there is one, a window on
+the title screen offers it: **Update** installs it (the game you are playing keeps the version it
+started with; restart Besiege to use the new one), **What's new** opens the release page in your
+browser, **Not now** asks again next time. Turn it off with *Check for updates* in the VR MOD tab.
+A copy installed with `install.sh` without `--copy` (links into a checkout) is never updated.
 
 ## If something is wrong
 

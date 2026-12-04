@@ -48,8 +48,9 @@ float cornerLeg(float w, float h) {
 }
 constexpr float kFrameSide = kHandleGap + kHandleLine + 0.002f;   // margin left and right
 constexpr float kFrameBelow = kHandleGap + kHandleLine + 0.002f;  // margin below
-constexpr float kHandleColor[3] = {0.07f, 0.07f, 0.08f};          // the fan tiles' dark grey
-constexpr float kHandleLitColor[3] = {0.30f, 0.30f, 0.33f};       // pointed at or held
+// Premultiplied, with alpha: Besiege's dark see-through panels, and its red under the mouse.
+constexpr float kHandleColor[4] = {0.02f * 0.72f, 0.022f * 0.72f, 0.027f * 0.72f, 0.72f};
+constexpr float kHandleLitColor[4] = {0.80f * 0.95f, 0.18f * 0.95f, 0.13f * 0.95f, 0.95f};  // pointed at or held
 constexpr float kHandleReach = 0.012f;     // hit area beyond the drawn line, all round
 constexpr float kStallSeconds = 0.3f;     // no new frame from the game this long: it is loading
 constexpr int kSpinner = 256;              // the loading ring's picture
@@ -89,6 +90,7 @@ struct PaneState {
     float yaw = 0, pitch = 0, dist = 1;
     XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
     float scale = 1;
+    float fixedScale = 1;  // not saved: a fixed window placed nearer than its reference distance shrinks by this
 };
 
 // Where a group of buttons lives (docs/DESIGN-BUTTONS.md), remembered across runs in groups.txt.
@@ -189,6 +191,7 @@ struct XrHelper::Impl {
     Clock::time_point lastEyesAt = Clock::now();
     bool eyesFrozen = false;  // `vr freeze`: no new eyes on purpose, not a stall
     Swapchain spinnerSc;
+    bool modalLogged = false;
     bool gameLoading = false;  // the mod says a scene is loading (b=1): Besiege's are asynchronous
     bool stalled() const {
         if (gameLoading) return true;
@@ -755,6 +758,85 @@ struct XrHelper::Impl {
                name == "MAPPER" || name == "Mapper" || name == "JournalCanvas_Achievement_UI_List";
     }
 
+    // Of those, the ones in a level that dim the rest of the view and take every click while open.
+    // The "important" windows (VrPanes.IsModal): alone in the headset while open, fixed straight
+    // ahead, the world darkened behind them.
+    static bool modalWindow(const std::string& name) {
+        return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
+               name == "BesiegeVRLink_Notice";
+    }
+
+    // A fixed window opening: on the title where the logo is but at head height, in a level
+    // straight ahead, a little below the eyes; facing the head.
+    void placeFixed(const std::string& name, PaneState& s) {
+        V3 h = of(head.position);
+        V3 forward = rotate(head.orientation, {0, 0, -1});
+        float yaw = std::atan2(forward.x, -forward.z);
+        float dist = opt.panelDistance, pitch = -8.0f * kPi / 180.0f;
+        float shrink = 1;
+        bool square = false;  // faces the way the logo does, not the head
+        V3 logoNormal{0, 0, 1};
+        auto logo = states.find("Title_TITLE_BIT");
+        auto logoLive = live.find("Title_TITLE_BIT");
+        if (logo != states.end() && logoLive != live.end() && frameCount - logoLive->second.lastSeen < 120 && logo->second.hand < 0) {
+            const XrPosef lp = logo->second.view ? compose(head, viewPose(logo->second)) : logo->second.world;
+            V3 d = sub(of(lp.position), h);
+            float flat = std::sqrt(d.x * d.x + d.z * d.z);
+            if (flat > 0.2f) {
+                yaw = std::atan2(d.x, -d.z);
+                dist = flat;
+                pitch = 0;
+                // In front of the planets (the mod's focus depth is theirs), and as large to the
+                // eye as at the logo's distance, where the mod list's size was chosen.
+                if (shownFocus > 0.2f && 0.65f * shownFocus < flat) {
+                    dist = std::max(0.35f, 0.65f * shownFocus);
+                    shrink = dist / flat;
+                }
+                V3 n = rotate(lp.orientation, {0, 0, 1});
+                float nf = std::sqrt(n.x * n.x + n.z * n.z);
+                if (nf > 0.3f) {
+                    logoNormal = {n.x / nf, 0, n.z / nf};
+                    square = true;
+                }
+            }
+        }
+        // Outside the title, the important windows stand where the play space faces (as the
+        // logo does on the title), not wherever the head happened to look.
+        if (!square && modalWindow(name)) {
+            yaw = 0;
+            pitch = 0;
+        }
+        V3 pos = add(h, ahead(yaw, pitch, dist));
+        s.view = false;
+        s.hand = -1;
+        s.fixedScale = shrink;
+        s.world.position = xr(pos);
+        s.world.orientation = square ? facing(pos, add(pos, logoNormal)) : facing(pos, h);
+        auto mods = states.find("Mod_List");
+        if (name != "Mod_List" && name != "Credits" && mods != states.end()) s.scale = mods->second.scale;
+    }
+
+    // A world's islands (LevelSelect*): its name stands where the title's logo stands, at the
+    // logo's scale, and the island under the pointer has its name and objectives (Besiege's
+    // "<LEVEL> TT") just below that. Placed every frame: they have no handles.
+    void placeByLogo(const Pane& p, PaneState& s) {
+        const bool name = p.name == "Title_KingdomName";
+        const bool tip = p.name.size() > 9 && p.name.compare(0, 6, "Title_") == 0 && p.name.compare(p.name.size() - 3, 3, "_TT") == 0;
+        if (!name && !tip) return;
+        auto logo = states.find("Title_TITLE_BIT");
+        if (logo == states.end() || logo->second.view || logo->second.hand >= 0) return;
+        s.view = false;
+        s.hand = -1;
+        s.scale = logo->second.scale;
+        s.world = logo->second.world;
+        if (!tip) return;
+        const float mpp = metresPerPixel() * s.scale;
+        auto kingdom = live.find("Title_KingdomName");
+        const float above = kingdom != live.end() ? kingdom->second.rect.h * mpp : 0.1f;
+        const float down = above / 2 + p.rect.h * mpp / 2 + 0.02f;
+        s.world.position = xr(sub(of(s.world.position), rotate(s.world.orientation, {0, down, 0})));
+    }
+
     // Docked menus stand on their controller one above another, by `stack`, each by its size:
     // placed afresh every frame, so a resized or newly docked one moves the others along.
     void restack() {
@@ -793,6 +875,29 @@ struct XrHelper::Impl {
             s.view = false;
             s.world.position = xr(pos);
             s.world.orientation = facing(pos, of(head.position));
+            return s;
+        }
+        if (p.name == "Title_AlignTopLeft") {
+            // The title's back button (from the sandboxes and expansions): left of the middle,
+            // a little up, large; in its corner it was far out at the edge of the view.
+            V3 forward = rotate(head.orientation, {0, 0, -1});
+            float headYaw = std::atan2(forward.x, -forward.z);
+            V3 pos = add(of(head.position), ahead(headYaw - 23.0f * kPi / 180.0f, 13.0f * kPi / 180.0f, 0.98f));
+            s.view = false;
+            s.world.position = xr(pos);
+            s.world.orientation = facing(pos, of(head.position));
+            s.scale = 2.0f;
+            return s;
+        }
+        if (p.name == "Title_AlignBottomRight") {
+            // The title's "Join our community": low and centred, under the planet, tilted up.
+            V3 forward = rotate(head.orientation, {0, 0, -1});
+            float headYaw = std::atan2(forward.x, -forward.z);
+            V3 pos = add(of(head.position), ahead(headYaw, -40.0f * kPi / 180.0f, 1.2f));
+            s.view = false;
+            s.world.position = xr(pos);
+            s.world.orientation = facing(pos, of(head.position));
+            s.scale = 2.3f;
             return s;
         }
         float fx = (float(p.rect.x - screen.x) + p.rect.w * 0.5f) / float(std::max(screen.w, 1)) - 0.5f;
@@ -1053,6 +1158,41 @@ struct XrHelper::Impl {
 
     // --- per frame ------------------------------------------------------------
 
+    // The translucent menus as `view` saw them, for blurring what is behind them in that eye's
+    // picture (`menuBlur`, the VR MOD tab): each quad's corners in normalised device
+    // coordinates, bottom left, bottom right, top left, top right. Placed as they are now; the
+    // eyes were rendered a few frames ago, and the blur's soft edge hides the difference.
+    std::vector<std::array<float, 8>> blurQuads(const EyeView& view) const {
+        std::vector<std::array<float, 8>> out;
+        std::set<std::string> translucent;
+        for (const Pane& p : shownPanes)
+            if (translucentMenu(p)) translucent.insert(p.name);
+        std::vector<PaneTarget> all = targets();
+        bool modalUp = false;
+        for (const PaneTarget& t : all) modalUp = modalUp || (t.modal && !t.raised);
+        XrPosef eye;
+        eye.position = {view.pos[0], view.pos[1], view.pos[2]};
+        eye.orientation = {view.ori[0], view.ori[1], view.ori[2], view.ori[3]};
+        const XrPosef toEye = inverse(eye);
+        const float l = std::tan(view.fov[0]), r = std::tan(view.fov[1]), u = std::tan(view.fov[2]), d = std::tan(view.fov[3]);
+        for (const PaneTarget& t : all) {
+            if (t.raised || t.handle || t.cylinder || t.eyeOnly || !translucent.count(t.name)) continue;
+            if (modalUp && !t.modal) continue;  // hidden behind the modal window
+            const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
+            std::array<float, 8> q{};
+            bool front = true;
+            for (int i = 0; i < 4 && front; i++) {
+                V3 w = add(of(t.pose.position), rotate(t.pose.orientation, {cx[i] * t.width / 2, cy[i] * t.height / 2, 0}));
+                V3 v = add(of(toEye.position), rotate(toEye.orientation, w));
+                if (v.z > -0.05f) front = false;
+                q[2 * i] = (2 * (v.x / -v.z) - (r + l)) / (r - l);
+                q[2 * i + 1] = (2 * (v.y / -v.z) - (u + d)) / (u - d);
+            }
+            if (front) out.push_back(q);
+        }
+        return out;
+    }
+
     // Takes whatever the backend has captured since last frame into the swapchains.
     // `takeNewEyes` false: keep the eyes on show (reprojection test), menus still update.
     void uploadPending(bool takeNewEyes) {
@@ -1061,9 +1201,18 @@ struct XrHelper::Impl {
         Layout l;
         auto t0 = Clock::now();
         if (takeNewEyes && backend.takeEyes(id, l) && ring[id % kRing].id == id) {
+            std::vector<std::array<float, 8>> blur[2];
+            if (l.menuBlur)
+                for (int e = 0; e < 2; e++) blur[e] = blurQuads(ring[id % kRing].eye[e]);
             bool ok = ensureSwapchain(eyes[0], l.left.w, l.left.h) && ensureSwapchain(eyes[1], l.right.w, l.right.h) &&
-                      fill(eyes[0], [&](uint64_t image) { backend.copyEyes(l.left, image); }) &&
-                      fill(eyes[1], [&](uint64_t image) { backend.copyEyes(l.right, image); });
+                      fill(eyes[0], [&](uint64_t image) {
+                          backend.copyEyes(l.left, image);
+                          backend.blurBehind(0, image, l.left.w, l.left.h, blur[0]);
+                      }) &&
+                      fill(eyes[1], [&](uint64_t image) {
+                          backend.copyEyes(l.right, image);
+                          backend.blurBehind(1, image, l.right.w, l.right.h, blur[1]);
+                      });
             uploadMs += msSince(t0);
             if (ok) {
                 lastEyesAt = Clock::now();
@@ -1109,7 +1258,23 @@ struct XrHelper::Impl {
             }
             // A menu with a place of its own gets its handles painted around it.
             auto st = states.find(p.name);
-            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && st != states.end() && p.rect.w > 0 && p.rect.h > 0;
+            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && st != states.end() &&
+                                p.rect.w > 0 && p.rect.h > 0;
+            // A fixed window that was closed (unseen for a while) opens in front again.
+            if (p.lift == 0 && fixedWindow(p.name) && headValid && st != states.end() && frameCount - pane.lastSeen > 30) {
+                placeFixed(p.name, st->second);
+                statesDirty = true;
+            } else if (p.lift == 0 && fixedWindow(p.name) && headValid && st != states.end() && st->second.fixedScale < 1 &&
+                       shownFocus > 0.2f) {
+                // The scene came nearer than the open window (the title's expansions swing in):
+                // it moves in front again, never back out.
+                V3 d = sub(of(st->second.world.position), of(head.position));
+                if (std::max(0.35f, 0.65f * shownFocus) < 0.85f * std::sqrt(d.x * d.x + d.z * d.z)) {
+                    placeFixed(p.name, st->second);
+                    statesDirty = true;
+                }
+            }
+            if (p.lift == 0 && st != states.end()) placeByLogo(p, st->second);
             float tw = 0, th = 0;
             const int lit = (litHandles.count("@move:" + p.name) ? 1 : 0) | (litHandles.count("@size:" + p.name) ? 2 : 0);
             if (framed) {
@@ -1148,6 +1313,7 @@ struct XrHelper::Impl {
             if (p.lift > 0) continue;  // raised: placed by its parent menu, nothing of its own to keep
             if (headValid && states.find(p.name) == states.end()) {
                 PaneState s = defaultState(p);
+                if (fixedWindow(p.name)) placeFixed(p.name, s);
                 // The toolbars, fanned in the game (VrFanUi), stand on the controllers: the
                 // tools on the left, the blocks on the right.
                 // The tools above the blocks, both on the left controller: the right one points.
@@ -1241,7 +1407,7 @@ struct XrHelper::Impl {
         auto it = states.find(name);
         if (it == states.end()) return;
         PaneState& s = it->second;
-        float k = metresPerPixel() * s.scale;
+        float k = metresPerPixel() * s.scale * s.fixedScale;
         float dx = ((now.x + now.w * 0.5f) - (was.x + was.w * 0.5f)) * k;
         float dy = -((now.y + now.h * 0.5f) - (was.y + was.h * 0.5f)) * k;  // window rows run down
         if (s.hand >= 0) {
@@ -1263,7 +1429,9 @@ struct XrHelper::Impl {
         const Rect content{mx, 0, std::max(1, w - 2 * mx), std::max(1, h - mb)};
         backend.clearImageClear(image, w, h);
         backend.copyPanelInto(p.atlas, image, w, h, content);
-        if (!p.keyed) backend.opaqueRect(image, w, h, content);
+        // Keyed and translucent menus carry their alpha from the cut (the player's menu
+        // opacity); forced opaque here, the level editor's window ignored that setting.
+        if (!p.keyed && !translucentMenu(p)) backend.opaqueRect(image, w, h, content);
         // A capsule: a line with round ends, as rows (or columns) of scissored clears, each as
         // long as the circle of the end allows at that row.
         auto capsule = [&](float x0, float y0, float x1, float y1, bool lit) {  // metres from the top-left
@@ -1280,7 +1448,7 @@ struct XrHelper::Impl {
                 const int n = len - 2 * cut;
                 if (n <= 0) continue;
                 Rect run = across ? Rect{ax + cut, ay + i, n, 1} : Rect{ax + i, ay + cut, 1, n};
-                backend.fillRect(image, w, h, run, c[0], c[1], c[2], 1.0f);
+                backend.fillRect(image, w, h, run, c[0], c[1], c[2], c[3]);
             }
         };
         const float left = kFrameSide, right = kFrameSide + tw;
@@ -1342,6 +1510,7 @@ struct XrHelper::Impl {
                 t.width = r.w * k;
                 t.height = r.h * k;
                 t.rect = r;
+                t.modal = parent->modal;
                 out.push_back(t);
                 continue;
             }
@@ -1351,11 +1520,13 @@ struct XrHelper::Impl {
             PaneTarget t;
             t.name = p.name;
             t.pose = localPose(s->second);
-            t.width = l->second.rect.w * mpp * s->second.scale;
-            t.height = l->second.rect.h * mpp * s->second.scale;
+            t.width = l->second.rect.w * mpp * s->second.scale * s->second.fixedScale;
+            t.height = l->second.rect.h * mpp * s->second.scale * s->second.fixedScale;
             t.rect = l->second.rect;
             t.seeThrough = p.keyed || translucentMenu(p);
+            t.modal = modalWindow(p.name);
             out.push_back(t);
+            if (fixedWindow(p.name)) continue;  // no handles
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep the place given them in
             // arrange mode: handles there sat on the text.
@@ -1558,9 +1729,18 @@ struct XrHelper::Impl {
         if (frame.shouldRender) {
             // Space-pinned menus and button groups, then view-pinned menus over them, each in the
             // game's order; grab bars on top.
+            // A modal window open (the Home menu): everything else, then the window and its raised
+            // parts on top. The world behind it is darkened by the mod, in the eyes' pictures: a
+            // veil quad here was not drawn by Monado past about the view's own angle.
+            bool modalUp = false;
+            for (const PaneTarget& t : panes) modalUp = modalUp || (t.modal && !t.raised);
+            // Only the modal window and its raised parts while one is open: the other menus
+            // cannot be used then, and showed through it.
+            for (int stage = modalUp ? 1 : 0; stage < (modalUp ? 2 : 1); stage++) {
             for (int pass = 0; pass < 2; pass++) {
                 for (const PaneTarget& t : panes) {
                     if (t.handle) continue;
+                    if (modalUp && t.modal != (stage == 1)) continue;
                     if (t.raised) {  // over its parent, after both passes
                         if (pass == 0) continue;
                         const PaneLive& pane = live.at(t.name);
@@ -1634,8 +1814,10 @@ struct XrHelper::Impl {
                     addQuad(q, kRankPane, pane.lastSeen);
                 }
             }
+            }
             for (const PaneTarget& t : panes) {
                 if (!t.handle || t.unseen || !barColor.released) continue;
+                if (modalUp && !t.modal) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -1769,9 +1951,19 @@ struct XrHelper::Impl {
         restack();
         std::vector<PaneTarget> panes = targets();
         ControllerResult result;
+        // A modal window open: the controllers see only it, and nothing points into the world.
+        std::vector<PaneTarget> modal;
+        for (const PaneTarget& t : panes)
+            if (t.modal) modal.push_back(t);
+        bool modalUp = false;
+        for (const PaneTarget& t : modal) modalUp = modalUp || !t.raised;
+        if (modalUp != modalLogged) {
+            modalLogged = modalUp;
+            fprintf(stderr, "[vr] modal window %s\n", modalUp ? "open: the rest dimmed, input to it only" : "closed");
+        }
         if (haveControllers)
-            controllers.update(frame.predictedDisplayTime, local, panes, head, backend.window(), focused && !stalled(), arrange,
-                               latest.pointerX, latest.pointerY, result);
+            controllers.update(frame.predictedDisplayTime, local, modalUp ? modal : panes, head, backend.window(),
+                               focused && !stalled(), arrange, modalUp ? -1 : latest.pointerX, latest.pointerY, result);
 
         // The pose for the game, with the world pointer when there is one.
         WirePose aimWire;
@@ -1808,8 +2000,9 @@ struct XrHelper::Impl {
         }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
         const float walk[2] = {result.walkX, result.walkY};
+        const float orbit[2] = {result.orbitX, 0};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

@@ -16,11 +16,13 @@ namespace BesiegeVR
         public const int SizeWithPointer = 140;
         public const int SizeWithHands = 196;
         public const int SizeWithWalk = 204;
+        public const int SizeWithOrbit = 212;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
         public const uint FlagRightHand = 8u;
         public const uint FlagWalk = 16u;
+        public const uint FlagOrbit = 32u;
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
         public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last
 
@@ -36,6 +38,8 @@ namespace BesiegeVR
         public bool TrackingValid;
         /// <summary>The left thumbstick (x right, y forward, -1..1), zero at rest: the player walks.</summary>
         public Vector2 Walk;
+        /// <summary>The right thumbstick sideways (-1..1), zero at rest: Besiege's camera orbits.</summary>
+        public float Orbit;
         public uint PoseId;
         public uint Flags;
         public int RecommendedWidth;
@@ -154,7 +158,13 @@ namespace BesiegeVR
             }
             bool walk = (Flags & FlagWalk) != 0 && d.Length >= SizeWithWalk;
             Walk = walk ? new Vector2(F32(d, 196), F32(d, 200)) : Vector2.zero;
-            ParseModels(d, walk || (d.Length >= SizeWithWalk && U32(d, SizeWithHands) != ModelMagic) ? SizeWithWalk : SizeWithHands);
+            bool orbit = (Flags & FlagOrbit) != 0 && d.Length >= SizeWithOrbit;
+            Orbit = orbit ? F32(d, 204) : 0f;
+            // The controller models follow the fixed answer, which grew twice (walk, orbit).
+            int models = SizeWithHands;
+            if (d.Length >= SizeWithWalk && U32(d, SizeWithHands) != ModelMagic) models = SizeWithWalk;
+            if (models == SizeWithWalk && d.Length >= SizeWithOrbit && U32(d, SizeWithWalk) != ModelMagic) models = SizeWithOrbit;
+            ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
             if (PreviewShown)

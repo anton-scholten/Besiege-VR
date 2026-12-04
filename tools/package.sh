@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Builds everything and packs a release for players: dist/besiege-vr-linux-x86_64.tar.gz,
-# laid out as the Besiege folder, so it is extracted straight into it.
+# laid out as the Besiege folder, so it is extracted straight into it, and
+# dist/besiege-vr-update.tar, the same uncompressed, which the mod's updater downloads.
 #
 #   BesiegeVR/BesiegeVR.dll, BesiegeVR.Loader.dll
 #   run_besiegevr.sh, libdoorstop.so
@@ -47,5 +48,8 @@ Source and troubleshooting: https://github.com/anton-scholten/Besiege-VR
 TXT
 
 tar -C "$STAGE" -czf "$DIST/besiege-vr-linux-x86_64.tar.gz" .
+# The same files uncompressed, for the mod's updater (the game's Mono has no zlib). Attach both
+# to a GitHub release tagged vX.Y.Z above VrVersion.Current (BesiegeVR/BesiegeVRScripts/VrUpdate.cs).
+tar -C "$STAGE" --format=ustar -cf "$DIST/besiege-vr-update.tar" .
 echo "Packaged $DIST/besiege-vr-linux-x86_64.tar.gz:"
 tar -tzf "$DIST/besiege-vr-linux-x86_64.tar.gz"

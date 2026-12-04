@@ -8,6 +8,7 @@
 
 #include <openxr/openxr.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -50,6 +51,10 @@ public:
     // Copy a window rectangle of the last taken eyes into a swapchain image of its size,
     // the right way up for the API.
     virtual void copyEyes(const Rect& rect, uint64_t image) = 0;
+    // Blurs, in an eye image just filled by copyEyes, the areas behind the menus: each quad its
+    // four corners in normalised device coordinates (x, y; bottom left, bottom right, top left,
+    // top right). The picture comes from that eye's own copy, not the image.
+    virtual void blurBehind(int /*eye*/, uint64_t /*image*/, int /*w*/, int /*h*/, const std::vector<std::array<float, 8>>& /*quads*/) {}
 
     // Copy a window rectangle of the last taken panel into a swapchain image of
     // imageW x imageH, which may be larger: see fillsWholeImage.

@@ -31,6 +31,7 @@ namespace BesiegeVR
         readonly VrPointer pointer = new VrPointer();
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
+        readonly VrLinkNotice linkNotice = new VrLinkNotice();
         readonly VrFanUi fanUi = new VrFanUi();
         readonly VrPreview preview = new VrPreview();
         readonly VrNoDrag noDrag = new VrNoDrag();
@@ -357,7 +358,7 @@ namespace BesiegeVR
         void TestHooks()
         {
             float now = Time.realtimeSinceStartup;
-            if (!testStarted && now > 20f)
+            if (!testStarted && now > 20f && Application.loadedLevelName != "INITIALISER")
             {
                 testStarted = true;
                 string level = System.Environment.GetEnvironmentVariable("BESIEGEVR_LOAD_LEVEL");
@@ -484,11 +485,22 @@ namespace BesiegeVR
                     }
                     GameObject g = GameObject.Find(name);
                     UnityEngine.UI.Button b = g != null ? g.GetComponent<UnityEngine.UI.Button>() : null;
-                    if (b == null && g != null && g.GetComponent<Collider>() != null)
+                    SimpleUIButton ui = g != null ? g.GetComponent<SimpleUIButton>() : null;
+                    if (ui != null)
+                    {
+                        // Besiege's UIButton takes clicks from its own raycast in LateUpdate.
+                        VrLog.Info("test: clicking UIButton " + name);
+                        uiClicked.Add(name);
+                        System.Reflection.MethodInfo fire = typeof(SimpleUIButton).GetMethod("_InvokeOnClick",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                        if (fire != null) fire.Invoke(ui, null);
+                        continue;
+                    }
+                    if (b == null && g != null && (g.GetComponent<Collider>() != null || g.GetComponent<ClickBehaviour>() != null))
                     {
                         VrLog.Info("test: clicking " + name);
                         uiClicked.Add(name);
-                        foreach (string m in new string[] { "OnMouseEnter", "OnMouseOver", "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton", "OnClickReleased" })
+                        foreach (string m in new string[] { "OnMouseEnter", "OnMouseOver", "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton", "OnClickReleased", "OnClicked" })
                             g.SendMessage(m, SendMessageOptions.DontRequireReceiver);
                         continue;
                     }
@@ -529,6 +541,7 @@ namespace BesiegeVR
                 noDrag.Update();
                 timer.Reset();
                 timer.Start();
+                linkNotice.Update();
                 panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null);
                 // On the screen every menu is already in the picture; separate copies would cover it.
                 if (screenMode) panes.RemoveAll(IsNotGameView);
@@ -587,6 +600,8 @@ namespace BesiegeVR
             // coming, and the plugin's own stall test never saw it. It shows its spinner for this too.
             return layout.Query(panes) + "&u=" + uiSerial + (Loading() ? "&b=1" : "")
                    + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                   + "&o=" + VrSettings.MenuOpacity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+                   + (VrSettings.MenuBlur ? "&mb=1" : "")
                    + arrange.TakeQuery();
         }
 
@@ -660,6 +675,20 @@ namespace BesiegeVR
             return orbit.wasdSpeed * 100f * 0.72f * (0.1f + 5f * Mathf.Pow(f, 0.7f));
         }
 
+        const float OrbitDegreesPerSecond = 90f;
+
+        // The right stick sideways turns Besiege's own camera round what it orbits (the machine,
+        // or the block centred by a middle click), as dragging with the right mouse button does.
+        void Orbit()
+        {
+            float stick = Link.Orbit;
+            if (Mathf.Abs(stick) < 0.01f) return;
+            MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
+            if (orbit == null) orbit = Object.FindObjectOfType<MouseOrbit>();
+            if (orbit == null || !orbit.isActive) return;
+            orbit.x += stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime;
+        }
+
         void Walk(Quaternion anchorRotation, float scale)
         {
             if (walkedScene != Application.loadedLevelName)
@@ -718,7 +747,11 @@ namespace BesiegeVR
         /// </summary>
         float FocusMetres()
         {
-            if (titleCamera != null) return VrSettings.TitleDistance;
+            if (titleCamera != null)
+            {
+                float near = titleFx.NearestWorldMetres(titleCamera);
+                return near > 0.2f ? Mathf.Min(VrSettings.TitleDistance, near) : VrSettings.TitleDistance;
+            }
             if (VrSettings.Mode == VrSettings.ModeTable)
                 return Mathf.Sqrt(VrSettings.TableDistance * VrSettings.TableDistance + VrSettings.TableHeight * VrSettings.TableHeight);
             if (MouseOrbit.hasInstance() && MouseOrbit.Instance.distance > 0f)
@@ -774,7 +807,9 @@ namespace BesiegeVR
             Application.runInBackground = runInBackgroundBefore;
             pace.Restore();
             titleFx.Restore();
+            linkNotice.Restore();
             noDrag.Restore();
+            VrPanes.RestoreBacks();
             pointer.Release();
             hands.Destroy();
             preview.Release();
@@ -815,6 +850,7 @@ namespace BesiegeVR
             if (titleCamera != null)
             {
                 UpdateTitleDepth(titleCamera);
+                TurnIslands();
                 float extra;
                 TitleAnchor(titleCamera, out anchorPosition, out anchorRotation, out scale, out extra);
                 foreach (Camera c in stack)
@@ -833,6 +869,7 @@ namespace BesiegeVR
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
                 Walk(anchorRotation, scale);
+                Orbit();
                 anchorPosition += walked;
                 foreach (Camera c in stack)
                 {
@@ -1037,6 +1074,7 @@ namespace BesiegeVR
                 // A button of a menu outside HUD (the title's, options): its own root, too.
                 foreach (Transform k in r.Keep)
                     if (k != null && (hud == null || k.root != hud.transform)) HideAllBut(k.root.gameObject, raisedKeep);
+                ShiftKept(r, true);
                 RenderTexture was = RenderTexture.active;
                 RenderTexture.active = apartTexture;
                 GL.Clear(true, true, Color.black);
@@ -1050,6 +1088,7 @@ namespace BesiegeVR
                     c.Render();
                     c.targetTexture = null;
                 }
+                ShiftKept(r, false);
                 foreach (Renderer h in raisedHidden)
                     if (h != null) h.enabled = true;
                 raisedHidden.Clear();
@@ -1060,6 +1099,37 @@ namespace BesiegeVR
                 RenderTexture own = OwnTexture(r.Name, w, h2);
                 Graphics.CopyTexture(apartTexture, 0, 0, x, apartTexture.height - top - h2, w, h2, own, 0, 0, 0, 0);
                 raisedDrawn.Add(r.Name);
+            }
+        }
+
+        readonly List<Vector3> shiftedFrom = new List<Vector3>();
+
+        // A part Besiege drew partly off the screen (VrFanUi.Raised.Shift) is moved onto it for
+        // its own render, by the same window pixels through the camera that draws it, and back.
+        void ShiftKept(VrFanUi.Raised r, bool on)
+        {
+            if (r.Shift == Vector2.zero) return;
+            if (!on)
+            {
+                for (int i = 0; i < r.Keep.Count && i < shiftedFrom.Count; i++)
+                    if (r.Keep[i] != null) r.Keep[i].position = shiftedFrom[i];
+                shiftedFrom.Clear();
+                return;
+            }
+            shiftedFrom.Clear();
+            foreach (Transform k in r.Keep)
+            {
+                shiftedFrom.Add(k != null ? k.position : Vector3.zero);
+                if (k == null) continue;
+                Camera cam = null;
+                // Besiege's mesh interface is drawn by an orthographic camera (HUD Cam); the
+                // mod's uGUI camera, perspective, sees the layer too.
+                foreach (Camera c in uiStack)
+                    if ((c.cullingMask & (1 << k.gameObject.layer)) != 0 && (cam == null || (c.orthographic && !cam.orthographic))) cam = c;
+                if (cam == null) continue;
+                Vector3 at = cam.WorldToScreenPoint(k.position);
+                Vector3 to = at + new Vector3(r.Shift.x, -r.Shift.y, 0f);   // screen y is up
+                k.position = cam.ScreenToWorldPoint(to);
             }
         }
 
@@ -1559,10 +1629,55 @@ namespace BesiegeVR
             float back = distance * scale - titleDepth;   // negative: in front of the camera
             rotation = t.rotation;
             position = t.position - t.forward * back;
+            if (planets && Leveled(t))
+            {
+                // A world's islands (LevelSelect*): Besiege looks down on them 28 degrees, and
+                // that view taken whole tilted the islands forward in the headset. Level, from
+                // the same place on the camera's line through them, turned about them by the
+                // right stick (islandYaw): the player looks down on level ground.
+                Vector3 target = t.position + t.forward * titleDepth;
+                Quaternion turn = Quaternion.Euler(0f, islandYaw, 0f);
+                rotation = Quaternion.Euler(0f, t.eulerAngles.y + islandYaw, 0f);
+                position = target - turn * t.forward * (distance * scale) + Vector3.up * (VrSettings.TitleLower * scale);
+            }
             // The planets a little lower than straight ahead: the player looks down on them.
-            if (planets) position += t.up * (VrSettings.TitleLower * scale);
+            else if (planets) position += t.up * (VrSettings.TitleLower * scale);
             extraFar = Mathf.Max(0f, back);
+            if (planets)
+            {
+                TitleEye = position;
+                TitleScale = scale;
+                TitleFar = c.farClipPlane + extraFar;
+            }
         }
+
+        // The islands' view turned by the right stick, degrees; back to 0 in each new scene.
+        float islandYaw;
+        string islandScene = "";
+
+        /// <summary>A title camera that looks down on its scene (a world's islands), not
+        /// straight ahead like the title's planets.</summary>
+        static bool Leveled(Transform t)
+        {
+            float pitch = Mathf.DeltaAngle(0f, t.eulerAngles.x);
+            return Mathf.Abs(pitch) > 3f;
+        }
+
+        void TurnIslands()
+        {
+            if (islandScene != Application.loadedLevelName)
+            {
+                islandScene = Application.loadedLevelName;
+                islandYaw = 0f;
+            }
+            if (titleCamera == null || !Leveled(titleCamera.transform)) return;
+            islandYaw = Mathf.Repeat(islandYaw + Link.Orbit * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+        }
+
+        /// <summary>Where the title's eyes are drawn from (the planets' stand-in for the head),
+        /// units per metre there, and how far they see: for the star field (VrStars).</summary>
+        public static Vector3 TitleEye;
+        public static float TitleScale = 1f, TitleFar = 100f;
 
         /// <summary>
         /// How deep the title's scene sits in front of its camera: rays straight down the
@@ -1697,6 +1812,36 @@ namespace BesiegeVR
         }
 
         // `local`, `turn`: the eye in tracking space, recentred; each camera maps it through its anchor.
+        static Material dimMaterial;
+
+        // Besiege's dark see-through over the whole of an eye's picture, behind a modal window
+        // (the Home menu). In the eyes, not as a quad of the plugin's: Monado drew nothing of a
+        // quad near the head much wider than the view.
+        static void DimEye(RenderTexture target)
+        {
+            if (dimMaterial == null)
+            {
+                Shader shader = Shader.Find("Particles/Alpha Blended");
+                if (shader == null) return;
+                dimMaterial = new Material(shader);
+                dimMaterial.SetColor("_TintColor", new Color(0.01f, 0.01f, 0.015f, 0.3f));   // the shader doubles it
+            }
+            RenderTexture before = RenderTexture.active;
+            RenderTexture.active = target;
+            GL.PushMatrix();
+            GL.LoadOrtho();
+            dimMaterial.SetPass(0);
+            GL.Begin(GL.QUADS);
+            GL.Color(Color.white);
+            GL.Vertex3(0f, 0f, 0f);
+            GL.Vertex3(0f, 1f, 0f);
+            GL.Vertex3(1f, 1f, 0f);
+            GL.Vertex3(1f, 0f, 0f);
+            GL.End();
+            GL.PopMatrix();
+            RenderTexture.active = before;
+        }
+
         void RenderEye(RenderTexture target, Vector3 local, Quaternion turn, float[] tan)
         {
             savedPosition.Clear();
@@ -1741,6 +1886,7 @@ namespace BesiegeVR
                     c.orthographic = true;
                 }
             }
+            if (VrPanes.ModalOpen) DimEye(target);
 
             // Local poses restore correctly whatever the parenting between cameras.
             for (int i = 0; i < stack.Count; i++)

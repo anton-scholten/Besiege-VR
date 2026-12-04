@@ -18,17 +18,23 @@ BESIEGEVR_RUNTIME=/usr/share/openxr/1/openxr_monado.json ./run_besiegevr.sh ./Be
 `BESIEGEVR_RUNTIME=/nonexistent.json` this runs flat, no headset needed.
 
 Two switches for the mod, to test without clicking: `BESIEGEVR_LOAD_LEVEL` loads a scene (its
-name, e.g. `BARREN EXPANSE`, or build index) 20 s after the start, and `BESIEGEVR_STATS_EVERY=15`
+name, e.g. `BARREN EXPANSE`, `CREDITS`, or build index) 20 s after the start and once the
+title has loaded (a slow start was still in `INITIALISER` at 20 s, and the switch did nothing), and `BESIEGEVR_STATS_EVERY=15`
 logs `vr stats` every 15 s.
 
 Clicking through Besiege's own buttons, so the game's own paths run (the level editor loads
 asynchronously only that way): `BESIEGEVR_CLICK_ISLAND` presses a title island or start
 button by its `levelToLoad`, or `LevelEditor` for the level editor's button;
 `BESIEGEVR_CLICK_UI` presses buttons by path (`;`-separated), each once when it shows, not
-before `BESIEGEVR_CLICK_AT` seconds (default 20): uGUI ones through `onClick`, Besiege's mesh ones
-(anything with a collider) by sending the mouse messages its ClickBehaviours take
-(`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list). `+parent/child` switches on an
-inactive child instead (it stays wherever it was put: the settings fold-out comes up off screen).
+before `BESIEGEVR_CLICK_AT` seconds (default 20): uGUI ones through `onClick`, Besiege's
+`UIButton`s (the options window's tabs, which take clicks from their own raycast in LateUpdate)
+through their private `_InvokeOnClick`, Besiege's mesh ones (anything with a collider or a
+ClickBehaviour) by sending the mouse messages and `OnClicked`
+(`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list, `Mover/MAIN/SANDBOXES` the
+sandboxes, `HUD/TopBar/Align (Top Right)/SettingsContainer/SettingsButton` the settings
+fold-out in a level). `+parent/child` switches on an
+inactive child instead (it stays wherever it was put: the settings fold-out came up off screen
+that way; click its button instead).
 `BESIEGEVR_DUMP_TREE` also takes `type:Name`, every object carrying a component of that type.
 For 40 s after such a click
 the mod logs slow frames and every change of the loading flags. `BESIEGEVR_EXPERIMENT` takes

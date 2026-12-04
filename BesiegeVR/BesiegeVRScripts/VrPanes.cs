@@ -67,12 +67,64 @@ namespace BesiegeVR
         // not the menu: left out of the menu's rectangle.
         const float BackdropShare = 0.8f;
 
+        // The Home menu (the level's "RETURN TO MENU"): Besiege's panel behind it stops short of
+        // its last lines (quit, cancel). Its panel is hidden while VR runs and the menu gets an
+        // even margin, all of it the menus' own see-through background in the headset.
+        const string HomeMenu = "RETURN TO MENU";
+
+        /// <summary>A level's Home menu or big options are open: the plugin gives them every click
+        /// and the eyes are darkened behind them (VrRig.DimEye).</summary>
+        public static bool ModalOpen;
+        const float HomeMargin = 56f;
+        static readonly List<Renderer> hiddenBacks = new List<Renderer>();
+
+        static void HideBack(Transform back)
+        {
+            Renderer r = back != null ? back.GetComponent<Renderer>() : null;
+            if (r == null || !r.enabled) return;
+            r.enabled = false;
+            hiddenBacks.Add(r);
+        }
+
+        /// <summary>Puts back the menu panels hidden for VR.</summary>
+        public static void RestoreBacks()
+        {
+            foreach (Renderer r in hiddenBacks)
+                if (r != null) r.enabled = true;
+            hiddenBacks.Clear();
+        }
+
+        /// <summary>Extra room round a window's content, window pixels: the options window's text
+        /// ran to its card's edges, the Home menu's panel stops short of its last lines.</summary>
+        static float Margin(string name)
+        {
+            if (name == HomeMenu) return HomeMargin;
+            if (name == "OptionsMenu") return 96f;
+            if (name == "Mod List") return 40f;
+            if (name == "DestroyConfirm") return 40f;
+            return 0f;
+        }
+
+        /// <summary>The "important" windows: the Home menu, the big options (in a level or the
+        /// title), the destroy-machine question. Alone in the headset, fixed in front, the world
+        /// darkened behind them; the plugin's modalWindow() names the same.</summary>
+        static bool IsModal(string name)
+        {
+            return name == HomeMenu || name == "OptionsMenu" || name == "DestroyConfirm";
+        }
+
+        static Rect Pad(Rect r, float m)
+        {
+            return new Rect(r.x - m, r.y - m, r.width + 2f * m, r.height + 2f * m);
+        }
+
         /// <param name="titleHud">Title mode: the title's logo and buttons (children of the "HUD
         /// Cam" object) are menus too.</param>
         public static List<VrPane> Detect(Rect clip, bool gameView, bool titleHud)
         {
             panes.Clear();
             names.Clear();
+            ModalOpen = VrLinkNotice.Showing;
             if (gameView) Add("GameView", clip, clip);
 
             GameObject hud = GameObject.Find("HUD");
@@ -90,9 +142,12 @@ namespace BesiegeVR
                         continue;
                     }
                     Rect r;
+                    if (child.name == HomeMenu) HideBack(child.Find("BG"));
+                    if (IsModal(child.name)) ModalOpen = true;
                     if (VrSettings.FanUi && IsFanMenu(child.name) && VrFanUi.FanRects.TryGetValue(child.name, out r))
                         Add(child.name, r, clip, child);
-                    else if (MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
+                    else if (MeshRect(child, clip, out r))
+                        Add(child.name, Pad(r, Margin(child.name)), clip, child);
                 }
             }
 
@@ -108,8 +163,16 @@ namespace BesiegeVR
                         if (!child.gameObject.activeInHierarchy || !MeshRect(child, clip, out r)) continue;
                         // The logo and the corner buttons float with nothing behind them: the
                         // black they are drawn over is see-through, softly at the text's edges.
-                        VrPane t = Add("Title_" + child.name, r, clip, child);
-                        if (t != null) t.SeeThrough = t.SoftKey = true;
+                        VrPane t = Add("Title_" + child.name, Pad(r, Margin(child.name)), clip, child);
+                        if (IsModal(child.name)) ModalOpen = true;
+                        // Windows (options, the mod's own) are menus with a background like any
+                        // other: see-through, their text floated over the planets unreadably.
+                        bool window = child.name == "OptionsMenu" || child.name == VrUpdatePanel.Name;
+                        if (t != null && !window)
+                        {
+                            t.SeeThrough = true;
+                            t.SoftKey = true;
+                        }
                     }
                 }
             }
@@ -128,7 +191,11 @@ namespace BesiegeVR
             {
                 GameObject g = rootMenus[i];
                 Rect r;
-                if (g != null && g.activeInHierarchy && MeshRect(g.transform, clip, out r)) Add(RootMenus[i], r, clip, g.transform);
+                if (g != null && g.activeInHierarchy && MeshRect(g.transform, clip, out r))
+                {
+                    Add(RootMenus[i], Pad(r, Margin(RootMenus[i])), clip, g.transform);
+                    if (IsModal(RootMenus[i])) ModalOpen = true;
+                }
             }
 
             Rect mapper;
@@ -142,6 +209,22 @@ namespace BesiegeVR
             foreach (Canvas canvas in canvases)
             {
                 if (canvas == null || !canvas.isRootCanvas || !canvas.enabled || !canvas.gameObject.activeInHierarchy) continue;
+                // The credits are one window: a header, the scrolling names under a mask and a
+                // footer, each a child of the canvas. Apart they were three bars in the headset.
+                if (canvas.GetComponentInChildren<CreditsNewController>() != null)
+                {
+                    Bounds2 all = new Bounds2();
+                    foreach (Transform child in canvas.transform)
+                    {
+                        Rect cr;
+                        if (!child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out cr)) continue;
+                        all.Add(new Vector2(cr.xMin, cr.yMin));
+                        all.Add(new Vector2(cr.xMax, cr.yMax));
+                    }
+                    Rect credits;
+                    if (all.ToRect(out credits)) Add(CreditsPane, credits, clip);
+                    continue;
+                }
                 foreach (Transform child in canvas.transform)
                 {
                     Rect r;
@@ -160,19 +243,75 @@ namespace BesiegeVR
         /// </summary>
         public static bool InTooltip(Transform t, Transform root)
         {
+            if (root != null && root.name == "DestroyConfirm") return false;   // its text is named TooltipText
             for (; t != null && t != root; t = t.parent)
                 if (t.name.Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
             return false;
         }
 
+        static readonly System.Reflection.FieldInfo restScale = typeof(ScaleOnMouseOver).GetField("startScale",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        // Buttons grown by ScaleOnMouseOver this measure: the grown transform and rest / now.
+        static readonly List<Transform> grown = new List<Transform>();
+        static readonly List<float> shrinkBy = new List<float>();
+
         public static bool MeshRect(Transform root, Rect clip, out Rect rect)
+        {
+            // Measured at rest: Besiege's ScaleOnMouseOver grows a button under the mouse (by
+            // 1.4 the title's cog), and the menu grew and shrank in the headset with it. The
+            // hovered button rises on its own (VrFanUi.FindMenuHover), so nothing is cut off.
+            // Its drawn bounds are shrunk back about its pivot; the transforms are not touched
+            // (scaling them back and forth here crashed the player during a level load).
+            grown.Clear();
+            shrinkBy.Clear();
+            if (restScale != null)
+                foreach (ScaleOnMouseOver s in root.GetComponentsInChildren<ScaleOnMouseOver>(false))
+                {
+                    if (s.objToScale == null) continue;
+                    Vector3 rest = (Vector3)restScale.GetValue(s);
+                    float now = Mathf.Abs(s.objToScale.localScale.x);
+                    if (rest == Vector3.zero || now < 1e-6f || Mathf.Abs(Mathf.Abs(rest.x) - now) < 1e-4f) continue;
+                    grown.Add(s.objToScale);
+                    shrinkBy.Add(Mathf.Abs(rest.x) / now);
+                }
+            bool any = MeasureMeshes(root, clip, out rect);
+            grown.Clear();
+            shrinkBy.Clear();
+            return any;
+        }
+
+        // The point as it would be with every grown button above `t` back at rest.
+        static Vector3 AtRest(Transform t, Vector3 p)
+        {
+            for (int i = 0; i < grown.Count; i++)
+                if (t == grown[i] || t.IsChildOf(grown[i]))
+                {
+                    Vector3 pivot = grown[i].position;
+                    p = pivot + (p - pivot) * shrinkBy[i];
+                }
+            return p;
+        }
+
+        static bool MeasureMeshes(Transform root, Rect clip, out Rect rect)
         {
             // Only what was drawn last frame: the HUD keeps whole off-screen strips (the
             // block bar's every block, ZONE COMPLETE's banner) that would stretch a
             // menu across the screen and beyond.
             Bounds2 box = new Bounds2();
             float backdrop = clip.width * clip.height * BackdropShare;
-            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(false))
+            // Scrolled lists draw through a stencil mask (the mod list's rows): whatever draws
+            // with a stencil shader shows only inside the masks, so it counts only there.
+            // Counted whole, the rows scrolled out of the list grew the menu as it scrolled.
+            Renderer[] all = root.GetComponentsInChildren<Renderer>(false);
+            Bounds2 masks = new Bounds2();
+            foreach (Renderer r in all)
+                if (r.enabled && r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Stencil/Mask"))
+                {
+                    Bounds2 m = new Bounds2();
+                    AddRenderer(r, ref m);
+                    masks.Merge(m);
+                }
+            foreach (Renderer r in all)
             {
                 // Not Renderer.isVisible: the interface renders only into a texture, every other
                 // frame, so it is "not visible" half the time. Off-screen parts are clipped instead.
@@ -182,6 +321,7 @@ namespace BesiegeVR
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
                 if (one.Area(clip) >= backdrop) continue;
+                if (r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Stencil")) one.Clip(masks);
                 box.Merge(one);
             }
             return box.ToRect(out rect);
@@ -197,7 +337,8 @@ namespace BesiegeVR
         public static bool IsWindow(string name)
         {
             // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
-            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" ||
+            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" ||
+                   name == VrLinkNotice.Pane ||
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
                    name == "JournalCanvas_Achievement_UI_List";   // the title's achievements
         }
@@ -424,7 +565,21 @@ namespace BesiegeVR
                 for (int i = 0; i < 4; i++) one.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
                 Rect gr;
                 if (one.ToRect(out gr) && gr.width * gr.height > 0.6f * clip.width * clip.height) continue;
-                for (int i = 0; i < 4; i++) box.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
+                // A scrolled list's rows run past its viewport, masked: only what shows counts,
+                // or the achievements list measured with empty bands above and below it.
+                Transform up = g.transform.parent;
+                for (; up != null && up != root.parent; up = up.parent)
+                {
+                    UnityEngine.UI.Mask mask = up.GetComponent<UnityEngine.UI.Mask>();
+                    if ((mask != null && mask.enabled) || up.GetComponent<UnityEngine.UI.RectMask2D>() != null)
+                    {
+                        ((RectTransform)up).GetWorldCorners(corners);
+                        Bounds2 m = new Bounds2();
+                        for (int i = 0; i < 4; i++) m.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
+                        one.Clip(m);
+                    }
+                }
+                box.AddBounds(one);
             }
             return box.ToRect(out rect);
         }
@@ -439,6 +594,7 @@ namespace BesiegeVR
                 Vector3 corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x,
                                              (i & 2) == 0 ? b.min.y : b.max.y,
                                              (i & 4) == 0 ? b.min.z : b.max.z);
+                if (grown.Count > 0) corner = AtRest(r.transform, corner);
                 Vector3 s = camera.WorldToScreenPoint(corner);
                 box.Add(new Vector2(s.x, s.y));
             }
@@ -457,6 +613,9 @@ namespace BesiegeVR
             return best;
         }
 
+        /// <summary>The credits scene's window (one pane, placed in front by the plugin).</summary>
+        public const string CreditsPane = "Credits";
+
         static VrPane Add(string name, Rect r, Rect clip, Transform root = null)
         {
             float xMin = Mathf.Max(r.xMin, clip.xMin), yMin = Mathf.Max(r.yMin, clip.yMin);
@@ -464,7 +623,7 @@ namespace BesiegeVR
             if (xMax - xMin < MinSize || yMax - yMin < MinSize) return null;
             // Whole-screen "menus" are overlays Besiege keeps shown but invisible (ZONE COMPLETE);
             // one would shrink every real menu to fit it in.
-            if (name != "GameView" && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return null;
+            if (name != "GameView" && name != CreditsPane && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return null;
 
             string id = Sanitize(name);
             string unique = id;
@@ -519,6 +678,24 @@ namespace BesiegeVR
                 xMax = Mathf.Max(xMax, p.x);
                 yMin = Mathf.Min(yMin, p.y);
                 yMax = Mathf.Max(yMax, p.y);
+            }
+
+            public void AddBounds(Bounds2 other)
+            {
+                if (!other.any) return;
+                Add(new Vector2(other.xMin, other.yMin));
+                Add(new Vector2(other.xMax, other.yMax));
+            }
+
+            /// <summary>Only what lies inside `other` too (a stencil mask's area); nothing if apart.</summary>
+            public void Clip(Bounds2 other)
+            {
+                if (!any || !other.any) return;
+                xMin = Mathf.Max(xMin, other.xMin);
+                yMin = Mathf.Max(yMin, other.yMin);
+                xMax = Mathf.Min(xMax, other.xMax);
+                yMax = Mathf.Min(yMax, other.yMax);
+                if (xMin >= xMax || yMin >= yMax) any = false;
             }
 
             public void Merge(Bounds2 other)

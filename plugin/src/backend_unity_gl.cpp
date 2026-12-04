@@ -12,6 +12,7 @@
 #define XR_USE_GRAPHICS_API_OPENGL
 #include <openxr/openxr_platform.h>
 
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -128,18 +129,55 @@ const char* kFragmentShader = R"(#version 130
 uniform sampler2D src;
 uniform ivec2 offset;
 uniform int key;
+uniform float floorAlpha;
 out vec4 color;
 void main() {
     vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy) + offset, 0);
     float m = max(c.r, max(c.g, c.b));
     // Besiege's own menus are translucent dark over the game: dark pixels let the world through,
-    // bright ones (text, icons) do not. Premultiplied, so the colour stays as drawn.
-    float menu = max(0.72, min(1.0, m * 4.0));
-    if (key == 1) c.a = m > 2.5 / 255.0 ? menu : 0.0;   // black see-through (fanned bars, raised parts)
+    // bright ones (text, icons) do not. Premultiplied, so the colour stays as drawn. How much
+    // of the world the dark background lets through is the player's (floorAlpha, the mod's
+    // menu opacity): at 0 the background goes, darkened with its alpha so it adds no glow.
+    float menu = max(floorAlpha, clamp((m - 0.08) * 6.0, 0.0, 1.0));
+    // Menus of icons (the fanned bars, the level editor's objects): their backgrounds are at most
+    // 0.031 bright, the blocks and objects drawn on them mostly above 0.08. Those are opaque, as
+    // on the monitor; on the gentler ramp their shaded sides let the world through.
+    float icons = max(floorAlpha, clamp((m - 0.04) * 25.0, 0.0, 1.0));
+    if (key == 1) c.a = m > 2.5 / 255.0 ? icons : 0.0;   // black see-through (fanned bars, raised parts)
+    if (key == 6) c.a = icons;               // a whole menu of icons
     if (key == 2) c.a = min(1.0, m * 3.0);  // premultiplied: over black, as drawn; edges soft
     if (key == 3) c.a = menu;                // a whole menu
     if (key == 4) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // hard: a 3D model's picture
+    if (key == 5) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // tips and info: opaque, to be read over anything
+    if ((key == 1 || key == 3 || key == 6) && c.a < m) c.rgb *= c.a / m;
     color = c;
+}
+)";
+
+// Blur behind a menu: each menu's quad as the eye saw it (its corners in normalised device
+// coordinates, a triangle strip), filled from a quarter-size copy of that eye's picture, softened
+// further by 13 bilinear taps. Opaque: the menu is drawn over it, translucent.
+const char* kBlurVertexShader = R"(#version 130
+uniform vec2 corner[4];
+void main() {
+    gl_Position = vec4(corner[gl_VertexID], 0.0, 1.0);
+}
+)";
+const char* kBlurFragmentShader = R"(#version 130
+uniform sampler2D small;
+uniform vec2 size;     // the eye image, pixels
+uniform vec2 texel;    // one texel of the small copy, in texture coordinates
+out vec4 color;
+void main() {
+    vec2 uv = gl_FragCoord.xy / size;
+    vec3 c = texture(small, uv).rgb * 0.16;
+    for (int i = 0; i < 6; i++) {
+        float a = float(i) * 1.0472;
+        vec2 d = vec2(cos(a), sin(a));
+        c += texture(small, uv + d * texel * 1.6).rgb * 0.08;
+        c += texture(small, uv + vec2(d.y, -d.x) * texel * 3.4).rgb * 0.06;
+    }
+    color = vec4(c, 1.0);
 }
 )";
 
@@ -408,7 +446,11 @@ struct UnityGlBackend::Impl {
     // rows top-down like the frame), the same frame the eyes come from, so tiles and layout
     // always match. Whether a menu really shows comes from the probes, by name.
     GLuint keyProgram = 0;
-    GLint offsetAt = -1, keyAt = -1;
+    GLint offsetAt = -1, keyAt = -1, floorAt = -1;
+    GLuint blurProgram = 0;
+    GLint cornerAt = -1, sizeAt = -1, texelAt = -1;
+    GLuint halfTex[2] = {0, 0}, quarterTex[2] = {0, 0};
+    int blurW[2] = {0, 0}, blurH[2] = {0, 0};
     bool panelFresh = false;
     Layout panelLayout;
     GLuint probeTex = 0;
@@ -452,6 +494,9 @@ struct UnityGlBackend::Impl {
                 }
             }
             if (keyProgram) glDeleteProgram(keyProgram);
+            if (blurProgram) glDeleteProgram(blurProgram);
+            glDeleteTextures(2, halfTex);
+            glDeleteTextures(2, quarterTex);
             glDeleteTextures(1, &probeTex);
             glDeleteTextures(1, &staging[1]);
             glDeleteFramebuffers(1, &readFbo);
@@ -462,6 +507,83 @@ struct UnityGlBackend::Impl {
         }
         if (pbuffer) glXDestroyPbuffer(display, pbuffer);
         if (display) XCloseDisplay(display);
+    }
+
+    void makeBlurGl() {
+        GLuint vs = compileShader(GL_VERTEX_SHADER, kBlurVertexShader);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, kBlurFragmentShader);
+        if (!vs || !fs) return;
+        blurProgram = glCreateProgram();
+        glAttachShader(blurProgram, vs);
+        glAttachShader(blurProgram, fs);
+        glBindFragDataLocation(blurProgram, 0, "color");
+        glLinkProgram(blurProgram);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(blurProgram, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            fprintf(stderr, "[vr] blur shader did not link\n");
+            glDeleteProgram(blurProgram);
+            blurProgram = 0;
+            return;
+        }
+        glUseProgram(blurProgram);
+        glUniform1i(glGetUniformLocation(blurProgram, "small"), 0);
+        cornerAt = glGetUniformLocation(blurProgram, "corner");
+        sizeAt = glGetUniformLocation(blurProgram, "size");
+        texelAt = glGetUniformLocation(blurProgram, "texel");
+        glUseProgram(0);
+    }
+
+    static void sizeTexture(GLuint& tex, int w, int h) {
+        if (!tex) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    void blurBehind(int eye, GLuint image, int w, int h, const std::vector<std::array<float, 8>>& quads) {
+        if (!blurProgram || !eyeTex[eye] || quads.empty() || w < 8 || h < 8) return;
+        if (blurW[eye] != w || blurH[eye] != h) {
+            sizeTexture(halfTex[eye], w / 2, h / 2);
+            sizeTexture(quarterTex[eye], w / 4, h / 4);
+            blurW[eye] = w;
+            blurH[eye] = h;
+        }
+        // Down to a quarter in two linear halvings: a box blur of four pixels, cheaply.
+        auto shrink = [&](GLuint from, int fw, int fh, GLuint to, int tw, int th) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, from, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+            glBlitFramebuffer(0, 0, fw, fh, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        };
+        shrink(eyeTex[eye], w, h, halfTex[eye], w / 2, h / 2);
+        shrink(halfTex[eye], w / 2, h / 2, quarterTex[eye], w / 4, h / 4);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0);
+        glViewport(0, 0, w, h);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_CULL_FACE);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, quarterTex[eye]);
+        glUseProgram(blurProgram);
+        glUniform2f(sizeAt, float(w), float(h));
+        glUniform2f(texelAt, 4.0f / float(w), 4.0f / float(h));
+        for (const auto& q : quads) {
+            glUniform2fv(cornerAt, 4, q.data());
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
+        glUseProgram(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
     bool makeMenuGl() {
@@ -483,10 +605,12 @@ struct UnityGlBackend::Impl {
             keyProgram = 0;
             return false;
         }
+        makeBlurGl();
         glUseProgram(keyProgram);
         glUniform1i(glGetUniformLocation(keyProgram, "src"), 0);
         offsetAt = glGetUniformLocation(keyProgram, "offset");
         keyAt = glGetUniformLocation(keyProgram, "key");
+        floorAt = glGetUniformLocation(keyProgram, "floorAlpha");
         glUseProgram(0);
 
         glGenTextures(1, &probeTex);
@@ -538,6 +662,7 @@ struct UnityGlBackend::Impl {
         glBindTexture(GL_TEXTURE_2D, staging[0]);
         glUseProgram(keyProgram);
         glUniform2i(offsetAt, a.x, a.y);
+        glUniform1f(floorAt, layout.menuOpacity);
         panelLayout = layout;
         for (Pane& p : panelLayout.panes) {
             const Rect& r = p.atlas;
@@ -545,7 +670,8 @@ struct UnityGlBackend::Impl {
             p.hidden = !inside;
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
-            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : p.keyed ? 1 : translucentMenu(p) ? 3 : 0);
+            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : p.keyed && p.lift == 3 ? 5 : p.keyed ? 1
+                                   : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
         glUseProgram(0);
@@ -583,7 +709,7 @@ struct UnityGlBackend::Impl {
         for (Pane& p : panelLayout.panes) {
             if (p.hidden || p.lift > 0) continue;
             auto known = looksEmpty.find(p.name);
-            p.hidden = known == looksEmpty.end() || known->second;
+            p.hidden = !fixedWindow(p.name) && (known == looksEmpty.end() || known->second);
         }
         stagedArea[1] = a;
         panelFresh = true;
@@ -831,6 +957,10 @@ void UnityGlBackend::copyEyes(const Rect& rect, uint64_t image) {
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
     glBlitFramebuffer(0, 0, rect.w, rect.h, 0, 0, rect.w, rect.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void UnityGlBackend::blurBehind(int eye, uint64_t image, int w, int h, const std::vector<std::array<float, 8>>& quads) {
+    impl_->blurBehind(eye, GLuint(image), w, h, quads);
 }
 
 void UnityGlBackend::copyPanel(const Rect& rect, uint64_t image, int imageW, int imageH) {

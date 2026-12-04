@@ -100,6 +100,11 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
             events.push_back(e);
         } else if (k == "b") {
             l.loading = v == "1";
+        } else if (k == "o") {
+            float o = float(atof(v.c_str()));
+            l.menuOpacity = o < 0 ? 0 : o > 1 ? 1 : o;
+        } else if (k == "mb") {
+            l.menuBlur = v == "1";
         } else if (k == "u") {
             l.uiSerial = uint32_t(strtoul(v.c_str(), nullptr, 10));
         } else if (k == "f") {
@@ -115,7 +120,8 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 }  // namespace
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk) {
+                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
+                   const float* orbit) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -131,6 +137,11 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
         flags |= kFlagWalk;
         putF(p + 196, walk[0]);
         putF(p + 200, walk[1]);
+    }
+    if (orbit) {
+        flags |= kFlagOrbit;
+        putF(p + 204, orbit[0]);
+        putF(p + 208, orbit[1]);
     }
     put32(p + 8, flags);
     if (aim) {

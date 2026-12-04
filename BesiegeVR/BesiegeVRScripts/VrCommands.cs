@@ -147,13 +147,15 @@ namespace BesiegeVR
                 what += "]";
             }
             if (t.GetComponent<Collider>() != null) what += " collider";
-            if (r != null)
-            {
-                what += " {";
-                foreach (Component c in t.GetComponents<Component>())
-                    if (c != null && !(c is Transform)) what += c.GetType().ToString().Replace("UnityEngine.", "") + " ";
-                what += "}";
-            }
+            string parts = "";
+            foreach (Component c in t.GetComponents<Component>())
+                if (c != null && !(c is Transform)) parts += c.GetType().ToString().Replace("UnityEngine.", "") + " ";
+            if (parts.Length > 0) what += " {" + parts + "}";
+            what += " lp=" + t.localPosition.ToString("F2") + " ls=" + t.localScale.ToString("F2");
+            RectTransform rt = t as RectTransform;
+            if (rt != null) what += " rect=" + rt.rect.ToString("F0") + " anchors=" + rt.anchorMin.ToString("F2") + rt.anchorMax.ToString("F2");
+            UnityEngine.UI.Graphic gr = t.GetComponent<UnityEngine.UI.Graphic>();
+            if (gr != null) what += " graphic=" + (gr.enabled ? "on" : "off") + " a=" + gr.color.a.ToString("F2");
             VrLog.Info("tree " + indent + t.name + what);
             foreach (Transform c in t) DumpTree(c, indent + "  ");
         }

@@ -9,12 +9,13 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 204;
+inline constexpr size_t kPayloadSize = 212;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
 inline constexpr uint32_t kFlagRightHand = 8;  // right controller's grip pose at offset 168
 inline constexpr uint32_t kFlagWalk = 16;      // the left stick at offset 196 (x, y): the player walks
+inline constexpr uint32_t kFlagOrbit = 32;     // the right stick at offset 204 (x, y): the camera orbits
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -53,6 +54,16 @@ struct Pane {
 
 // A whole menu shown translucent, as Besiege draws its menus over the game; not the game's whole
 // window (screen mode), nor a panel the mod did not split into menus.
+// Windows that open one at a time and close again (the title's mods, achievements and options;
+// the Home menu and the big options in a level): no handles, placed afresh in front of the
+// player each time they open, and never taken for empty by their pixels (sparse text on black
+// sampled as all black, and the title's options never showed).
+inline bool fixedWindow(const std::string& name) {
+    return name == "Mod_List" || name == "Title_OptionsMenu" || name == "OptionsMenu" ||
+           name == "JournalCanvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
+           name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice";
+}
+
 inline bool translucentMenu(const Pane& p) {
     return !p.keyed && !p.softKey && p.lift == 0 && p.name != "GameView" && p.name != "Panel";
 }
@@ -66,6 +77,8 @@ struct Layout {
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
     float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)
+    float menuOpacity = 0.72f;         // o=: the least alpha of a menu's background (0 none, 1 opaque)
+    bool menuBlur = false;             // mb=1: the world behind translucent menus is blurred in the eyes
     uint32_t uiSerial = 0;             // how often the mod has drawn its menus; same: same pictures
 
     bool valid() const { return winW > 0 && winH > 0 && !left.empty() && !right.empty(); }

@@ -5,8 +5,9 @@ namespace BesiegeVR
 {
     /// <summary>
     /// Packs the menus into the window space the eyes leave free, one tile each, as large
-    /// as fits -- full size when there is room, all shrunk by one factor when not. The
-    /// plugin crops each tile; the bigger it is, the sharper its text in the headset.
+    /// as fits -- full size when there is room, the largest shrunk first when not (down to a
+    /// common size, `cap`), so a big popup does not blur the small menus. The plugin crops
+    /// each tile; the bigger it is, the sharper its text in the headset.
     ///
     /// MaxRects: the free space is kept as possibly overlapping rectangles -- to begin with
     /// the full-height column beside the eyes and the full-width strip below them -- so a tall
@@ -35,7 +36,20 @@ namespace BesiegeVR
         static readonly List<Rect> free = new List<Rect>();
         static Rect column, strip;
 
+        /// <summary>The smallest share of full size any menu got in the last pack (logs).</summary>
         public static float Scale { get; private set; }
+
+        // Menus are shrunk only down to this side (square root of the area), the larger ones
+        // first: one factor for all, the skin picker opening blurred every menu in the headset.
+        static float cap = NoCap;
+        const float NoCap = float.MaxValue;
+
+        static float PaneScale(VrPane p, float side)
+        {
+            if (side >= NoCap) return 1f;
+            float own = Mathf.Sqrt(Mathf.Max(1f, p.Rect.width * p.Rect.height));
+            return Mathf.Min(1f, side / own);
+        }
 
         public static void Pack(List<VrPane> panes, VrLayout layout)
         {
@@ -49,27 +63,34 @@ namespace BesiegeVR
             column = layout.FreeColumn;
             strip = layout.FreeStrip;
 
-            // Keep the last factor while it works and a clearly larger one does not.
-            float last = Scale > 0f ? Scale : 1f;
-            float scale;
+            // Keep the last cap while it works and neither none nor a clearly larger one does.
+            float last = cap, next;
             if (Place(last, false))
-                scale = last < 1f && Place(Mathf.Min(1f, last * Grow), false) ? Mathf.Min(1f, last * Grow) : last;
-            else if (Place(1f, false))
-                scale = 1f;
+            {
+                if (last >= NoCap) next = last;
+                else if (Place(NoCap, false)) next = NoCap;
+                else if (Place(last * Grow, false)) next = last * Grow;
+                else next = last;
+            }
+            else if (Place(NoCap, false))
+                next = NoCap;
             else
             {
-                float lo = 0.05f, hi = 1f;
-                for (int i = 0; i < 12; i++)
+                float lo = 8f, hi = 0f;
+                foreach (VrPane p in order) hi = Mathf.Max(hi, Mathf.Sqrt(p.Rect.width * p.Rect.height));
+                for (int i = 0; i < 14; i++)
                 {
                     float mid = (lo + hi) * 0.5f;
                     if (Place(mid, false)) lo = mid;
                     else hi = mid;
                 }
-                scale = lo;
+                next = lo;
             }
-            if (Mathf.Abs(scale - last) > 1e-4f) kept.Clear();   // a new factor: every tile changes size anyway
-            Place(scale, true);
-            Scale = scale;
+            if (next != last) kept.Clear();   // a new cap: the large tiles change size anyway
+            Place(next, true);
+            cap = next;
+            Scale = 1f;
+            foreach (VrPane p in order) Scale = Mathf.Min(Scale, PaneScale(p, cap));
             kept.Clear();
             foreach (VrPane p in order)
             {
@@ -90,7 +111,7 @@ namespace BesiegeVR
             return Mathf.Ceil(v / step) * step;
         }
 
-        static bool Place(float scale, bool assign)
+        static bool Place(float side, bool assign)
         {
             free.Clear();
             placed.Clear();
@@ -103,6 +124,7 @@ namespace BesiegeVR
             {
                 Rect last;
                 if (!kept.TryGetValue(p.Name, out last)) continue;
+                float scale = PaneScale(p, side);
                 float cw = Mathf.Ceil(p.Rect.width * scale), ch = Mathf.Ceil(p.Rect.height * scale);
                 if (cw + Gap > last.width || ch + Gap > last.height || !InsideAnyFree(last)) continue;
                 placed[p.Name] = last;
@@ -113,6 +135,7 @@ namespace BesiegeVR
             foreach (VrPane p in order)
             {
                 if (placed.ContainsKey(p.Name)) continue;
+                float scale = PaneScale(p, side);
                 float cw = Mathf.Ceil(p.Rect.width * scale), ch = Mathf.Ceil(p.Rect.height * scale);
                 float w = Stepped(cw + Gap), h = Stepped(ch + Gap);
                 int best = -1;
