@@ -47,6 +47,12 @@ namespace BesiegeVR
             return camera != null && (camera == uiCamera || camera == clearCamera);
         }
 
+        /// <summary>The camera the Unity UI windows are drawn with (not the clearing one).</summary>
+        public bool IsUiCamera(Camera camera)
+        {
+            return camera != null && camera == uiCamera;
+        }
+
         /// <param name="pointing">A controller points into the world: with the world hidden, eye
         /// cameras take `pointerViewport` instead of nothing, for VrPointer.</param>
         public void Reconcile(bool hideWorld, bool pointing, Rect pointerViewport)

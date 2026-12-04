@@ -181,6 +181,7 @@ struct XrHelper::Impl {
     bool haveCylinder = false;  // XR_KHR_composition_layer_cylinder enabled
     uint32_t maxLayers = 0;     // the runtime's limit per frame (0: unknown)
     bool layerLimitLogged = false;
+    bool previewLogged = false;  // the first frame showing a model preview's two halves
     Clock::time_point lastFrameAt = Clock::now();
     // The game's last new eyes. A level load blocks the game's frame whole (0.5 to 10 s): past
     // kStallSeconds without one, a ring spins in front of the player and the controllers send
@@ -751,7 +752,7 @@ struct XrHelper::Impl {
         // Snap_left is the level editor's window.
         return name == "Settings" || name == "Snap_left" || name == "OptionsMenu" || name == "RETURN_TO_MENU" || name == "PAUSE" ||
                name == "Pause" || name == "PauseMenu" || name.rfind("BlockMapper", 0) == 0 || name == "KeyMapper" ||
-               name == "MAPPER" || name == "Mapper";
+               name == "MAPPER" || name == "Mapper" || name == "JournalCanvas_Achievement_UI_List";
     }
 
     // Docked menus stand on their controller one above another, by `stack`, each by its size:
@@ -1333,9 +1334,11 @@ struct XrHelper::Impl {
                 t.name = p.name;
                 t.raised = true;
                 // 1: the button under the mouse, its click area reaching up to it; 3: a tip, drawn
-                // only (over other buttons, it would move the mouse onto them); 2: a popup.
-                t.noHit = p.lift == 3;
-                t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 2 ? 0.015f : 0.0075f);
+                // only (over other buttons, it would move the mouse onto them); 2: a popup; 4: the
+                // hovered item's 3D model, one eye's half each, drawn only, 3 cm out.
+                t.noHit = p.lift >= 3;
+                t.eyeOnly = p.eyeOnly;
+                t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 4 ? 0.03f : p.lift == 2 ? 0.015f : 0.0075f);
                 t.width = r.w * k;
                 t.height = r.h * k;
                 t.rect = r;
@@ -1351,7 +1354,7 @@ struct XrHelper::Impl {
             t.width = l->second.rect.w * mpp * s->second.scale;
             t.height = l->second.rect.h * mpp * s->second.scale;
             t.rect = l->second.rect;
-            t.seeThrough = p.keyed;
+            t.seeThrough = p.keyed || translucentMenu(p);
             out.push_back(t);
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep the place given them in
@@ -1562,7 +1565,9 @@ struct XrHelper::Impl {
                         if (pass == 0) continue;
                         const PaneLive& pane = live.at(t.name);
                         XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
-                        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                        q.eyeVisibility = t.eyeOnly == 1   ? XR_EYE_VISIBILITY_LEFT
+                                          : t.eyeOnly == 2 ? XR_EYE_VISIBILITY_RIGHT
+                                                           : XR_EYE_VISIBILITY_BOTH;
                         q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                         q.subImage.swapchain = pane.swapchain.handle;
                         q.subImage.imageRect = backend.fillsWholeImage()
@@ -1713,6 +1718,19 @@ struct XrHelper::Impl {
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = frame.predictedDisplayTime;
         end.environmentBlendMode = blend;
+        if (!previewLogged) {
+            int halves = 0;
+            for (const Entry& e : layers)
+                if (e.layer->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+                    XrEyeVisibility v = ((const XrCompositionLayerQuad*)e.layer)->eyeVisibility;
+                    if (v != XR_EYE_VISIBILITY_BOTH) halves++;
+                }
+            if (halves > 2) {  // the eyes' own two, and a model's
+                previewLogged = true;
+                fprintf(stderr, "[vr] model preview submitted: %d one-eye quads (eyes and model halves) among %zu layers\n",
+                        halves, layers.size());
+            }
+        }
         end.layerCount = uint32_t(submitted.size());
         end.layers = submitted.data();
         auto endStart = Clock::now();
@@ -1792,6 +1810,14 @@ struct XrHelper::Impl {
         const float walk[2] = {result.walkX, result.walkY};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
                      result.walk ? walk : nullptr);
+        {
+            // The model preview's quad (both halves share it): the mod renders each eye through it.
+            const PaneTarget* model = nullptr;
+            for (const PaneTarget& t : panes)
+                if (t.eyeOnly == 1) model = &t;
+            http.publishPreview(model != nullptr, model ? model->pose : XrPosef{{0, 0, 0, 1}, {0, 0, 0}},
+                                model ? model->width : 0, model ? model->height : 0);
+        }
 
         // The runtime's controller models, posed for the same moment as the eyes. Models can
         // appear late (controllers switched on, profiles bound after the first sync), so look

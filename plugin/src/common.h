@@ -48,7 +48,14 @@ struct Pane {
     std::string parent;       // the menu it is raised over
     bool softKey = false;     // keyed, alpha from brightness (title text): sent as ",lift,parent,1"
     bool keyed = false;       // drawn over black, black see-through (sent with ",lift,parent")
+    int eyeOnly = 0;          // 1 left, 2 right: shown to that eye only (",lift,parent,2|4": a model's stereo half)
 };
+
+// A whole menu shown translucent, as Besiege draws its menus over the game; not the game's whole
+// window (screen mode), nor a panel the mod did not split into menus.
+inline bool translucentMenu(const Pane& p) {
+    return !p.keyed && !p.softKey && p.lift == 0 && p.name != "GameView" && p.name != "Panel";
+}
 
 // Where the mod put each part of the VR frame in its window; sent with every request.
 struct Layout {

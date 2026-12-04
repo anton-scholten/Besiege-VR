@@ -24,7 +24,13 @@ logs `vr stats` every 15 s.
 Clicking through Besiege's own buttons, so the game's own paths run (the level editor loads
 asynchronously only that way): `BESIEGEVR_CLICK_ISLAND` presses a title island or start
 button by its `levelToLoad`, or `LevelEditor` for the level editor's button;
-`BESIEGEVR_CLICK_UI` presses uGUI buttons by name (`;`-separated). For 40 s after such a click
+`BESIEGEVR_CLICK_UI` presses buttons by path (`;`-separated), each once when it shows, not
+before `BESIEGEVR_CLICK_AT` seconds (default 20): uGUI ones through `onClick`, Besiege's mesh ones
+(anything with a collider) by sending the mouse messages its ClickBehaviours take
+(`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list). `+parent/child` switches on an
+inactive child instead (it stays wherever it was put: the settings fold-out comes up off screen).
+`BESIEGEVR_DUMP_TREE` also takes `type:Name`, every object carrying a component of that type.
+For 40 s after such a click
 the mod logs slow frames and every change of the loading flags. `BESIEGEVR_EXPERIMENT` takes
 space-separated switches for bisecting a regression without rebuilding: `nostrays`, `nobacking`,
 `nomenuhover`, `nomenutips`, `keepclear` (each turns one piece of the menu drawing off).
@@ -34,7 +40,9 @@ front of the head in `panes.txt` (back it up), start with `BESIEGEVR_CLICK_ISLAN
 wait a minute, move the pointer with XTest (window pixels: the editor list is at about
 x 60-760, y 240-1900 in a 4K window), enlarge Monado's window (it opens at 640x360) and
 screenshot it. Check with the pointer on the editor list as well as off it: the bars lie under
-the list in the window.
+the list in the window. With the pointer on an item (about 265, 1110) or a block in the bar,
+the log's `menus:` line lists `Model_L` and `Model_R`, and the window's picture shows the item
+twice, turning, from two slightly different angles: the 3D preview's halves.
 
 The plugin's messages go to `~/.config/besiege-vr/vr.log`; the mod's to `Player.log`
 (`~/.config/unity3d/Spiderling Games/Besiege/Player.log`, grep `BesiegeVR`):

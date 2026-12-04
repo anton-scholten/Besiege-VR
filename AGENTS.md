@@ -52,6 +52,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
     VrPace.cs                 holds the game to the headset's frame rate (or half)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
+    VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
+    VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
 plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
@@ -232,6 +234,17 @@ with each camera's culling mask, so the world pointer keeps the mask there (`kee
 remembers which held cameras were orthographic. Screen mode remains for scenes with no
 camera at all to stand in; `title3d false` brings it back for the title.
 
+**The hovered block or level object turns as a 3D model, in stereo** (`VrPreview`,
+`preview3d` in settings.txt). A copy of its meshes and materials only (a block: its bar icon's
+own model, `BlockButtonControl.myRenderer`; a level object: `LevelPrefabButton.prefab`, or its
+`ghostPrefab`), on layer 31 far below the level and active only while it renders, is drawn at
+end of frame once per eye, from where that eye is, through the quad it is shown on (an off-axis
+frustum through the quad's corners). The two pictures go into the window as panes `Model_L` and
+`Model_R` (lift 4, flags 2 and 4: one eye each), and the plugin reports that quad's pose back
+(`BVRP`). Drawn into the eyes instead it would trail by a game frame, as the controllers did;
+as quad layers the runtime places it every display frame. A drawn model bumps `u`, so the
+plugin copies it every frame.
+
 **Controllers are not drawn by default** (`drawControllers` in settings.txt). Drawn in the
 eyes, they were a game frame behind the hand, which on the headset looked laggy and helped
 nobody point. When on: the plugin sends each grip pose, and the runtime's own controller model
@@ -260,6 +273,17 @@ where arrange mode puts them. Alpha is the brightest channel
 times three, colour kept (layers are premultiplied), so text edges fade out rather than keep
 a dark fringe.
 
+**The title's own texts get a camera of their own** (`VrTitleFx`). "Join our community" is a
+DynamicText, which pixel-snaps its position through `Camera.main` whenever that camera moves; the
+world pointer holds the title camera in perspective down the controller ray, and the line snapped
+to the middle of the screen at another size. Its `cam` is a disabled stand-in kept to the title
+camera's own view, put back when the title is left. The same class adds the mod's credit under
+"BY SPIDERLING" (a TextMesh copied in font, size and colour) and brings the ring orbiting the planet
+(`Mover/MAIN/Orbit`) `titleOrbitCloser` metres nearer, colliders and all; both undone with it.
+The achievements list is a uGUI window (`JournalCanvas_Achievement_UI_List`) opened in front.
+Mesh menus drawn apart skip the uGUI camera, or the list showed inside the logo's picture, but
+keep the clearing one, or the last frame's uGUI picture showed through.
+
 **The button under the mouse rises in every Besiege mesh menu**, not only on the fanned bars:
 the level editor's window, options, the block mapper, the title's corners. The smallest menu
 under the mouse is searched for its buttons (`VrFanUi.FindMenuHover`, rescanned twice a
@@ -272,7 +296,16 @@ level editor's list grew sideways whenever one showed.
 **Raised tips, and raised buttons of menus that are not fanned bars, stand on a dark rounded
 card** (`VrRig.DrawBacking`, nine pieces of a 64-pixel texture drawn before the raised part's
 render, which then skips clearing cameras): risen over their menu, the level editor's tips and
-icons were see-through wherever Besiege draws nothing behind them.
+icons were see-through wherever Besiege draws nothing behind them. Only tips and hovered
+buttons, and not of the fanned bars or `Settings`, whose tips have a bubble of their own. A tip
+Besiege has faded out (`Tooltip.percent`, private) stays active and is not raised: four empty
+cards crowded the window's packing. A "Tooltip" with a collider is a button (`TooltipButton` in
+settings): raised as a tip, it showed as a bare red square.
+
+**Menus are see-through like on the monitor.** Unraised menus other than the game view are keyed
+by brightness with alpha at least 0.72 (key 3 in `backend_unity_gl.cpp`): drawn opaque, their
+dark backgrounds were much darker than Besiege's translucent ones. A model's picture (key 4) is
+cut hard at black.
 
 **A stalled game shows a spinner and takes no input.** A level load blocks Besiege's frame whole.
 With no new eyes for 0.3 s (not `vr freeze`), or while the mod reports a load (`b=1`), the plugin shows a turning ring a metre ahead in

@@ -22,6 +22,13 @@ namespace BesiegeVR
         public const uint FlagRightHand = 8u;
         public const uint FlagWalk = 16u;
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
+        public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last
+
+        /// <summary>Where the plugin shows the model preview's quad (VrPreview): tracking space, metres.</summary>
+        public bool PreviewShown;
+        public Vector3 PreviewPos;
+        public Quaternion PreviewRot = Quaternion.identity;
+        public Vector2 PreviewSize;
 
         public bool Connected;
         /// <summary>How often the runtime recentred (mod 256): the mod follows when it changes.</summary>
@@ -148,6 +155,14 @@ namespace BesiegeVR
             bool walk = (Flags & FlagWalk) != 0 && d.Length >= SizeWithWalk;
             Walk = walk ? new Vector2(F32(d, 196), F32(d, 200)) : Vector2.zero;
             ParseModels(d, walk || (d.Length >= SizeWithWalk && U32(d, SizeWithHands) != ModelMagic) ? SizeWithWalk : SizeWithHands);
+            int t = d.Length - 44;
+            PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
+            if (PreviewShown)
+            {
+                PreviewPos = VrMath.XrToUnity(F32(d, t + 8), F32(d, t + 12), F32(d, t + 16));
+                PreviewRot = VrMath.XrToUnity(F32(d, t + 20), F32(d, t + 24), F32(d, t + 28), F32(d, t + 32));
+                PreviewSize = new Vector2(F32(d, t + 36), F32(d, t + 40));
+            }
             return true;
         }
 

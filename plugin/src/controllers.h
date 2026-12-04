@@ -41,6 +41,7 @@ struct PaneTarget {
     bool seeThrough = false;      // black is see-through (a fanned bar)
     bool noHit = false;           // drawn only: the ray goes through to what is under it (a tip)
     bool unseen = false;          // hit only: drawn as part of something else (handles painted into their menu)
+    int eyeOnly = 0;              // 1 left, 2 right: one eye's half of a stereo pair (a model preview)
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`

@@ -20,6 +20,7 @@ namespace BesiegeVR
         public bool SoftKey;     // with SeeThrough: alpha from brightness, edges soft (the title's text)
         public bool SeeThrough;  // drawn over black, black see-through in VR (the fanned bars, raised parts)
         public bool OwnPicture;  // drawn alone into a picture of its own (VrRig.RenderRaised)
+        public int EyeOnly;      // 1 left, 2 right: one eye's half of the hovered item's model (VrPreview)
     }
 
     /// <summary>
@@ -144,7 +145,7 @@ namespace BesiegeVR
                 foreach (Transform child in canvas.transform)
                 {
                     Rect r;
-                    if (child.gameObject.activeInHierarchy && UiRect(canvas, child, out r))
+                    if (child.gameObject.activeInHierarchy && UiRect(canvas, child, clip, out r))
                         Add(canvas.name + "_" + child.name, r, clip);
                 }
             }
@@ -160,7 +161,7 @@ namespace BesiegeVR
         public static bool InTooltip(Transform t, Transform root)
         {
             for (; t != null && t != root; t = t.parent)
-                if (t.name.Contains("Tooltip")) return true;
+                if (t.name.Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
             return false;
         }
 
@@ -197,7 +198,8 @@ namespace BesiegeVR
         {
             // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
             return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" ||
-                   name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings";
+                   name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
+                   name == "JournalCanvas_Achievement_UI_List";   // the title's achievements
         }
 
         static bool IsFanMenu(string name)
@@ -408,7 +410,7 @@ namespace BesiegeVR
             return false;
         }
 
-        static bool UiRect(Canvas canvas, Transform root, out Rect rect)
+        static bool UiRect(Canvas canvas, Transform root, Rect clip, out Rect rect)
         {
             Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
             Bounds2 box = new Bounds2();
@@ -416,6 +418,12 @@ namespace BesiegeVR
             {
                 if (!g.enabled || g.color.a < 0.02f || FadedOut(g)) continue;
                 g.rectTransform.GetWorldCorners(corners);
+                // A backdrop over most of the screen (the achievements list's blue) is no part of
+                // the window: with it, the window measured as the screen and was dropped.
+                Bounds2 one = new Bounds2();
+                for (int i = 0; i < 4; i++) one.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
+                Rect gr;
+                if (one.ToRect(out gr) && gr.width * gr.height > 0.6f * clip.width * clip.height) continue;
                 for (int i = 0; i < 4; i++) box.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
             }
             return box.ToRect(out rect);

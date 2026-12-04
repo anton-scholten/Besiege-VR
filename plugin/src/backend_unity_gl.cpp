@@ -132,8 +132,13 @@ out vec4 color;
 void main() {
     vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy) + offset, 0);
     float m = max(c.r, max(c.g, c.b));
-    if (key == 1) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;
+    // Besiege's own menus are translucent dark over the game: dark pixels let the world through,
+    // bright ones (text, icons) do not. Premultiplied, so the colour stays as drawn.
+    float menu = max(0.72, min(1.0, m * 4.0));
+    if (key == 1) c.a = m > 2.5 / 255.0 ? menu : 0.0;   // black see-through (fanned bars, raised parts)
     if (key == 2) c.a = min(1.0, m * 3.0);  // premultiplied: over black, as drawn; edges soft
+    if (key == 3) c.a = menu;                // a whole menu
+    if (key == 4) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // hard: a 3D model's picture
     color = c;
 }
 )";
@@ -540,7 +545,7 @@ struct UnityGlBackend::Impl {
             p.hidden = !inside;
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
-            glUniform1i(keyAt, p.softKey ? 2 : p.keyed ? 1 : 0);
+            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : p.keyed ? 1 : translucentMenu(p) ? 3 : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
         glUseProgram(0);

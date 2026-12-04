@@ -123,7 +123,8 @@ namespace BesiegeVR
                 bool keyed = p.Lift > 0 || p.SeeThrough;
                 if (p.Group.Length > 0 || keyed) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
                 if (keyed) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
-                if (keyed && p.SoftKey) sb.Append(",1");
+                int flags = (p.SoftKey ? 1 : 0) | (p.EyeOnly == 1 ? 2 : p.EyeOnly == 2 ? 4 : 0);
+                if (keyed && flags != 0) sb.Append(',').Append(flags);
             }
             return sb.ToString();
         }

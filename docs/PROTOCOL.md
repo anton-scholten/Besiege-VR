@@ -32,7 +32,7 @@ Optional parameters, all about Besiege's menus:
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `m` | `x,y` | The window pixel the mod's picking cameras aim through; the plugin parks the mouse there to point into the world. |
-| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally `,1`: see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe). |
+| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally flags: 1 see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe); 2 shown to the left eye only, 4 to the right eye only. `L` 4: the hovered item's 3D model, one eye's half each (`Model_L` with 2, `Model_R` with 4, the same rectangle), 3 cm in front of `P`, drawn only. |
 | `f` | metres | How far away what the eyes mostly show is (title planets, table, orbit target). With `eyes-at-focus` the plugin places the eye images at that depth; otherwise 50 m. |
 | `b` | `1` | The game is loading a scene (Besiege loads the level editor asynchronously, frames still coming): the plugin shows its spinner and passes the controllers no input, as for a stalled game. |
 | `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
@@ -101,6 +101,13 @@ The model itself is fetched once per version, `/model?hand=0|1`, answered with "
 (u32), the version (u32), N (u32), N node names of 64 bytes each (the order of the
 trailer's nodes), the glTF binary's size (u32) and the glTF binary. 404 when the hand has
 no model. The mod draws it in place of its own simple controller (`VrHands`, `VrGltf`).
+
+### Model preview (trailer, last)
+
+Always the last 44 bytes of the answer: u32 magic `0x50525642` ("BVRP"), u32 flags (bit 0:
+the model's quad is shown), its centre pose (28 bytes, same space and moment as the eyes), its
+width and height in metres (2 × f32). The mod renders each eye's half from that eye through
+this quad (`VrPreview`).
 
 ### `/debug/freeze`
 

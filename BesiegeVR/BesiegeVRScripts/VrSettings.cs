@@ -75,7 +75,11 @@ namespace BesiegeVR
 
         /// <summary>Metres the title's planets view spans in height, and how far away it sits.</summary>
         public static float TitleSize = 1.6f;
-        public static float TitleDistance = 0.9f;
+        public static float TitleDistance = 0.6f;
+        /// <summary>Metres the title's planets are drawn below eye level's default.</summary>
+        public static float TitleLower = 0.3f;
+        /// <summary>Metres the moons and planets orbiting the title's planet are brought towards you.</summary>
+        public static float TitleOrbitCloser = 0.25f;
 
         /// <summary>The title's logo and buttons: a nearer layer, this high and this far away, metres.</summary>
         public static float MenuSize = 0.5f;
@@ -92,6 +96,8 @@ namespace BesiegeVR
         // Draw the controllers in the eyes (the runtime's model with BESIEGEVR_OPTIONS=runtime-models,
         // else a simple stand-in). Off: they lagged the hands and did not help.
         public static bool DrawControllers = false;
+        /// <summary>The hovered block or level object turns as a 3D model in front of its button (VrPreview).</summary>
+        public static bool Preview3D = true;
 
         /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi); works without VR too.</summary>
         public static bool FanUi = true;
@@ -149,11 +155,14 @@ namespace BesiegeVR
             Line(sb, "title3d", Title3D ? "true" : "false");
             Line(sb, "titleSize", F(TitleSize));
             Line(sb, "titleDistance", F(TitleDistance));
+            Line(sb, "titleLower", F(TitleLower));
+            Line(sb, "titleOrbitCloser", F(TitleOrbitCloser));
             Line(sb, "menuSize", F(MenuSize));
             Line(sb, "menuDistance", F(MenuDistance));
             Line(sb, "frameRate", FrameRate);
             Line(sb, "menusApart", MenusApart ? "true" : "false");
             Line(sb, "drawControllers", DrawControllers ? "true" : "false");
+            Line(sb, "preview3d", Preview3D ? "true" : "false");
             Line(sb, "fanUi", FanUi ? "true" : "false");
             Line(sb, "fanMenus", FanMenus);
             Line(sb, "buttons", Buttons ? "true" : "false");
@@ -189,11 +198,14 @@ namespace BesiegeVR
                 case "title3d": Title3D = value == "true"; break;
                 case "titleSize": TitleSize = Parse(value, TitleSize); break;
                 case "titleDistance": TitleDistance = Parse(value, TitleDistance); break;
+                case "titleLower": TitleLower = Parse(value, TitleLower); break;
+                case "titleOrbitCloser": TitleOrbitCloser = Parse(value, TitleOrbitCloser); break;
                 case "menuSize": MenuSize = Parse(value, MenuSize); break;
                 case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
                 case "menusApart": MenusApart = value == "true"; break;
                 case "drawControllers": DrawControllers = value == "true"; break;
+                case "preview3d": Preview3D = value != "false"; break;
                 case "fanUi": FanUi = value == "true"; break;
                 case "fanMenus": FanMenus = value; break;
                 case "buttons": Buttons = value == "true"; break;

@@ -52,7 +52,10 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                     if (parentAt != std::string::npos) {
                         size_t softAt = item.find(',', parentAt + 1);
                         p.parent = item.substr(parentAt + 1, softAt == std::string::npos ? std::string::npos : softAt - parentAt - 1);
-                        p.softKey = softAt != std::string::npos && atoi(item.c_str() + softAt + 1) == 1;
+                        // Then optionally flags: 1 soft key, 2 left eye only, 4 right eye only.
+                        int flags = softAt != std::string::npos ? atoi(item.c_str() + softAt + 1) : 0;
+                        p.softKey = (flags & 1) != 0;
+                        p.eyeOnly = (flags & 2) ? 1 : (flags & 4) ? 2 : 0;
                     }
                 }
             }
@@ -187,6 +190,18 @@ void Link::publishModels(const ModelFrame models[2]) {
     modelTrailer_.swap(t);
 }
 
+void Link::publishPreview(bool valid, const XrPosef& pose, float width, float height) {
+    // "BVRP", flags (bit 0: shown), the quad's centre pose, its width and height: 44 bytes, always last.
+    std::vector<uint8_t> t;
+    appendU32(t, 0x50525642u);
+    appendU32(t, valid ? 1u : 0u);
+    appendPose(t, pose);
+    appendF(t, width);
+    appendF(t, height);
+    std::lock_guard<std::mutex> lock(mutex_);
+    previewTrailer_.swap(t);
+}
+
 void Link::setModelSource(std::function<std::vector<uint8_t>(int)> source) {
     std::lock_guard<std::mutex> lock(mutex_);
     modelSource_ = std::move(source);
@@ -196,6 +211,7 @@ void Link::clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     havePayload_ = false;
     modelTrailer_.clear();
+    previewTrailer_.clear();
     modelSource_ = nullptr;
 }
 
@@ -244,6 +260,7 @@ int Link::handle(const std::string& target, std::vector<uint8_t>& body) {
         if (!havePayload_) return 503;
         body.assign(payload_, payload_ + kPayloadSize);
         body.insert(body.end(), modelTrailer_.begin(), modelTrailer_.end());
+        body.insert(body.end(), previewTrailer_.begin(), previewTrailer_.end());
         return 200;
     }
 

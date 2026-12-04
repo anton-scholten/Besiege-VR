@@ -32,6 +32,7 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrFanUi fanUi = new VrFanUi();
+        readonly VrPreview preview = new VrPreview();
         readonly VrNoDrag noDrag = new VrNoDrag();
         readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
@@ -198,6 +199,7 @@ namespace BesiegeVR
             Camera.onPostRender -= QuietPostRender;
             pointer.Release();
             hands.Destroy();
+            preview.Release();
             arrange.SetActive(false);
             panel.Restore();
             ReleaseTextures();
@@ -421,6 +423,20 @@ namespace BesiegeVR
                         }
                         continue;
                     }
+                    if (root.StartsWith("type:"))
+                    {
+                        // Every object carrying a behaviour of that type (no loader, no blacklist).
+                        string type = root.Substring(5);
+                        foreach (MonoBehaviour mb in Resources.FindObjectsOfTypeAll<MonoBehaviour>())
+                            if (mb != null && mb.GetType().Name == type && mb.gameObject.scene.IsValid())
+                            {
+                                string path = mb.name;
+                                for (Transform t = mb.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                                VrLog.Info("dump: " + type + " on " + path + (mb.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                                VrCommands.DumpTree(mb.transform, "");
+                            }
+                        continue;
+                    }
                     if (root == "cameras")
                         {
                             VrCommands.Dump();
@@ -428,20 +444,54 @@ namespace BesiegeVR
                         }
                         GameObject g = GameObject.Find(root);
                         if (g != null) VrCommands.DumpTree(g.transform, "");
-                        else VrLog.Info("dump: no " + root);
+                        else
+                        {
+                            // Inactive, or a path GameObject.Find misses: every transform of that name.
+                            bool found = false;
+                            foreach (Transform t in Resources.FindObjectsOfTypeAll<Transform>())
+                                if (t.name == root && t.gameObject.scene.IsValid())
+                                {
+                                    found = true;
+                                    VrLog.Info("dump: " + root + " under " + (t.parent != null ? t.parent.name : "(root)") + (t.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                                    VrCommands.DumpTree(t, "");
+                                }
+                            if (!found) VrLog.Info("dump: no " + root);
+                        }
                     }
             }
             if (now < traceUntil) TraceLoading(now);
-            // BESIEGEVR_CLICK_UI: uGUI buttons to press, ';'-separated, each once when it shows.
-            if (now > 20f && now >= nextUiClick)
+            // BESIEGEVR_CLICK_UI: buttons to press, ';'-separated, each once when it shows: uGUI
+            // ones by onClick, Besiege's mesh ones by the mouse messages its ClickBehaviours take.
+            // Not before BESIEGEVR_CLICK_AT seconds (default 20).
+            if (now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_AT") ?? "", 20f) && now >= nextUiClick)
             {
                 nextUiClick = now + 1f;
                 string clicks = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_UI") ?? "";
                 foreach (string name in clicks.Split(';'))
                 {
                     if (name.Length == 0 || uiClicked.Contains(name)) continue;
+                    if (name[0] == '+')
+                    {
+                        // "+parent/child": switch on an inactive child (GameObject.Find sees only active ones).
+                        int slash = name.LastIndexOf('/');
+                        GameObject holder = slash > 1 ? GameObject.Find(name.Substring(1, slash - 1)) : null;
+                        Transform child = holder != null ? holder.transform.Find(name.Substring(slash + 1)) : null;
+                        if (child == null) continue;
+                        VrLog.Info("test: showing " + name.Substring(1));
+                        uiClicked.Add(name);
+                        child.gameObject.SetActive(true);
+                        continue;
+                    }
                     GameObject g = GameObject.Find(name);
                     UnityEngine.UI.Button b = g != null ? g.GetComponent<UnityEngine.UI.Button>() : null;
+                    if (b == null && g != null && g.GetComponent<Collider>() != null)
+                    {
+                        VrLog.Info("test: clicking " + name);
+                        uiClicked.Add(name);
+                        foreach (string m in new string[] { "OnMouseEnter", "OnMouseOver", "OnMouseDown", "OnMouseUp", "OnMouseUpAsButton", "OnClickReleased" })
+                            g.SendMessage(m, SendMessageOptions.DontRequireReceiver);
+                        continue;
+                    }
                     if (b == null || !b.IsInteractable()) continue;
                     VrLog.Info("test: pressing " + name);
                     uiClicked.Add(name);
@@ -495,6 +545,7 @@ namespace BesiegeVR
                         fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
                 }
                 if (!screenMode) AddRaisedPanes();
+                if (!screenMode && VrSettings.Preview3D) preview.Update(fanUi.RaisedParts, panes);
                 LogPaneChange();
                 if (screenMode) layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
@@ -511,7 +562,7 @@ namespace BesiegeVR
                 panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
                 pace.Update(Link.RefreshRate);
-                titleFx.Update(titleCamera != null);
+                titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
             }
             else
             {
@@ -569,6 +620,9 @@ namespace BesiegeVR
                 timer.Reset();
                 timer.Start();
                 RenderEyes();
+                // The hovered item's model, from where each eye is now: the plugin copies it with
+                // the menus, so they count as drawn again.
+                if (preview.Draw(Link)) uiSerial++;
                 eyesMs += timer.Elapsed.TotalMilliseconds;
                 // The screen is the whole game: draw it every frame, not at the menus' rate.
                 if (screenMode || !haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
@@ -723,6 +777,7 @@ namespace BesiegeVR
             noDrag.Restore();
             pointer.Release();
             hands.Destroy();
+            preview.Release();
             arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
@@ -1014,7 +1069,9 @@ namespace BesiegeVR
         bool Backed(VrFanUi.Raised r)
         {
             if (Experiment("nobacking")) return false;
-            return r.Kind == "tip" || (r.Kind == "hover" && !IsFanMenu(r.Parent));
+            // The bars' and the settings' tips have a bubble of their own, turned with the fan: a
+            // card behind it showed as a second, unturned rectangle.
+            return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
         }
 
         static string experiments;
@@ -1206,6 +1263,10 @@ namespace BesiegeVR
                 }
                 foreach (Camera c in uiStack)
                 {
+                    // Not the uGUI windows' camera: the title's achievements list showed inside
+                    // the logo's and both corner menus' pictures. The clearing camera stays: without
+                    // it the last frame's Unity UI picture showed through.
+                    if (panel.IsUiCamera(c)) continue;
                     c.targetTexture = apartTexture;
                     c.Render();
                     c.targetTexture = null;
@@ -1292,7 +1353,12 @@ namespace BesiegeVR
                 foreach (VrPane p in panes)
                 {
                     if (p.Atlas.width <= 0f) continue;
-                    RenderTexture own;
+                    RenderTexture own = preview.Texture(p.Name);
+                    if (own != null)
+                    {
+                        DrawOpaque(FromTop(p.Atlas), own, Whole);
+                        continue;
+                    }
                     if (raisedDrawn.Contains(p.Name) && raisedTextures.TryGetValue(p.Name, out own) && own != null)
                     {
                         DrawOpaque(FromTop(p.Atlas), own, Whole);   // drawn apart, into a picture of its own
@@ -1493,6 +1559,8 @@ namespace BesiegeVR
             float back = distance * scale - titleDepth;   // negative: in front of the camera
             rotation = t.rotation;
             position = t.position - t.forward * back;
+            // The planets a little lower than straight ahead: the player looks down on them.
+            if (planets) position += t.up * (VrSettings.TitleLower * scale);
             extraFar = Mathf.Max(0f, back);
         }
 
@@ -1526,8 +1594,36 @@ namespace BesiegeVR
         string lastPaneNames = "";
 
         // The menus found changed: name them once, with their rectangles.
+        // A menu's first size, to notice one that suddenly grows (the title's "Join the community"
+        // measured the bottom-right quarter of the screen in a headset session): its parts, once.
+        readonly Dictionary<string, float> firstArea = new Dictionary<string, float>();
+        readonly HashSet<string> grewLogged = new HashSet<string>();
+
+        void LogGrowth()
+        {
+            foreach (VrPane p in panes)
+            {
+                if (p.Root == null || p.Lift > 0) continue;
+                float area = p.Rect.width * p.Rect.height, first;
+                if (!firstArea.TryGetValue(p.Name, out first))
+                {
+                    firstArea[p.Name] = area;
+                    continue;
+                }
+                if (area < first * 4f || !grewLogged.Add(p.Name)) continue;
+                string parts = "";
+                foreach (Renderer r in p.Root.GetComponentsInChildren<Renderer>(false))
+                {
+                    Rect rr;
+                    if (r.enabled && VrFanUi.RendRect(r, out rr)) parts += " " + r.name + "(" + r.GetType().Name + " " + (int)rr.x + "," + (int)rr.y + " " + (int)rr.width + "x" + (int)rr.height + ")";
+                }
+                VrLog.Info("menu " + p.Name + " grew to " + p.Rect + ":" + parts);
+            }
+        }
+
         void LogPaneChange()
         {
+            LogGrowth();
             string names = "";
             foreach (VrPane p in panes) names += " " + p.Name;
             if (names == lastPaneNames) return;

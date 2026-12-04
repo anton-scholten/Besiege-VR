@@ -97,6 +97,14 @@ on your left controller, the tools above the blocks (`Alt+O` puts them back ther
 on the other controller to split them.
 `vr fan off` brings back Besiege's flat bars.
 
+Point at a block, or at an object in the level editor's list, and it turns in front of its
+button as a 3D model. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
+off.
+
+The title screen stands around you in 3D. In `settings.txt`: `titleDistance` and `titleSize`
+(metres away and high), `titleLower` (how far below eye level) and `titleOrbitCloser` (how
+much nearer the moons and worlds orbiting the planet come).
+
 ## If something is wrong
 
 - **Logs:** `~/.config/besiege-vr/vr.log` (the OpenXR side: every 5 s headset fps, missed

@@ -27,6 +27,8 @@ public:
 
     // The runtime's controller models this frame: appended to every pose answer.
     void publishModels(const ModelFrame models[2]);
+    // Where the model preview's quad is this frame (`valid` false: none shown): appended last.
+    void publishPreview(bool valid, const XrPosef& pose, float width, float height);
     // Where `/model?hand=N` gets a hand's model asset from.
     void setModelSource(std::function<std::vector<uint8_t>(int)> source);
     // The headset is gone: answer 503 again until the next publish, so the mod switches VR off.
@@ -51,6 +53,7 @@ private:
     uint8_t payload_[kPayloadSize] = {};
     bool havePayload_ = false;
     std::vector<uint8_t> modelTrailer_;
+    std::vector<uint8_t> previewTrailer_;
     std::function<std::vector<uint8_t>(int)> modelSource_;
     Layout layout_;
     std::vector<PaneEvent> events_;

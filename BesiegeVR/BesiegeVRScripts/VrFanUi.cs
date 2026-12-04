@@ -232,7 +232,9 @@ namespace BesiegeVR
             foreach (Transform child in t)
             {
                 if (!child.gameObject.activeInHierarchy) continue;
-                if (child.name.Contains("Tooltip")) into.Add(child);
+                // A tip is drawn only. Settings' tooltip switch ("TooltipButton", with a collider)
+                // is a button: raised as a tip it stood out as a bare red square, its icon left behind.
+                if (child.name.Contains("Tooltip") && child.GetComponent<Collider>() == null) into.Add(child);
                 else Tooltips(child, into);
             }
         }
@@ -661,7 +663,7 @@ namespace BesiegeVR
         static bool InTooltip(Transform t, Transform root)
         {
             for (; t != null && t != root; t = t.parent)
-                if (t.name.Contains("Tooltip")) return true;
+                if (t.name.Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
             return false;
         }
 
@@ -1904,6 +1906,27 @@ namespace BesiegeVR
             return any;
         }
 
+        static System.Reflection.FieldInfo tipPercent;
+
+        /// <summary>
+        /// A tip Besiege has faded out: its `Tooltip` (on the button, pointing at the tip by
+        /// `tooltipParent`, or on the tip itself, the block tips' holder) at alpha 0. The fade is
+        /// `Tooltip.percent`, private, set with every step; the tip stays active.
+        /// </summary>
+        public static bool Faded(Transform tip)
+        {
+            if (tip == null) return true;
+            Tooltip owner = null;
+            foreach (Tooltip t in tip.GetComponentsInParent<Tooltip>(true))
+                if (t.tooltipParent == tip || t.transform == tip) owner = t;
+            if (owner == null) owner = tip.GetComponentInChildren<Tooltip>(true);
+            if (owner == null) return false;
+            if (tipPercent == null)
+                tipPercent = typeof(Tooltip).GetField("percent", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (tipPercent == null) return false;
+            return (float)tipPercent.GetValue(owner) < 0.02f;
+        }
+
         static string MenuName(Transform t)
         {
             for (; t != null && t.parent != null; t = t.parent)
@@ -1913,6 +1936,9 @@ namespace BesiegeVR
 
         Raised AddRaised(string parent, int lift, string kind, Transform keep, Rect rect)
         {
+            // Besiege fades a tip out and leaves it active: raised, it was an empty card that
+            // stayed, and four of them crowded the window's packing.
+            if (kind == "tip" && Faded(keep)) return null;
             int n;
             raisedCount.TryGetValue(parent + kind, out n);
             raisedCount[parent + kind] = n + 1;
