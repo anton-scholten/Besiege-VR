@@ -17,16 +17,20 @@ namespace BesiegeVR
         public const int Size = 112;
         public const int SizeWithPointer = 140;
         public const int SizeWithHands = 196;
+        public const int SizeWithWalk = 204;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
         public const uint FlagRightHand = 8u;
+        public const uint FlagWalk = 16u;
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
 
         public bool Connected;
         /// <summary>How often the runtime recentred (mod 256): the mod follows when it changes.</summary>
         public int RuntimeRecenters = -1;
         public bool TrackingValid;
+        /// <summary>The left thumbstick (x right, y forward, -1..1), zero at rest: the player walks.</summary>
+        public Vector2 Walk;
         public uint PoseId;
         public uint Flags;
         public int RecommendedWidth;
@@ -161,14 +165,16 @@ namespace BesiegeVR
                 HandPos[h] = VrMath.XrToUnity(F32(d, o), F32(d, o + 4), F32(d, o + 8));
                 HandRot[h] = VrMath.XrToUnity(F32(d, o + 12), F32(d, o + 16), F32(d, o + 20), F32(d, o + 24));
             }
-            ParseModels(d);
+            bool walk = (Flags & FlagWalk) != 0 && d.Length >= SizeWithWalk;
+            Walk = walk ? new Vector2(F32(d, 196), F32(d, 200)) : Vector2.zero;
+            ParseModels(d, walk || (d.Length >= SizeWithWalk && U32(d, SizeWithHands) != ModelMagic) ? SizeWithWalk : SizeWithHands);
             return true;
         }
 
         // The controller-model trailer after the fixed answer, if the helper sent one.
-        void ParseModels(byte[] d)
+        void ParseModels(byte[] d, int start)
         {
-            int o = SizeWithHands;
+            int o = start;
             bool have = d.Length >= o + 4 && U32(d, o) == ModelMagic;
             o += 4;
             for (int h = 0; h < 2; h++)

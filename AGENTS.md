@@ -244,8 +244,39 @@ latency and showed double images. It tries full again in each new scene. vsync a
 
 **Menus dock to controllers.** A fourth placement beside space and view: `PaneState.hand`,
 `world` then relative to that controller's aim pose. Let go of a menu within 25 cm of the
-other controller and it docks there, shrunk, hovering above it; carry it away and it is in
-space again at full size. `panes.txt`'s second field is 0 space, 1 view, 2 left, 3 right.
+other controller and it docks there, shrunk, on top of the menus already docked to it
+(`stack`, laid out afresh every frame by `restack()`); carry it away and it is in space again
+at full size. `panes.txt`'s second field is 0 space, 1 view, then `2 + hand + 2 × stack`.
+Outside arrange mode every menu has handles, SteamVR-style: a thin bar below it (`@move:`,
+carry and dock) and a thin L round the bottom right corner (`@size:`, scale by distance from
+its centre). A carried menu stands square to the ray carrying it, facing back along it
+(`carryFacing`), so one held overhead faces down. Carried within reach of the other controller, a ghost (a half-ring for a fanned bar,
+a rounded rectangle otherwise; `placeGhost`, `ControllerResult::nearDocks`) shows where it would
+dock. Besiege's own window dragging (`UIDrag`, `DragWindow`, `DragableUI`...) is disabled while VR
+runs (`VrNoDrag`): a window dragged in the game left its crop. They are hit targets of the helper's own; a hand on one does not drive the mouse.
+Runtimes take 16 layers a frame (SteamVR, Monado), so handles are no layers of their own: the
+helper paints them into the menu's image, which is the menu plus see-through margins
+(`paintFramed`, `Backend::framesPanes`, Linux only; Windows still draws them as quads while
+pointed at). Fanned bars are measured by their buttons' click areas (`VrFanUi.FanRects`), not
+everything in them: a tip showing widened the bar and its frame jumped. The settings fold-out
+(`Settings`, a window of its own) is measured without its tips, which rise from it as tips of
+`Settings`: they made it jump as the pointer crossed its buttons. Tips are lifted towards the
+HUD camera once each and put back by the same step (`UndoLifts`): put back "if untouched", the
+game's easing of the tools' nested tips kept every frame's lift until they were behind the camera.
+Each menu drawn apart is drawn without the HUD's other children too (`strays`), not only
+without the other menus.
+
+**The left stick walks** where the head faces, level (`VrRig.Walk`, flag 16 in the pose answer).
+The offset is the mod's own, added to the anchor, so Besiege's camera is untouched; recentring and
+a new scene clear it. Besiege's WASD moved along the game camera's view, pitch included.
+
+**Windows float in front, and beat the bars.** The pause menu (`RETURN_TO_MENU`), options,
+the mod list and the block mapper (`BlockMapper`, measured alone, with its HUD child as root)
+open straight ahead (`inFront()`). In the window the fanned bars lie under them and their
+colliders, nearer the camera, took the windows' clicks: with the mouse on a window
+(`VrPanes.IsWindow`) the bars' colliders are sent away for that frame and nothing of them rises.
+Each menu drawn apart gets a texture of its own: copied back into the shared picture, the
+mapper blanked half of the bars it overlaps.
 
 **Toolbars are buttons in groups** ([docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md)). The mod
 reports each button of `TopBar` and `BottomBar` (`buttonMenus`) as a pane with a group and order
@@ -260,12 +291,15 @@ code is kept, switched off), because runtimes cap layers per frame
 
 **The toolbars are fanned in the game** (`VrFanUi`, on by default, `vr fan off`). Besiege's own
 `TopBar` and `BottomBar` buttons are moved and turned onto arcs every frame, on rounded tiles;
-the helper gets each bar as one ordinary menu and docks it to a controller (top bar left, block
-bar right), so the button groups below are off while the fan is on. What the game places late
+the helper gets each bar as one ordinary menu and docks both to the left controller, the top
+bar stacked above the block bar, so the button groups below are off while the fan is on. What the game places late
 (tooltips, drop-downs, the skin picker, the info panel) is moved only for drawing, some of it
 between `Camera.onPreRender` and `onPostRender`, with colliders left where it was drawn; never
-switch a renderer off in that window (it crashed the player). In the headset the hovered button and
-open popups and tips rise in front of their bar as menus of their own (`,L,P` in `n`). Details:
+switch a renderer off in that window (it crashed the player). A closed skin picker stays active
+and is still placed, so its colliders are sent away (all but the tab): they took world clicks. In the headset the hovered button (tile and all) and
+open popups and tips rise in front of their bar as menus of their own (`,L,P` in `n`); tips
+nested in a sub-button (set-on-ground, reset rotation) are found too. A closed fold-out is a
+hairline on the screen's edge, hidden every frame it is one. Details:
 [docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so

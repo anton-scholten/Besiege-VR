@@ -15,6 +15,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -29,12 +30,26 @@ constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
-constexpr float kLaserLength = 1.0f;       // metres of visible ray from a hand pointing into the world
+constexpr float kLaserLength = 30.0f;      // metres of visible ray from a hand pointing into the world: where blocks go
 constexpr int kGroupGap = 4;               // pixels between a group's buttons
 constexpr float kMaxArcRad = 150.0f * 3.14159265f / 180.0f;  // a group's arc wraps into rows beyond this
 constexpr float kBarThickness = 0.02f;     // metres: a group's grab bar in arrange mode
 constexpr float kBarGap = 0.02f;           // between the group and its bar
 constexpr float kBarMaxWidth = 0.25f;
+// A menu's handles, as SteamVR draws its own windows': a thin bar under it to carry it and a
+// thin L around each bottom corner to size it. Metres, the same at every menu scale; painted
+// into the menu's own image (Backend::framesPanes) so they take no layers.
+constexpr float kHandleGap = 0.008f;       // from the menu's edge
+constexpr float kHandleLine = 0.004f;      // line thickness
+constexpr float kHandleLeg = 0.03f;        // each leg of a corner
+constexpr float kFrameSide = kHandleGap + kHandleLine + 0.002f;   // margin left and right
+constexpr float kFrameBelow = kHandleGap + kHandleLine + 0.002f;  // margin below
+constexpr float kHandleColor[3] = {0.07f, 0.07f, 0.08f};          // the fan tiles' dark grey
+constexpr int kGhostW = 256;                // the docking ghost's picture: this wide, high by the menu's shape
+// A docked menu still counts in its stack this many headset frames after the game last showed
+// it: menus arrive at the game's rate, below the headset's, and 3 frames made the stack (and the
+// docking ghost on top of it) jump between two places.
+constexpr uint64_t kStackSeenFrames = 45;
 constexpr float kRadiusPerSecond = 0.4f;   // metres, thumbstick fully forward on a held bar
 constexpr float kScalePerSecond = 0.8f;    // e-folds, thumbstick fully right
 constexpr float kEyeQuadDistance = 50.0f;  // metres, when the mod sends no focus depth: rotation only
@@ -61,6 +76,8 @@ struct Swapchain {
 struct PaneState {
     bool view = false;
     int hand = -1;  // 0 left, 1 right: docked to that controller
+    int stack = 0;  // docked: its place in that controller's stack, 0 nearest the controller
+    bool fromHand = false;  // carried off a controller: back to full size where it is let go
     float yaw = 0, pitch = 0, dist = 1;
     XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
     float scale = 1;
@@ -94,6 +111,9 @@ struct PaneLive {
     Swapchain swapchain;
     Rect rect;           // its place in the game's full-size interface, for input and size
     Rect atlas;          // the window tile that was copied into the swapchain
+    // Painted with its handles: the image is the menu plus margins, each a share of the menu's size.
+    bool framed = false;
+    float sideShare = 0, belowShare = 0;
     bool ready = false;
     uint64_t lastSeen = 0;
 };
@@ -135,6 +155,16 @@ struct XrHelper::Impl {
     bool canClick = false;
 
     Swapchain eyes[2], cursor, barColor;
+    // Where a carried menu would dock if let go now: a light outline of it on that controller,
+    // a half-ring for a fanned bar (ghostFan), a rounded rectangle for any other menu.
+    Swapchain ghostSc;
+    struct Ghost {
+        bool show = false, fan = false;
+        XrPosef pose{{0, 0, 0, 1}, {0, 0, 0}};
+        float w = 0, h = 0;
+        int texH = 0;            // the picture painted now: its height (width kGhostW) and shape
+        bool texFan = false;
+    } ghost;
     bool haveCylinder = false;  // XR_KHR_composition_layer_cylinder enabled
     uint32_t maxLayers = 0;     // the runtime's limit per frame (0: unknown)
     bool layerLimitLogged = false;
@@ -153,6 +183,8 @@ struct XrHelper::Impl {
     bool handValid[2] = {false, false};
     Rect screen;                   // the game's full-size interface: the window, from the last layout
     std::vector<Pane> shownPanes;  // the menus in the last captured panel, drawing order
+    std::set<std::string> handlesFor;            // menus showing their move bar and resize corner
+    std::map<std::string, float> resizeBase;     // a menu's size when its corner was grabbed
     std::map<std::string, PaneLive> live;
     std::map<std::string, PaneState> states;
     std::map<std::string, GroupLive> groups;
@@ -190,6 +222,7 @@ struct XrHelper::Impl {
         for (auto& kv : groups) destroySwapchain(kv.second.swapchain);
         destroySwapchain(cursor);
         destroySwapchain(barColor);
+        destroySwapchain(ghostSc);
         for (Swapchain& r : rayColor) destroySwapchain(r);
         controllers.shutdown();
         renderModels.shutdown();  // before the instance goes: its functions live in the runtime
@@ -460,6 +493,101 @@ struct XrHelper::Impl {
             destroySwapchain(barColor);
     }
 
+    // The ghost's picture in the shape of the menu it stands for, so its corners stay round:
+    // painted again only when the shape changes (each carry, not each frame).
+    bool paintGhost(bool fan, float aspect) {
+        int h = int(std::lround(kGhostW / std::max(aspect, 0.25f)));
+        h = std::max(32, std::min(1024, (h + 7) / 8 * 8));
+        if (ghostSc.handle != XR_NULL_HANDLE && ghost.texH == h && ghost.texFan == fan) return true;
+        std::vector<uint8_t> px = ghostPicture(fan, kGhostW, h);
+        ghost.texH = 0;
+        if (!ensureSwapchain(ghostSc, kGhostW, h) ||
+            !fill(ghostSc, [&](uint64_t image) { backend.paintPixels(image, kGhostW, h, px.data()); })) {
+            destroySwapchain(ghostSc);
+            return false;
+        }
+        ghost.texH = h;
+        ghost.texFan = fan;
+        return true;
+    }
+
+    // White, see-through, with a firmer edge: a half-ring opening downwards like a docked fan,
+    // or a rectangle with rounded corners. Premultiplied alpha, top row first.
+    static std::vector<uint8_t> ghostPicture(bool fan, int W, int H) {
+        std::vector<uint8_t> px(size_t(W) * H * 4, 0);
+        const float edge = 4.0f, fillA = 0.22f, edgeA = 0.85f;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                float fx = x + 0.5f, fy = y + 0.5f;
+                float inside;  // distance inside the shape's border, negative outside
+                if (fan) {
+                    float cx = W / 2.0f, cy = float(H);
+                    float r = std::sqrt((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy));
+                    const float outer = std::min(W / 2.0f, float(H)) - 1, inner = outer * 0.45f;
+                    inside = std::min(outer - r, r - inner);
+                    inside = std::min(inside, cy - 1 - fy);  // flat ends along the bottom
+                } else {
+                    const float rad = 18.0f, m = 1.0f;
+                    float qx = std::max(std::max(m + rad - fx, fx - (W - m - rad)), 0.0f);
+                    float qy = std::max(std::max(m + rad - fy, fy - (H - m - rad)), 0.0f);
+                    float corner = rad - std::sqrt(qx * qx + qy * qy);
+                    float sides = std::min(std::min(fx - m, W - m - fx), std::min(fy - m, H - m - fy));
+                    inside = (qx > 0 && qy > 0) ? corner : sides;
+                }
+                if (inside < 0) continue;
+                float a = inside < edge ? edgeA : fillA;
+                uint8_t v = uint8_t(std::lround(255 * a));
+                uint8_t* p = &px[(size_t(y) * W + x) * 4];
+                p[0] = p[1] = p[2] = p[3] = v;
+            }
+        return px;
+    }
+
+    // Where a menu `w` x `h` metres at full size would stand if docked to `hand` now: on top of
+    // the menus already docked there, as dock() and restack() place it.
+    void placeGhost(const std::string& name, int hand) {
+        float mpp = metresPerPixel();
+        const float tilt = -35.0f * kPi / 180.0f;
+        XrQuaternionf o = {std::sin(tilt / 2), 0, 0, std::cos(tilt / 2)};
+        V3 up = rotate(o, {0, 1, 0});
+        float w = 0, h = 0, below = 0;
+        bool fan = false;
+        if (!name.empty() && name[0] == '#') {
+            auto g = groupStates.find(name.substr(1));
+            auto gl = groups.find(name.substr(1));
+            if (g == groupStates.end() || gl == groups.end()) return;
+            w = gl->second.texW * mpp * gl->second.texel;
+            h = gl->second.texH * mpp * gl->second.texel;
+            fan = g->second.arc;
+            float s = fan ? g->second.scale : std::min(1.0f, std::min(0.28f / std::max(w, 0.01f), 0.22f / std::max(h, 0.01f)));
+            w *= s;
+            h *= s;
+            below = fan ? 0.02f : 0.05f;
+        } else {
+            auto l = live.find(name);
+            if (l == live.end()) return;
+            w = std::max(l->second.rect.w * mpp, 0.01f);
+            h = std::max(l->second.rect.h * mpp, 0.01f);
+            float s = std::min(1.0f, std::min(0.28f / w, 0.22f / h));
+            w *= s;
+            h *= s;
+            fan = name == "TopBar" || name == "BottomBar";
+            below = 0.05f;
+            for (const auto& kv : states)  // on top of what is docked there already
+                if (kv.first != name && kv.second.hand == hand && live.count(kv.first) &&
+                    frameCount - live.at(kv.first).lastSeen < kStackSeenFrames)
+                    below += live.at(kv.first).rect.h * mpp * kv.second.scale + 0.02f + kFrameBelow;
+        }
+        XrPosef rel;
+        rel.orientation = o;
+        rel.position = xr(add(V3{0, 0, 0.03f}, mul(up, below + h / 2)));
+        ghost.pose = compose(handPose[hand], rel);
+        ghost.w = w;
+        ghost.h = h;
+        ghost.fan = fan;
+        ghost.show = paintGhost(fan, w / std::max(h, 0.001f));
+    }
+
     // --- tracking -------------------------------------------------------------
 
     bool locate(XrTime time, PoseRecord& record) {
@@ -532,6 +660,10 @@ struct XrHelper::Impl {
         s.world.orientation = {std::sin(tilt / 2), 0, 0, std::cos(tilt / 2)};
         V3 up = rotate(s.world.orientation, {0, 1, 0});
         s.world.position = xr(add(V3{0, 0.05f, 0.03f}, mul(up, h * s.scale / 2)));
+        int top = -1;
+        for (const auto& kv : states)
+            if (&kv.second != &s && kv.second.hand == hand) top = std::max(top, kv.second.stack);
+        s.stack = top + 1;
         s.hand = hand;
         s.view = false;
         statesDirty = true;
@@ -544,6 +676,7 @@ struct XrHelper::Impl {
         w.orientation = facing(of(w.position), of(head.position));
         s.world = w;
         s.hand = -1;
+        s.fromHand = true;
         statesDirty = true;
     }
 
@@ -554,11 +687,54 @@ struct XrHelper::Impl {
         s.pitch = std::asin(clampf(p.y / d, -1.0f, 1.0f));
     }
 
+    static bool inFront(const std::string& name) {
+        // The pause menu is the HUD child RETURN_TO_MENU; the mapper is BlockMapper, measured alone;
+        // Snap_left is the level editor's window.
+        return name == "Settings" || name == "Snap_left" || name == "OptionsMenu" || name == "RETURN_TO_MENU" || name == "PAUSE" ||
+               name == "Pause" || name == "PauseMenu" || name.rfind("BlockMapper", 0) == 0 || name == "KeyMapper" ||
+               name == "MAPPER" || name == "Mapper";
+    }
+
+    // Docked menus stand on their controller one above another, by `stack`, each by its size:
+    // placed afresh every frame, so a resized or newly docked one moves the others along.
+    void restack() {
+        const float tilt = -35.0f * kPi / 180.0f;
+        XrQuaternionf o = {std::sin(tilt / 2), 0, 0, std::cos(tilt / 2)};
+        V3 up = rotate(o, {0, 1, 0});
+        float mpp = metresPerPixel();
+        for (int hand = 0; hand < 2; hand++) {
+            std::vector<std::pair<int, std::string>> order;
+            for (const auto& kv : states)
+                if (kv.second.hand == hand && live.count(kv.first) && frameCount - live.at(kv.first).lastSeen < kStackSeenFrames)
+                    order.push_back({kv.second.stack, kv.first});
+            std::sort(order.begin(), order.end());
+            float y = 0;
+            for (const auto& e : order) {
+                PaneState& s = states[e.second];
+                float h = live.at(e.second).rect.h * mpp * s.scale;
+                s.world.orientation = o;
+                s.world.position = xr(add(V3{0, 0.05f, 0.03f}, mul(up, y + h / 2)));
+                y += h + 0.02f + kFrameBelow;  // the next one clear of this one's handles
+            }
+        }
+    }
+
     // First sighting: bars keep their place in your view as they had on screen; popups
     // appear in space where you are looking, at the same offset.
     PaneState defaultState(const Pane& p) const {
         PaneState s;
         s.view = p.viewPinned;
+        if (inFront(p.name)) {
+            // A window to read and click (settings, the pause menu, the block mapper): straight
+            // ahead, a little below eye level, in space.
+            V3 forward = rotate(head.orientation, {0, 0, -1});
+            float headYaw = std::atan2(forward.x, -forward.z);
+            V3 pos = add(of(head.position), ahead(headYaw, -12.0f * kPi / 180.0f, opt.panelDistance));
+            s.view = false;
+            s.world.position = xr(pos);
+            s.world.orientation = facing(pos, of(head.position));
+            return s;
+        }
         float fx = (float(p.rect.x - screen.x) + p.rect.w * 0.5f) / float(std::max(screen.w, 1)) - 0.5f;
         float fy = 0.5f - (float(p.rect.y - screen.y) + p.rect.h * 0.5f) / float(std::max(screen.h, 1));
         s.yaw = fx * 70.0f * kPi / 180.0f;
@@ -755,7 +931,9 @@ struct XrHelper::Impl {
                       &s.world.position.x, &s.world.position.y, &s.world.position.z, &s.world.orientation.x,
                       &s.world.orientation.y, &s.world.orientation.z, &s.world.orientation.w, &s.scale) == 13) {
             s.view = anchor == 1;
-            s.hand = anchor == 2 || anchor == 3 ? anchor - 2 : -1;
+            // 2, 3: left, right controller; past those, higher in that controller's stack.
+            s.hand = anchor >= 2 ? (anchor - 2) % 2 : -1;
+            s.stack = anchor >= 2 ? (anchor - 2) / 2 : 0;
             states[name] = s;
         }
         fclose(f);
@@ -802,7 +980,7 @@ struct XrHelper::Impl {
         if (!f) return;
         for (const auto& kv : states) {
             const PaneState& s = kv.second;
-            int anchor = s.hand >= 0 ? 2 + s.hand : s.view ? 1 : 0;
+            int anchor = s.hand >= 0 ? 2 + s.hand + 2 * s.stack : s.view ? 1 : 0;
             fprintf(f, "%s %d %.5f %.5f %.5f %.5f %.5f %.5f %.6f %.6f %.6f %.6f %.4f\n", kv.first.c_str(), anchor,
                     s.yaw, s.pitch, s.dist, s.world.position.x, s.world.position.y, s.world.position.z,
                     s.world.orientation.x, s.world.orientation.y, s.world.orientation.z, s.world.orientation.w, s.scale);
@@ -861,10 +1039,27 @@ struct XrHelper::Impl {
                 pane.ready = false;
                 if (!ensureSwapchain(sc, w, h, true)) continue;
             }
+            // A menu with a place of its own gets its handles painted around it.
+            auto st = states.find(p.name);
+            const bool framed = backend.framesPanes() && p.lift == 0 && st != states.end() && p.rect.w > 0 && p.rect.h > 0;
+            float tw = 0, th = 0;
+            if (framed) {
+                const float mpp = metresPerPixel() * st->second.scale;
+                tw = p.rect.w * mpp;
+                th = p.rect.h * mpp;
+            }
             pane.ready = fill(sc, [&](uint64_t image) {
-                backend.copyPanel(p.atlas, image, sc.w, sc.h);
+                if (!framed) {
+                    backend.copyPanel(p.atlas, image, sc.w, sc.h);
+                    backend.generateMips(image);
+                    return;
+                }
+                paintFramed(p, image, sc.w, sc.h, tw, th);
                 backend.generateMips(image);
             });
+            pane.framed = framed;
+            pane.sideShare = framed ? kFrameSide / tw : 0;
+            pane.belowShare = framed ? kFrameBelow / th : 0;
             keepContentStill(p.name, pane.rect, p.rect);
             pane.rect = p.rect;
             pane.atlas = p.atlas;
@@ -874,8 +1069,14 @@ struct XrHelper::Impl {
                 PaneState s = defaultState(p);
                 // The toolbars, fanned in the game (VrFanUi), stand on the controllers: the
                 // tools on the left, the blocks on the right.
-                if (p.name == "TopBar") dock(s, 0, pane);
-                else if (p.name == "BottomBar") dock(s, 1, pane);
+                // The tools above the blocks, both on the left controller: the right one points.
+                if (p.name == "TopBar") {
+                    dock(s, 0, pane);
+                    s.stack = 1;
+                } else if (p.name == "BottomBar") {
+                    dock(s, 0, pane);
+                    s.stack = 0;
+                }
                 states[p.name] = s;
             }
         }
@@ -973,6 +1174,31 @@ struct XrHelper::Impl {
         statesDirty = true;
     }
 
+    // The menu stretched over the image less its margins, the margins see-through, the handles
+    // in them. Image pixels per metre from the whole: menu tw x th metres plus the margins.
+    void paintFramed(const Pane& p, uint64_t image, int w, int h, float tw, float th) {
+        const float kx = float(w) / (tw + 2 * kFrameSide), ky = float(h) / (th + kFrameBelow);
+        const int mx = int(std::lround(kFrameSide * kx)), mb = int(std::lround(kFrameBelow * ky));
+        const Rect content{mx, 0, std::max(1, w - 2 * mx), std::max(1, h - mb)};
+        backend.clearImageClear(image, w, h);
+        backend.copyPanelInto(p.atlas, image, w, h, content);
+        if (!p.keyed) backend.opaqueRect(image, w, h, content);
+        auto px = [&](float x0, float y0, float x1, float y1) {  // metres from the image's top-left
+            int ax = int(std::lround(x0 * kx)), ay = int(std::lround(y0 * ky));
+            int bx = int(std::lround(x1 * kx)), by = int(std::lround(y1 * ky));
+            backend.fillRect(image, w, h, Rect{ax, ay, std::max(1, bx - ax), std::max(1, by - ay)}, kHandleColor[0],
+                             kHandleColor[1], kHandleColor[2], 1.0f);
+        };
+        const float left = kFrameSide, right = kFrameSide + tw;
+        const float line0 = th + kHandleGap, line1 = line0 + kHandleLine;
+        const float bar = clampf(tw * 0.4f, 0.04f, 0.2f);
+        px(left + (tw - bar) / 2, line0, left + (tw + bar) / 2, line1);
+        const float leg = std::min(kHandleLeg, tw * 0.25f), up = std::min(kHandleLeg, th * 0.5f);
+        const float outR = right + kHandleGap;
+        px(outR, th - up, outR + kHandleLine, line1);           // bottom right: up the side
+        px(outR + kHandleLine - leg - kHandleLine, line0, outR + kHandleLine, line1);  // and along the bottom
+    }
+
     void forgetOldPanes() {
         for (auto it = live.begin(); it != live.end();) {
             if (frameCount - it->second.lastSeen > kForgetFrames) {
@@ -1013,7 +1239,10 @@ struct XrHelper::Impl {
                 PaneTarget t;
                 t.name = p.name;
                 t.raised = true;
-                t.pose = paneSurfacePose(*parent, lx, ly, p.lift >= 2 ? 0.03f : 0.015f);
+                // 1: the button under the mouse, its click area reaching up to it; 3: a tip, drawn
+                // only (over other buttons, it would move the mouse onto them); 2: a popup.
+                t.noHit = p.lift == 3;
+                t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 2 ? 0.015f : 0.0075f);
                 t.width = r.w * k;
                 t.height = r.h * k;
                 t.rect = r;
@@ -1031,6 +1260,32 @@ struct XrHelper::Impl {
             t.rect = l->second.rect;
             t.seeThrough = p.keyed;
             out.push_back(t);
+            const bool framed = l->second.framed;
+            if (!arrange && (framed || handlesFor.count(p.name))) {
+                // Like SteamVR's own windows: a bar under it to carry it, a corner to size it.
+                // Painted into the menu (framed): only hit here, a little larger than drawn.
+                // Otherwise (a backend that cannot paint them) drawn as quads, while pointed at.
+                const float line = t.height / 2 + kHandleGap + kHandleLine / 2;
+                PaneTarget bar;
+                bar.name = "@move:" + p.name;
+                bar.handle = true;
+                bar.unseen = framed;
+                bar.width = framed ? clampf(t.width * 0.4f, 0.04f, 0.2f) + 0.02f : std::min(t.width * 0.5f, 0.25f);
+                bar.height = framed ? 0.02f : 0.012f;
+                bar.pose = paneSurfacePose(t, 0, framed ? -line : -t.height / 2 - 0.025f, 0.002f);
+                out.push_back(bar);
+                {
+                    const int side = 1;  // the bottom right corner only
+                    PaneTarget corner;
+                    corner.name = "@size:" + p.name;
+                    corner.handle = true;
+                    corner.unseen = framed;
+                    corner.width = corner.height = framed ? 0.035f : 0.025f;
+                    float off = framed ? kHandleGap : 0.015f;
+                    corner.pose = paneSurfacePose(t, side * (t.width / 2 + off), -t.height / 2 - off, 0.002f);
+                    out.push_back(corner);
+                }
+            }
         }
         for (const std::string& name : shownGroups) {
             auto l = groups.find(name);
@@ -1255,11 +1510,17 @@ struct XrHelper::Impl {
                     q.pose = s.view ? viewPose(s) : localPose(s);
                     q.size = {t.width, t.height};
                     if (t.seeThrough) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    if (pane.framed) {
+                        // The image is the menu and its handles' margins: larger, and its centre lower.
+                        q.size = {t.width * (1 + 2 * pane.sideShare), t.height * (1 + pane.belowShare)};
+                        q.pose.position = xr(add(of(q.pose.position), rotate(q.pose.orientation, {0, -t.height * pane.belowShare / 2, 0})));
+                        q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    }
                     addQuad(q, kRankPane, pane.lastSeen);
                 }
             }
             for (const PaneTarget& t : panes) {
-                if (!t.handle || !barColor.released) continue;
+                if (!t.handle || t.unseen || !barColor.released) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -1279,6 +1540,18 @@ struct XrHelper::Impl {
                 q.pose = rays[h].pose;
                 q.size = {0.003f, rays[h].length};
                 addQuad(q, kRankRay, 0);
+            }
+            Swapchain& gs = ghostSc;
+            if (ghost.show && gs.released) {
+                XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = local;
+                q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                q.subImage.swapchain = gs.handle;
+                q.subImage.imageRect = {{0, 0}, {kGhostW, int32_t(ghost.texH)}};
+                q.pose = ghost.pose;
+                q.size = {ghost.w, ghost.h};
+                addQuad(q, kRankCursor, 0);
             }
             if (drawCursor && cursor.released) {
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -1345,6 +1618,7 @@ struct XrHelper::Impl {
         for (int h = 0; h < 2; h++)
             handValid[h] = haveControllers && controllers.aim(h, frame.predictedDisplayTime, local, handPose[h]);
 
+        restack();
         std::vector<PaneTarget> panes = targets();
         ControllerResult result;
         if (haveControllers)
@@ -1385,7 +1659,9 @@ struct XrHelper::Impl {
             hands[h] = &handWire[h];
         }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
-        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters);
+        const float walk[2] = {result.walkX, result.walkY};
+        http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
+                     result.walk ? walk : nullptr);
 
         // The runtime's controller models, posed for the same moment as the eyes. Models can
         // appear late (controllers switched on, profiles bound after the first sync), so look
@@ -1411,6 +1687,23 @@ struct XrHelper::Impl {
             statesDirty = true;
         }
         for (const auto& adjust : result.adjusts) adjustGroup(adjust.name.substr(1), adjust.x, adjust.y);
+        for (const auto& resize : result.resizes) {
+            auto it = states.find(resize.first);
+            if (it == states.end()) continue;
+            auto base = resizeBase.find(resize.first);
+            if (base == resizeBase.end()) base = resizeBase.insert({resize.first, it->second.scale}).first;
+            it->second.scale = clampf(base->second * resize.second, 0.1f, 4.0f);
+            statesDirty = true;
+        }
+        for (const std::string& name : result.resizeEnds) resizeBase.erase(name);
+        // Handles show under the menus a ray is on, and the one a hand holds.
+        handlesFor.clear();
+        for (int h = 0; h < 2; h++)
+            if (!result.hovered[h].empty()) handlesFor.insert(result.hovered[h]);
+        for (const auto& move : result.moves) handlesFor.insert(move.first);
+        ghost.show = false;
+        for (const auto& near : result.nearDocks)
+            if (handValid[near.second]) placeGhost(near.first, near.second);
         for (const auto& drop : result.drops) {
             if (!drop.first.empty() && drop.first[0] == '#') {
                 auto g = groupStates.find(drop.first.substr(1));
@@ -1430,10 +1723,12 @@ struct XrHelper::Impl {
                 dock(it->second, drop.second, l->second);
                 fprintf(stderr, "[helper] %s docked to the %s controller\n", drop.first.c_str(),
                         drop.second == 0 ? "left" : "right");
-            } else if (!it->second.view && it->second.scale != 1) {
+            } else if (it->second.fromHand && !it->second.view && it->second.scale != 1) {
                 it->second.scale = 1;  // was on a controller: full size again where it was left
                 statesDirty = true;
             }
+            it->second.fromHand = false;
+            if (!arrange) saveStates();
         }
         for (const std::string& name : result.toggles) {
             if (!name.empty() && name[0] == '#') {  // primary button on a grab bar: arc or flat
@@ -1443,7 +1738,11 @@ struct XrHelper::Impl {
             auto it = states.find(name);
             if (it != states.end()) toggle(it->second);
         }
-        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty() || !result.adjusts.empty()) panes = targets();
+        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty() || !result.adjusts.empty() || !result.resizes.empty()) {
+            restack();
+            panes = targets();
+        }
+        if (!result.resizeEnds.empty() && !arrange) saveStates();
 
         // No request for a second: the game is closed, loading or paused. Show nothing
         // rather than a frozen last picture of it.

@@ -134,6 +134,7 @@ namespace BesiegeVR
                 }
                 Backings(rows);
                 LogOnce(name, found);
+                NoteFanRect(name, rows);
             }
             TooltipsInFront();
             foreach (Drawn d in drawn)
@@ -147,7 +148,18 @@ namespace BesiegeVR
         /// </summary>
         public void AfterDraw()
         {
-            // First noted wins: hidden, then set outright, then as drawn.
+            // First noted wins: the bars under a window the mouse is on, hidden, then set
+            // outright, then as drawn.
+            if (MouseOnWindow())
+            {
+                GameObject hud = GameObject.Find("HUD");
+                if (hud != null)
+                    foreach (string raw in VrSettings.FanMenus.Split(','))
+                    {
+                        Transform menu = hud.transform.Find(raw.Trim());
+                        if (menu != null) NoteColliders(menu, true);
+                    }
+            }
             foreach (Transform t in drawnAway) NoteColliders(t, true);
             explicitList.Clear();
             foreach (BoxCollider bc in explicitTargetsKeys()) explicitList.Add(bc);
@@ -163,6 +175,7 @@ namespace BesiegeVR
                 targetList.Add(bc);
             }
             explicitTargets.Clear();
+            UndoLifts();
             foreach (Drawn d in drawn) NoteColliders(d.T, false);
             for (int i = drawn.Count - 1; i >= 0; i--)
             {
@@ -180,8 +193,55 @@ namespace BesiegeVR
             ApplyColliders();
         }
 
+        /// <summary>
+        /// Each fanned bar's place on screen, by its buttons' click areas: what VR crops as the
+        /// bar. Measured whole, a tip or popup showing (raised in VR on its own) widened it, and
+        /// the bar's frame and handles jumped in the headset. Grows in 32-pixel steps.
+        /// </summary>
+        public static readonly Dictionary<string, Rect> FanRects = new Dictionary<string, Rect>();
+
+        void NoteFanRect(string name, List<List<Moved>> rows)
+        {
+            bool any = false;
+            Rect u = new Rect();
+            foreach (List<Moved> row in rows)
+                foreach (Moved m in row)
+                {
+                    Rect r;
+                    if (m.T == null || !m.T.gameObject.activeInHierarchy) continue;
+                    if (!VrPanes.ColliderRect(m.T, out r) && !Measure(m.T, out r)) continue;   // the selected block has none
+                    u = any ? Rect.MinMaxRect(Mathf.Min(u.xMin, r.xMin), Mathf.Min(u.yMin, r.yMin), Mathf.Max(u.xMax, r.xMax), Mathf.Max(u.yMax, r.yMax)) : r;
+                    any = true;
+                }
+            if (!any)
+            {
+                FanRects.Remove(name);
+                return;
+            }
+            const float pad = 40f, step = 32f;
+            float x0 = Mathf.Max(0f, Mathf.Floor((u.xMin - pad) / step) * step);
+            float y0 = Mathf.Max(0f, Mathf.Floor((u.yMin - pad) / step) * step);
+            float x1 = Mathf.Min(Screen.width, Mathf.Ceil((u.xMax + pad) / step) * step);
+            float y1 = Mathf.Min(Screen.height, Mathf.Ceil((u.yMax + pad) / step) * step);
+            FanRects[name] = Rect.MinMaxRect(x0, y0, x1, y1);
+        }
+
+        /// <summary>Tooltips anywhere in a button (a sub-button's, as set-on-ground's), outermost only.</summary>
+        static void Tooltips(Transform t, List<Transform> into)
+        {
+            foreach (Transform child in t)
+            {
+                if (!child.gameObject.activeInHierarchy) continue;
+                if (child.name.Contains("Tooltip")) into.Add(child);
+                else Tooltips(child, into);
+            }
+        }
+        readonly List<Transform> tipList = new List<Transform>();
+        readonly HashSet<Transform> tipSeen = new HashSet<Transform>();
+
         public void Restore()
         {
+            FanRects.Clear();
             AfterDraw();
             colliderTargets.Clear();
             ApplyColliders();
@@ -1312,12 +1372,38 @@ namespace BesiegeVR
         Rect skinRect;
         int skinOpenFrame = -1;
 
+        void AwayExcept(Transform t, Transform keep)
+        {
+            if (t == keep) return;
+            if (!keep.IsChildOf(t))
+            {
+                NoteColliders(t, true);
+                return;
+            }
+            BoxCollider own = t.GetComponent<BoxCollider>();
+            if (own != null && !colliderTargets.ContainsKey(own))
+            {
+                if (!colliderCentre.ContainsKey(own))
+                {
+                    colliderCentre[own] = own.center;
+                    colliderList.Add(own);
+                }
+                colliderTargets[own] = t.TransformPoint(colliderCentre[own]) + Vector3.up * 100000f;
+                targetList.Add(own);
+            }
+            foreach (Transform child in t) AwayExcept(child, keep);
+        }
+
         void UnplaceSkinPicker(bool note)
         {
             if (skinHolder == null || !skinMapped) return;
             if (note)
             {
                 foreach (Renderer r in skinOff) NoteColliders(r.transform, true);
+                // Closed, the picker stays active, faded out, and its skins' colliders came along
+                // above the block: invisible buttons in mid-screen that took world clicks (and
+                // the build ghost). Only its tab stays where it is drawn.
+                if (!skinOpen) AwayExcept(skinHolder, skinOverlay.transform);
                 NoteColliders(skinHolder, false);
             }
             for (int i = skinScaled.Count - 1; i >= 0; i--)
@@ -1349,17 +1435,66 @@ namespace BesiegeVR
             Rect screen = new Rect(0f, 0f, Screen.width, Screen.height);
             foreach (Renderer r in menu.GetComponentsInChildren<Renderer>(false))
             {
-                if (!r.enabled || InsideButton(r.transform, menu) || InsideFoldOut(r.transform, menu)) continue;
+                if (!r.enabled) continue;
+                if (InsideButton(r.transform, menu))
+                {
+                    Rect b;
+                    if (RendRect(r, out b)) NoteEdgeStrip(r, b, "in a button");
+                    continue;
+                }
                 Rect d;
+                // A closed fold-out (settings) is a hairline along the screen's edge: in VR a
+                // dark line along the top of the tools and the bottom of the blocks. Open, it is
+                // taller at once, so this is decided afresh every frame.
+                Rect own;
+                if (RendRect(r, out own) && own.height <= 4f && own.width >= 50f &&
+                    (own.yMin <= 2f || own.yMax >= Screen.height - 2f))
+                {
+                    r.enabled = false;
+                    hidden.Add(r);
+                    continue;
+                }
+                if (InsideFoldOut(r.transform, menu))
+                {
+                    NoteEdgeStrip(r, own, "in a fold-out");
+                    continue;
+                }
+                // The bar groups' stencil masks draw too: thin lines at the screen's edge.
+                if (r.name.StartsWith("Mask"))
+                {
+                    r.enabled = false;
+                    hidden.Add(r);
+                    continue;
+                }
                 bool measured = VrPanes.MeshRect(r.transform, screen, out d);
                 bool strip = measured && d.width > 2f * d.height && (d.yMin <= 2f || d.yMax >= Screen.height - 2f);
                 // A piece in a bottom corner (the mod categories' slider backing, bottom left).
                 bool corner = measured && d.yMax >= Screen.height - 20f && (d.xMin <= 2f || d.xMax >= Screen.width - 2f);
                 if (corner) strip = true;
-                if (!strip) continue;
+                if (!strip)
+                {
+                    NoteEdgeStrip(r, own, measured ? "measured " + d : "not measured");
+                    continue;
+                }
                 r.enabled = false;
                 hidden.Add(r);
             }
+        }
+
+        // Once per renderer: a wide, low piece along the screen's top or bottom edge that is left
+        // drawn (a dark band along a bar in VR), with why, for finding what it is.
+        readonly HashSet<int> edgeNoted = new HashSet<int>();
+        void NoteEdgeStrip(Renderer r, Rect own, string why)
+        {
+            // What shows of it: a tall piece mostly off the screen is a band along its edge.
+            own = Rect.MinMaxRect(Mathf.Max(own.xMin, 0f), Mathf.Max(own.yMin, 0f),
+                                  Mathf.Min(own.xMax, Screen.width), Mathf.Min(own.yMax, Screen.height));
+            if (own.width <= 0f || own.height <= 0f) return;
+            if (own.width < 200f || own.height > 80f || (own.yMin > 2f && own.yMax < Screen.height - 2f)) return;
+            if (!edgeNoted.Add(r.GetInstanceID())) return;
+            string path = r.name;
+            for (Transform t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+            VrLog.Info("edge strip left drawn: " + path + " " + own + " (" + why + ")");
         }
 
         static bool InsideFoldOut(Transform t, Transform menu)
@@ -1540,6 +1675,24 @@ namespace BesiegeVR
         // --- tips in front ---------------------------------------------------------------------
 
         readonly List<Transform> tips = new List<Transform>();
+        readonly HashSet<Transform> liftedTips = new HashSet<Transform>();
+        readonly List<Transform> liftUndo = new List<Transform>();
+        readonly List<Vector3> liftUndoBy = new List<Vector3>();
+
+        bool IsDrawn(Transform t)
+        {
+            foreach (Drawn x in drawn)
+                if (x.T == t) return true;
+            return false;
+        }
+
+        void UndoLifts()
+        {
+            for (int i = 0; i < liftUndo.Count; i++)
+                if (liftUndo[i] != null) liftUndo[i].position += liftUndoBy[i];
+            liftUndo.Clear();
+            liftUndoBy.Clear();
+        }
 
         /// <summary>
         /// The buttons' own tips are brought towards the camera for drawing (the orthographic HUD
@@ -1553,21 +1706,36 @@ namespace BesiegeVR
             foreach (Moved b in moved)
             {
                 if (b.T == null || !b.T.gameObject.activeInHierarchy) continue;
-                Transform tip = b.T.Find("Tooltip");
-                if (tip != null && tip.gameObject.activeInHierarchy) tips.Add(tip);
+                // A sub-button's too (set-on-ground, reset rotation): left behind, the next tiles
+                // on the arc covered it.
+                Tooltips(b.T, tips);
             }
             blockTips.Clear();
             GameObject root = GameObject.Find("_PERSISTENT/BLOCKS/Tooltips (runtime)");
             if (root != null)
                 foreach (Transform t in root.transform)
                     if (t.gameObject.activeInHierarchy) blockTips.Add(t);
+            // Each once: a tip inside a nested button is found from every button around it, and
+            // lifted once for each it went behind the HUD camera and was not drawn at all.
+            liftedTips.Clear();
             foreach (Transform t in tips)
             {
+                if (!liftedTips.Add(t)) continue;
                 Renderer r = t.GetComponentInChildren<Renderer>();
                 Camera camera = r != null ? VrPanes.CameraFor(r.gameObject.layer) : null;
                 if (camera == null) continue;
-                Draw(t);
-                t.position -= camera.transform.forward * Lift;
+                Vector3 toward = camera.transform.forward * Lift;
+                // A tip moved for drawing already (a drop-down's own) goes back with that move.
+                // Any other is put back by the same step in AfterDraw, whatever the game did to it
+                // meanwhile: put back only if untouched, a tip the game eases (set-on-ground's)
+                // kept every frame's lift and was soon behind the camera.
+                if (IsDrawn(t)) t.position -= toward;
+                else
+                {
+                    t.position -= toward;
+                    liftUndo.Add(t);
+                    liftUndoBy.Add(toward);
+                }
             }
         }
 
@@ -1675,7 +1843,7 @@ namespace BesiegeVR
         /// </summary>
         public class Raised
         {
-            public string Name, Parent;
+            public string Name, Parent, Kind = "";
             public int Lift;
             public Rect Rect;
             public readonly List<Transform> Keep = new List<Transform>();
@@ -1703,12 +1871,17 @@ namespace BesiegeVR
         // As AnyRect, counting only what draws: a tip fading out stays active, see-through.
         static bool ShownRect(Transform t, out Rect rect)
         {
+            return ShownRect(t, out rect, false);
+        }
+
+        static bool ShownRect(Transform t, out Rect rect, bool noTips)
+        {
             rect = new Rect();
             bool any = false;
             foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
             {
                 Rect d;
-                if (!r.enabled || VrPanes.Transparent(r) || !RendRect(r, out d)) continue;
+                if (!r.enabled || VrPanes.Transparent(r) || (noTips && InTooltip(r.transform, t)) || !RendRect(r, out d)) continue;
                 rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, d.xMin), Mathf.Min(rect.yMin, d.yMin), Mathf.Max(rect.xMax, d.xMax), Mathf.Max(rect.yMax, d.yMax)) : d;
                 any = true;
             }
@@ -1731,6 +1904,7 @@ namespace BesiegeVR
             r.Name = "Up" + parent + "_" + kind + (n > 0 ? n.ToString() : "");
             r.Parent = parent;
             r.Lift = lift;
+            r.Kind = kind;
             r.Rect = rect;
             r.Keep.Add(keep);
             RaisedParts.Add(r);
@@ -1754,18 +1928,40 @@ namespace BesiegeVR
         /// popup and tip of the fanned bars, then the button under the mouse, if the mouse is not
         /// on one of those.
         /// </summary>
+        /// <summary>
+        /// In VR: the rectangles of the windows (VrPanes.IsWindow) shown this frame. The fanned
+        /// bars lie under them in the window, so with the mouse on one the bars take no clicks
+        /// and raise nothing. Empty on the monitor, where the bars are drawn over them.
+        /// </summary>
+        public readonly List<Rect> Windows = new List<Rect>();
+
+        bool MouseOnWindow()
+        {
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            foreach (Rect w in Windows)
+                if (w.Contains(mouse)) return true;
+            return false;
+        }
+
         public void FindRaised()
         {
+            tipSeen.Clear();
             RaisedParts.Clear();
             raisedCount.Clear();
             if (!VrSettings.FanUi) return;
             Rect r;
+            GameObject settings = GameObject.Find("HUD/TopBar/Align (Top Right)/SettingsContainer/Settings (Fold Out)");
+            Transform settingsT = settings != null ? settings.transform : null;
             foreach (Moved m in moved)
             {
                 if (m.T == null || !m.T.gameObject.activeInHierarchy) continue;
                 string menu = MenuName(m.T);
                 if (menu.Length == 0) continue;
-                if (Open(m.T.Find("Tooltip"), 30f, 30f, out r)) AddRaised(menu, 2, "tip", m.T.Find("Tooltip"), r);
+                tipList.Clear();
+                Tooltips(m.T, tipList);
+                foreach (Transform tip in tipList)
+                    if (settingsT != null && tip.IsChildOf(settingsT)) continue;   // settings' own: below
+                    else if (tipSeen.Add(tip) && Open(tip, 30f, 30f, out r)) AddRaised(menu, 3, "tip", tip, r);
                 foreach (Transform child in m.T)
                 {
                     if (!child.gameObject.activeInHierarchy) continue;
@@ -1783,17 +1979,37 @@ namespace BesiegeVR
                     if (IsFoldOut(child) && Open(child, m.W * 0.5f, m.H * 1.5f, out r)) AddRaised(menu, 2, "fold", child, r);
                 }
             }
-            // Settings' panel, at the right edge.
-            GameObject settings = GameObject.Find("HUD/TopBar/Align (Top Right)/SettingsContainer/Settings (Fold Out)");
-            if (settings != null && Open(settings.transform, 100f, 300f, out r)) AddRaised("TopBar", 2, "fold", settings.transform, r);
+            // Settings' panel, a window of its own in VR: in front of the player, not on the bar.
+            // Measured without its tips, which rise from it on their own: a tip showing grew the
+            // panel, and the window jumped about as the pointer went over its buttons.
+            if (settingsT != null && settings.activeInHierarchy && ShownRect(settingsT, out r, true)
+                && r.width >= 100f && r.height >= 300f)
+            {
+                Raised own = AddRaised("", 0, "", settingsT, r);
+                own.Name = "Settings";
+                tipList.Clear();
+                Tooltips(settingsT, tipList);
+                foreach (Transform tip in tipList)
+                {
+                    own.Skip.Add(tip);
+                    if (Open(tip, 30f, 30f, out r)) AddRaised("Settings", 3, "tip", tip, r);
+                }
+            }
             foreach (Transform t in blockTips)
-                if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 2, "tip", t, r);
+                if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 3, "tip", t, r);
             if (skinHolder != null && skinOpen && skinOpenFrame == Time.frameCount)
                 AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
 
             Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            bool onPopup = false;
             foreach (Raised up in RaisedParts)
-                if (up.Rect.Contains(mouse)) return;
+                if (up.Lift > 0 && up.Kind != "tip" && up.Rect.Contains(mouse)) onPopup = true;
+            if (!onPopup && !MouseOnWindow()) FindHover(mouse);
+            Settle();
+        }
+
+        void FindHover(Vector2 mouse)
+        {
             Moved hover = null;
             float best = float.MaxValue;
             foreach (Moved m in moved)
@@ -1810,18 +2026,81 @@ namespace BesiegeVR
             if (hover == null) return;
             string hm = MenuName(hover.T);
             if (hm.Length == 0) return;
-            // The button with its own tile, less what rises on its own.
-            Rect tile = new Rect();
-            bool any = false;
-            Transform backing = hover.T.Find(BackingName);
-            if (backing != null && ShownRect(backing, out tile)) any = true;
-            Rect mr;
-            if (Measure(hover.T, out mr)) tile = any ? Rect.MinMaxRect(Mathf.Min(tile.xMin, mr.xMin), Mathf.Min(tile.yMin, mr.yMin), Mathf.Max(tile.xMax, mr.xMax), Mathf.Max(tile.yMax, mr.yMax)) : mr;
-            Raised h = AddRaised(hm, 1, "hover", hover.T, tile);
+            // The whole button rises, its tile with it; whatever rises on its own stays out.
+            Raised h = AddRaised(hm, 1, "hover", hover.T, new Rect());
             foreach (Raised up in RaisedParts)
                 if (up != h)
                     foreach (Transform k in up.Keep)
                         if (k.IsChildOf(hover.T)) h.Skip.Add(k);
+            bool any = false;
+            Rect icon = new Rect();
+            foreach (Renderer rend in hover.T.GetComponentsInChildren<Renderer>(false))
+            {
+                Rect d;
+                bool skipped = false;
+                foreach (Transform s in h.Skip)
+                    if (rend.transform.IsChildOf(s)) skipped = true;
+                if (skipped || !rend.enabled || VrPanes.Transparent(rend) || !RendRect(rend, out d)) continue;
+                icon = any ? Rect.MinMaxRect(Mathf.Min(icon.xMin, d.xMin), Mathf.Min(icon.yMin, d.yMin), Mathf.Max(icon.xMax, d.xMax), Mathf.Max(icon.yMax, d.yMax)) : d;
+                any = true;
+            }
+            if (!any) RaisedParts.Remove(h);
+            else h.Rect = icon;
+        }
+
+        // Each raised part's tile keeps one size (64-pixel steps, about its centre), and a part
+        // gone stays listed, empty, for a second: the window's packing then stays as it is while
+        // the pointer moves from button to button. A new packing makes the helper wait for the
+        // window to show it, and a button that just rose had no picture in the headset meanwhile.
+        const float StickySeconds = 1f;
+        readonly Dictionary<string, Raised> lastRaised = new Dictionary<string, Raised>();
+        readonly Dictionary<string, float> lastRaisedAt = new Dictionary<string, float>();
+        readonly List<string> lastRaisedNames = new List<string>();
+
+        void Settle()
+        {
+            float now = Time.unscaledTime;
+            foreach (Raised up in RaisedParts)
+            {
+                if (up.Lift > 0)
+                {
+                    float w = Mathf.Ceil(up.Rect.width / 64f) * 64f, h = Mathf.Ceil(up.Rect.height / 64f) * 64f;
+                    Raised was;
+                    // Never smaller than it was a moment ago: no new packing for a smaller tip.
+                    if (lastRaised.TryGetValue(up.Name, out was))
+                    {
+                        w = Mathf.Max(w, was.Rect.width);
+                        h = Mathf.Max(h, was.Rect.height);
+                    }
+                    up.Rect = new Rect(up.Rect.center.x - w * 0.5f, up.Rect.center.y - h * 0.5f, w, h);
+                }
+                if (!lastRaised.ContainsKey(up.Name)) lastRaisedNames.Add(up.Name);
+                lastRaised[up.Name] = up;
+                lastRaisedAt[up.Name] = now;
+            }
+            for (int i = lastRaisedNames.Count - 1; i >= 0; i--)
+            {
+                string name = lastRaisedNames[i];
+                bool shown = false;
+                foreach (Raised up in RaisedParts)
+                    if (up.Name == name) shown = true;
+                if (shown) continue;
+                if (now - lastRaisedAt[name] > StickySeconds || lastRaised[name].Lift == 0)
+                {
+                    lastRaised.Remove(name);
+                    lastRaisedAt.Remove(name);
+                    lastRaisedNames.RemoveAt(i);
+                    continue;
+                }
+                Raised was = lastRaised[name];
+                Raised empty = new Raised();
+                empty.Name = was.Name;
+                empty.Parent = was.Parent;
+                empty.Lift = was.Lift;
+                empty.Kind = was.Kind;
+                empty.Rect = was.Rect;
+                RaisedParts.Add(empty);
+            }
         }
 
         // --- what was found, once per change ---------------------------------------------------

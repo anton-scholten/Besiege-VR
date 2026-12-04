@@ -39,6 +39,8 @@ struct PaneTarget {
     bool handle = false;          // a group's grab bar: only grabbed, never clicked through
     bool raised = false;          // drawn in front of its parent menu, see-through where black
     bool seeThrough = false;      // black is see-through (a fanned bar)
+    bool noHit = false;           // drawn only: the ray goes through to what is under it (a tip)
+    bool unseen = false;          // hit only: drawn as part of something else (handles painted into their menu)
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`
@@ -60,6 +62,17 @@ struct ControllerResult {
     // Menus let go of this frame, and the hand they were dropped by (0 left, 1 right): docked
     // there, or -1 when dropped anywhere else (they stay in space where they were let go).
     std::vector<std::pair<std::string, int>> drops;
+    // Menus being carried close enough to the other controller that letting go now docks them
+    // there, and that controller: a ghost of the menu shows where it would go.
+    std::vector<std::pair<std::string, int>> nearDocks;
+    // The left thumbstick out of its rest: the player walks, x right, y forward (-1..1).
+    bool walk = false;
+    float walkX = 0, walkY = 0;
+    // A menu's resize corner held: its size against when it was grabbed; then its release.
+    std::vector<std::pair<std::string, float>> resizes;
+    std::vector<std::string> resizeEnds;
+    // The menu each ray is on (a handle counts as its menu): its handles show while pointed at.
+    std::string hovered[2];
     // Each hand's ray, to draw: located, where it starts and points, how far it reaches
     // (to the menu it meets, or the default length).
     bool ray[2] = {false, false};

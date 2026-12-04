@@ -21,7 +21,7 @@ driving belongs on the controller.
 
 | Control | Bind to | Why |
 | --- | --- | --- |
-| Left stick | `W` `A` `S` `D` | Move the camera (Besiege's defaults) |
+| Left stick | `W` `A` `S` `D` | Move the camera (Besiege's defaults; the helper's own controllers walk instead) |
 | Right stick | Mouse (joystick mouse) | Point at the floating panel |
 | Right trigger | Left mouse button | Place, pick, press buttons |
 | Right grip | Right mouse button (hold) | Orbit the camera |

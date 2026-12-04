@@ -201,7 +201,16 @@ What to look at after changing any of these; none of it can be seen without a he
 - Arrange mode (`Alt+A` or left stick click): carry a menu with the right trigger and let go
   next to the left controller. `helper.log` says `<name> docked to the left controller`; it
   hovers above that controller and follows it. Carry it off and let go: full size, in space.
-  `panes.txt` keeps 2 or 3 in the second field across a restart.
+  `panes.txt` keeps 2 or 3 (or 4, 5 stacked one up) in the second field across a restart.
+- Handles: point at a menu outside arrange mode; a bar shows under it and a corner at its
+  bottom right. Trigger on the bar carries it (let go by the other controller to dock it on top
+  of what is docked there); trigger on the corner resizes it. Both bars start on the left
+  controller, tools above blocks.
+- Escape in a level: the pause menu opens straight ahead, and its OPTIONS can be clicked where
+  the block fan overlaps it in the window. The wrench on a block: the mapper opens ahead, and
+  neither bar loses a strip of itself to it.
+- `panes.txt` keeps a menu's place once it has one: a line saved by an older build (e.g.
+  `RETURN_TO_MENU` from before it opened in front) wins over the new default. Delete the line.
 - Pacing: `vr stats` ends with `held to 90 fps (auto)` (or 45 after `game at .. fps ...: holding
   it to 45` in `Player.log`). `helper.log`'s `missed` column stays near 0;
   `vrcmd --stats` (see MODDING-NOTES) gives SteamVR's own dropped-frame count.

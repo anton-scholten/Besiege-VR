@@ -194,7 +194,7 @@ void HttpServer::stop() {
 }
 
 void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters) {
+                         const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -206,6 +206,11 @@ void HttpServer::publish(const PoseRecord& record, bool tracking, uint32_t eyeWi
         for (int k = 0; k < 4; k++) putF(p + 152 + 28 * h + 4 * k, hands[h]->ori[k]);
     }
     flags |= (recenters & 0xFFu) << 8;  // bits 8-15: the runtime recentred this many times (mod 256)
+    if (walk) {
+        flags |= kFlagWalk;
+        putF(p + 196, walk[0]);
+        putF(p + 200, walk[1]);
+    }
     put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);

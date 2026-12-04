@@ -30,10 +30,14 @@ public:
     void clearImage(uint64_t image, int imageW, int imageH) override;
     void clearImageClear(uint64_t image, int imageW, int imageH) override;
     void opaqueRect(uint64_t image, int imageW, int imageH, const Rect& r) override;
+    bool framesPanes() const override { return true; }
+    void copyPanelInto(const Rect& rect, uint64_t image, int imageW, int imageH, const Rect& dst) override;
+    void fillRect(uint64_t image, int imageW, int imageH, const Rect& r, float red, float green, float blue, float alpha) override;
     void generateMips(uint64_t image) override;
     bool fillsWholeImage() const override;
     void paintCursor(uint64_t image, int size) override;
     void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) override;
+    void paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) override;
     double grabMs() override;
     std::string captureStats() override;
 

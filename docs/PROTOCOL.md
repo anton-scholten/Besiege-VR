@@ -29,7 +29,7 @@ Optional parameters, all about Besiege's menus:
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `m` | `x,y` | The window pixel the mod's picking cameras aim through; the helper parks the mouse there to point into the world. |
-| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window beside and below the eyes at up to full size — what to capture. Names are `[A-Za-z0-9_]`, stable across frames. (Protocol v1 sent only the first five; the tile was the same rectangle.) Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the helper lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 1.5 cm; 2: an open popup or tip, 3 cm), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. |
+| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window beside and below the eyes at up to full size — what to capture. Names are `[A-Za-z0-9_]`, stable across frames. (Protocol v1 sent only the first five; the tile was the same rectangle.) Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the helper lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. |
 | `f` | metres | Optional. How far away what the eyes mostly show is (title planets, table, orbit target). The helper places the eye images at that depth so they stay put as the head moves; without it, 50 m. |
 | `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
 | `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
@@ -46,7 +46,9 @@ The helper gives each menu its own swapchain and quad layer, cropped from the pa
 capture. A view-pinned menu is submitted in `VIEW` space at a yaw, pitch and distance
 from the head; a space-pinned one in `LOCAL`. Space-pinned menus are drawn first, then
 view-pinned ones, then the cursor. Places are kept per menu name in
-`~/.config/besiege-vr/panes.txt` (`%APPDATA%\besiege-vr\panes.txt` on Windows).
+`~/.config/besiege-vr/panes.txt` (`%APPDATA%\besiege-vr\panes.txt` on Windows). Each line: name, anchor
+(0 space, 1 view, `2 + hand + 2 × stack` docked to a controller, hand 0 left 1 right, stack 0
+nearest the hand), then the place and scale.
 
 Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 
@@ -64,6 +66,7 @@ Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 | 112 | 28 bytes | aim pose, if flags bit 1: position (3 × f32), orientation (4 × f32) |
 | 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
+| 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces. Helpers from December 2026 send 204 bytes; the trailer follows at 204 (at 196 from older helpers) |
 
 ### Controller models (trailer)
 

@@ -15,9 +15,10 @@ namespace BesiegeVR
         public Transform Menu;   // for a button: the menu it belongs to (rendered once for all its buttons); else null
         public string Group = "";   // for a button: its menu's name; "" for an ordinary menu
         public int Order;        // for a button: its place among its group's buttons, left to right, then top to bottom
-        public int Lift;         // raised over its menu in VR (VrFanUi.Raised): 1 a hovered button, 2 a popup or tip
+        public int Lift;         // raised over its menu in VR (VrFanUi.Raised): 1 a hovered button, 2 a popup, 3 a tip (drawn only)
         public string Parent = "";  // the menu it rises from
         public bool SeeThrough;  // drawn over black, black see-through in VR (the fanned bars, raised parts)
+        public bool OwnPicture;  // drawn alone into a picture of its own (VrRig.RenderRaised)
     }
 
     /// <summary>
@@ -73,18 +74,23 @@ namespace BesiegeVR
             if (gameView) Add("GameView", clip, clip);
 
             GameObject hud = GameObject.Find("HUD");
+            // The block mapper's window is measured on its own (MapperRect); its HUD child, measured
+            // whole, came out as a second, half-screen pane beside it.
+            Transform mapperRoot = MapperRoot(hud);
             if (hud != null)
             {
                 foreach (Transform child in hud.transform)
                 {
-                    if (!child.gameObject.activeInHierarchy) continue;
+                    if (!child.gameObject.activeInHierarchy || child == mapperRoot) continue;
                     if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(child.name)) && IsButtonMenu(child.name))
                     {
                         AddButtons(child, clip);
                         continue;
                     }
                     Rect r;
-                    if (MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
+                    if (VrSettings.FanUi && IsFanMenu(child.name) && VrFanUi.FanRects.TryGetValue(child.name, out r))
+                        Add(child.name, r, clip, child);
+                    else if (MeshRect(child, clip, out r)) Add(child.name, r, clip, child);
                 }
             }
 
@@ -120,7 +126,7 @@ namespace BesiegeVR
             }
 
             Rect mapper;
-            if (MapperRect(out mapper)) Add("BlockMapper", mapper, clip);
+            if (MapperRect(out mapper)) Add("BlockMapper", mapper, clip, mapperRoot);
 
             if (Time.unscaledTime >= nextCanvasScan)
             {
@@ -168,6 +174,18 @@ namespace BesiegeVR
 
         // A toolbar the fan arranges in the game (VrFanUi) goes to the helper whole: one menu,
         // already laid out, not a group of buttons to lay out again.
+        /// <summary>
+        /// A window to read and click, which the helper floats in front of the player: the pause
+        /// menu, options, the mod list, the block and key mappers. In the window the fanned bars
+        /// overlap them, and the bars' colliders, nearer the camera, took their clicks.
+        /// </summary>
+        public static bool IsWindow(string name)
+        {
+            // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
+            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" ||
+                   name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings";
+        }
+
         static bool IsFanMenu(string name)
         {
             foreach (string m in VrSettings.FanMenus.Split(','))
@@ -318,6 +336,14 @@ namespace BesiegeVR
             if (ax != bx) return ax.CompareTo(bx);
             int c = a.Rect.y.CompareTo(b.Rect.y);
             return c != 0 ? c : string.CompareOrdinal(a.Name, b.Name);
+        }
+
+        static Transform MapperRoot(GameObject hud)
+        {
+            if (hud == null || !BlockMapper.IsOpen || BlockMapper.CurrentInstance == null) return null;
+            for (Transform t = BlockMapper.CurrentInstance.transform; t != null; t = t.parent)
+                if (t.parent == hud.transform) return t;
+            return null;
         }
 
         static bool MapperRect(out Rect rect)

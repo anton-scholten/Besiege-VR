@@ -9,11 +9,12 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 196;
+inline constexpr size_t kPayloadSize = 204;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
 inline constexpr uint32_t kFlagRightHand = 8;  // right controller's grip pose at offset 168
+inline constexpr uint32_t kFlagWalk = 16;      // the left stick at offset 196 (x, y): the player walks
 
 // Window pixels, top-left origin.
 struct Rect {

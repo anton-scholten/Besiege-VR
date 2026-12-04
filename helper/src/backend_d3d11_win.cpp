@@ -389,6 +389,17 @@ void D3D11Backend::paintColor(uint64_t image, int size, uint8_t r, uint8_t g, ui
     impl_->context->UpdateSubresource((ID3D11Texture2D*)(uintptr_t)image, 0, nullptr, pixels.data(), UINT(size * 4), 0);
 }
 
+void D3D11Backend::paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) {
+    std::vector<uint8_t> pixels(size_t(w) * size_t(h) * 4);
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        pixels[i] = rgba[i + 2];  // BGRA
+        pixels[i + 1] = rgba[i + 1];
+        pixels[i + 2] = rgba[i];
+        pixels[i + 3] = rgba[i + 3];
+    }
+    impl_->context->UpdateSubresource((ID3D11Texture2D*)(uintptr_t)image, 0, nullptr, pixels.data(), UINT(w * 4), 0);
+}
+
 double D3D11Backend::grabMs() {
     double mean = impl_->grabCount ? impl_->grabTotal / impl_->grabCount : 0.0;
     impl_->grabTotal = 0;

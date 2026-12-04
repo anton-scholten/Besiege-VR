@@ -28,7 +28,7 @@ public:
     // pixels, or null. `stride` is bytes per row. Valid until the next grab of that slot.
     // A slot keeps its shared memory while the region's size stays the same, so give
     // each regularly grabbed region its own.
-    static constexpr int kSlots = 16;
+    static constexpr int kSlots = 36;  // 4 fixed, the rest one per menu tile: past it a menu was dropped
     const uint8_t* grab(int slot, const Rect& region, int& stride);
 
 private:

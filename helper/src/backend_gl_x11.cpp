@@ -433,6 +433,21 @@ struct GlX11Backend::Impl {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
+    // A window rect of staging texture `slot` stretched over `dst` (top-left origin) of a
+    // texture h rows high: the same flip as blit().
+    void blitInto(int slot, const Rect& r, GLuint target, int h, const Rect& dst) {
+        const Rect& a = stagedArea[slot];
+        int sx = r.x - a.x, sy = r.y - a.y;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, staging[slot], 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+        bool exact = dst.w == r.w && dst.h == r.h;
+        glBlitFramebuffer(sx, sy, sx + r.w, sy + r.h, dst.x, h - dst.y, dst.x + dst.w, h - dst.y - dst.h, GL_COLOR_BUFFER_BIT,
+                          exact ? GL_NEAREST : GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
     // A window rect of staging texture `slot` 1:1 into a texture h rows high, its top-left
     // corner at (dx, dy) counted from the top: the same flip as blit().
     void blitTile(int slot, const Rect& r, GLuint target, int h, int dx, int dy) {
@@ -607,6 +622,22 @@ void GlX11Backend::opaqueRect(uint64_t image, int, int imageH, const Rect& r) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void GlX11Backend::copyPanelInto(const Rect& rect, uint64_t image, int, int imageH, const Rect& dst) {
+    impl_->blitInto(1, rect, GLuint(image), imageH, dst);
+}
+
+void GlX11Backend::fillRect(uint64_t image, int, int imageH, const Rect& r, float red, float green, float blue, float alpha) {
+    if (r.w <= 0 || r.h <= 0) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, impl_->drawFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(r.x, imageH - r.y - r.h, r.w, r.h);  // GL rows count from the bottom
+    glClearColor(red, green, blue, alpha);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 void GlX11Backend::clearImage(uint64_t image, int, int) {
     glBindFramebuffer(GL_FRAMEBUFFER, impl_->drawFbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GLuint(image), 0);
@@ -652,6 +683,19 @@ void GlX11Backend::paintColor(uint64_t image, int, uint8_t r, uint8_t g, uint8_t
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
+}
+
+void GlX11Backend::paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) {
+    // GL images have their first row at the bottom.
+    std::vector<uint8_t> rows(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; y++)
+        memcpy(&rows[size_t(h - 1 - y) * size_t(w) * 4], rgba + size_t(y) * size_t(w) * 4, size_t(w) * 4);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, GLuint(image));
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rows.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 std::string GlX11Backend::captureStats() {

@@ -69,6 +69,15 @@ public:
     // whatever alpha the game's interface render left, which must not show through.
     virtual void opaqueRect(uint64_t /*image*/, int /*imageW*/, int /*imageH*/, const Rect& /*r*/) {}
 
+    // True: the backend can paint a menu's handles into its own image (copyPanelInto and
+    // fillRect below), so they cost no layers of their own.
+    virtual bool framesPanes() const { return false; }
+    // Copy a window rectangle of the last taken panel stretched over `dst` (top-left origin) of
+    // the imageW x imageH swapchain image, the right way up for the API.
+    virtual void copyPanelInto(const Rect& /*rect*/, uint64_t /*image*/, int /*imageW*/, int /*imageH*/, const Rect& /*dst*/) {}
+    // Fill a rectangle (top-left origin) of the image with one colour, alpha included.
+    virtual void fillRect(uint64_t /*image*/, int /*imageW*/, int /*imageH*/, const Rect& /*r*/, float /*red*/, float /*green*/,
+                          float /*blue*/, float /*alpha*/) {}
     // Fill the smaller mip levels of a swapchain image from its first, after a copy. Menus
     // are drawn at full window size and shown far smaller: without mips their text shimmers
     // as the head moves. A backend may leave this out (one level is then sampled).
@@ -82,6 +91,9 @@ public:
     virtual void paintCursor(uint64_t image, int size) = 0;
     // A size x size swapchain image filled with one opaque colour (the hands' rays).
     virtual void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) = 0;
+
+    // A picture made on the CPU: `rgba` is w x h pixels, top row first, alpha premultiplied.
+    virtual void paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) = 0;
 
     // Mean milliseconds per eye capture since the last call.
     virtual double grabMs() = 0;

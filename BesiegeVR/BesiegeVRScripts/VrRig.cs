@@ -33,6 +33,7 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrFanUi fanUi = new VrFanUi();
+        readonly VrNoDrag noDrag = new VrNoDrag();
         readonly VrHands hands = new VrHands();
         List<VrPane> panes = new List<VrPane>();
         Camera compositor;
@@ -297,17 +298,24 @@ namespace BesiegeVR
             // Screen mode needs no picture in the eyes: keep them tiny, so the screen gets the window.
             if (screenMode) recommended = 64;
             layout.Compute(Screen.width, Screen.height, Link.EyeAspect(), VrSettings.UiReserve, VrSettings.EyeScale, recommended);
+            fanUi.Windows.Clear();   // only while VR shows them; on the monitor the bars are on top
             if (active)
             {
                 if (!haveOrigin) Recenter();
+                noDrag.Update();
                 timer.Reset();
                 timer.Start();
                 panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null);
                 // On the screen every menu is already in the picture; separate copies would cover it.
                 if (screenMode) panes.RemoveAll(IsNotGameView);
-                else AddRaisedPanes();
+                // The world pointer's pixel first: raised parts come and go with the pointer, and
+                // moving its pixel with them made the block ghost flicker.
+                else layout.PlacePointer(panes);
+                foreach (VrPane p in panes)
+                    if (VrPanes.IsWindow(p.Name)) fanUi.Windows.Add(p.Rect);
+                if (!screenMode) AddRaisedPanes();
                 LogPaneChange();
-                layout.PlacePointer(panes);
+                if (screenMode) layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
                 detectMs += timer.Elapsed.TotalMilliseconds;
                 frameSeconds += Time.unscaledDeltaTime;
@@ -396,8 +404,44 @@ namespace BesiegeVR
             }
         }
 
+        // The left thumbstick walks the player through the level, level with the ground, where
+        // the head faces; kept beside the game camera, so the game's own camera is left alone.
+        // Recentring and a new scene bring the player back to the camera.
+        Vector3 walked;
+        string walkedScene;
+        const float WalkSpeed = 3f;   // metres a second at full stick, times the world scale, with no MouseOrbit
+
+        // World units a second at full stick: what Besiege's own WASD moves (MouseOrbit.WASD),
+        // faster the further the camera is zoomed out, without its Shift boost.
+        float WalkUnitsPerSecond(float scale)
+        {
+            if (!MouseOrbit.hasInstance()) return WalkSpeed * scale;
+            MouseOrbit orbit = MouseOrbit.Instance;
+            float range = MouseOrbit.maxZoom - orbit.minZoom;
+            float f = range > 0f ? Mathf.Clamp01((orbit.distance - orbit.minZoom) / range) : 0f;
+            return orbit.wasdSpeed * 100f * 0.72f * (0.1f + 5f * Mathf.Pow(f, 0.7f));
+        }
+
+        void Walk(Quaternion anchorRotation, float scale)
+        {
+            if (walkedScene != Application.loadedLevelName)
+            {
+                walkedScene = Application.loadedLevelName;
+                walked = Vector3.zero;
+            }
+            Vector2 stick = Link.Walk;
+            if (stick.sqrMagnitude < 0.0001f) return;
+            Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
+            float yaw = VrMath.Yaw(anchorRotation * (unturn * Link.EyeRot[0]));
+            Quaternion heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 step = heading * new Vector3(stick.x, 0f, stick.y);
+            if (step.sqrMagnitude > 1f) step.Normalize();
+            walked += step * (WalkUnitsPerSecond(scale) * Time.unscaledDeltaTime);
+        }
+
         public void Recenter()
         {
+            walked = Vector3.zero;
             if (!Link.TrackingValid) return;
             originPosition = (Link.EyePos[0] + Link.EyePos[1]) * 0.5f;
             originYaw = VrMath.Yaw(Link.EyeRot[0]);
@@ -493,6 +537,7 @@ namespace BesiegeVR
             Application.runInBackground = runInBackgroundBefore;
             pace.Restore();
             titleFx.Restore();
+            noDrag.Restore();
             pointer.Release();
             hands.Destroy();
             arrange.SetActive(false);
@@ -549,6 +594,8 @@ namespace BesiegeVR
             else
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+                Walk(anchorRotation, scale);
+                anchorPosition += walked;
                 foreach (Camera c in stack)
                 {
                     camAnchorPos.Add(anchorPosition);
@@ -649,6 +696,7 @@ namespace BesiegeVR
                 c.Render();
                 c.targetTexture = null;
             }
+            raisedDrawn.Clear();
             fanUi.FindRaised();
             RenderMenusApart();
             RenderRaised();
@@ -675,8 +723,8 @@ namespace BesiegeVR
                     if (panes[i].Name == raw.Trim()) panes[i].SeeThrough = true;
             foreach (VrFanUi.Raised r in fanUi.RaisedParts)
             {
-                bool parent = false;
-                for (int i = 0; i < count; i++)
+                bool parent = r.Parent.Length == 0;   // a window of its own (settings)
+                for (int i = 0; i < panes.Count; i++)   // settings' tips: settings, added just before
                     if (panes[i].Name == r.Parent) parent = true;
                 if (!parent || r.Rect.width < 2f || r.Rect.height < 2f) continue;
                 VrPane p = new VrPane();
@@ -685,6 +733,7 @@ namespace BesiegeVR
                 p.Lift = r.Lift;
                 p.Parent = r.Parent;
                 p.SeeThrough = true;
+                p.OwnPicture = true;
                 panes.Add(p);
             }
         }
@@ -713,7 +762,6 @@ namespace BesiegeVR
         /// </summary>
         void RenderRaised()
         {
-            raisedDrawn.Clear();
             if (fanUi.RaisedParts.Count == 0 || Application.isLoadingLevel) return;
             EnsureApartTexture();
             GameObject hud = GameObject.Find("HUD");
@@ -722,6 +770,17 @@ namespace BesiegeVR
             {
                 raisedKeep.Clear();
                 Kept(r, raisedKeep);
+                if (r.Keep.Count == 0)
+                {
+                    // Gone a moment ago, kept listed: an empty (see-through) picture.
+                    RenderTexture empty = OwnTexture(r.Name, (int)r.Rect.width, (int)r.Rect.height);
+                    RenderTexture keepActive = RenderTexture.active;
+                    RenderTexture.active = empty;
+                    GL.Clear(true, true, Color.black);
+                    RenderTexture.active = keepActive;
+                    raisedDrawn.Add(r.Name);
+                    continue;
+                }
                 raisedHidden.Clear();
                 HideAllBut(hud, raisedKeep);
                 HideAllBut(tips, raisedKeep);
@@ -742,24 +801,30 @@ namespace BesiegeVR
                 int w = Mathf.Clamp((int)r.Rect.width, 1, apartTexture.width - x);
                 int top = Mathf.Clamp((int)r.Rect.y, 0, apartTexture.height - 1);
                 int h2 = Mathf.Clamp((int)r.Rect.height, 1, apartTexture.height - top);
-                RenderTexture own;
-                raisedTextures.TryGetValue(r.Name, out own);
-                if (own == null || own.width != w || own.height != h2)
-                {
-                    if (own != null)
-                    {
-                        own.Release();
-                        Destroy(own);
-                    }
-                    own = new RenderTexture(w, h2, 0, RenderTextureFormat.ARGB32);
-                    own.name = "BesiegeVR " + r.Name;
-                    own.Create();
-                    raisedTextures[r.Name] = own;
-                    if (!raisedTextureNames.Contains(r.Name)) raisedTextureNames.Add(r.Name);
-                }
+                RenderTexture own = OwnTexture(r.Name, w, h2);
                 Graphics.CopyTexture(apartTexture, 0, 0, x, apartTexture.height - top - h2, w, h2, own, 0, 0, 0, 0);
                 raisedDrawn.Add(r.Name);
             }
+        }
+
+        RenderTexture OwnTexture(string name, int w, int h)
+        {
+            w = Mathf.Max(w, 1);
+            h = Mathf.Max(h, 1);
+            RenderTexture own;
+            raisedTextures.TryGetValue(name, out own);
+            if (own != null && own.width == w && own.height == h) return own;
+            if (own != null)
+            {
+                own.Release();
+                Destroy(own);
+            }
+            own = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+            own.name = "BesiegeVR " + name;
+            own.Create();
+            raisedTextures[name] = own;
+            if (!raisedTextureNames.Contains(name)) raisedTextureNames.Add(name);
+            return own;
         }
 
         void HideAllBut(GameObject root, HashSet<Renderer> keep)
@@ -793,6 +858,8 @@ namespace BesiegeVR
         /// menu inside another. Hiding is Renderer.enabled, put back at once: no game code runs.
         /// Unity UI windows (no Root) keep the shared picture.
         /// </summary>
+        readonly List<Renderer> strays = new List<Renderer>();
+
         void RenderMenusApart()
         {
             uguiDrawn = false;
@@ -813,10 +880,25 @@ namespace BesiegeVR
             foreach (VrFanUi.Raised r in fanUi.RaisedParts) Kept(r, raisedKeep);
             if (apartMenus.Count < 2 && raisedKeep.Count == 0) return;
             EnsureApartTexture();
+            // The HUD's other children, reported as no menu, are drawn in none: one of them left a
+            // dark band along the bottom of the block bar's picture.
+            strays.Clear();
+            GameObject hud = GameObject.Find("HUD");
+            if (hud != null)
+                foreach (Transform child in hud.transform)
+                    if (!apartMenus.Contains(child))
+                        foreach (Renderer r in child.GetComponentsInChildren<Renderer>(false))
+                            if (r.enabled) strays.Add(r);
             foreach (Transform menu in apartMenus)
             {
                 hiddenMenus.Clear();
                 if (menu == null) continue;   // destroyed since Detect
+                foreach (Renderer r in strays)
+                {
+                    if (r == null || !r.enabled || r.transform.IsChildOf(menu)) continue;
+                    r.enabled = false;
+                    hiddenMenus.Add(r);
+                }
                 foreach (Transform other in apartMenus)
                 {
                     if (other == menu || other == null) continue;
@@ -845,12 +927,15 @@ namespace BesiegeVR
                 {
                     if (MenuOf(p) != menu) continue;
                     // Texture rows count from the bottom; the pane's rectangle is from the top.
+                    // Into a picture of its own: copied back into the shared one, a menu lying
+                    // over another (the block mapper over the bars) blanked part of it.
                     int x = Mathf.Clamp((int)p.Rect.x, 0, uiTexture.width - 1);
                     int w = Mathf.Clamp((int)p.Rect.width, 1, uiTexture.width - x);
                     int top = Mathf.Clamp((int)p.Rect.y, 0, uiTexture.height - 1);
                     int h = Mathf.Clamp((int)p.Rect.height, 1, uiTexture.height - top);
                     int y = uiTexture.height - top - h;
-                    Graphics.CopyTexture(apartTexture, 0, 0, x, y, w, h, uiTexture, 0, 0, x, y);
+                    Graphics.CopyTexture(apartTexture, 0, 0, x, y, w, h, OwnTexture(p.Name, w, h), 0, 0, 0, 0);
+                    raisedDrawn.Add(p.Name);
                 }
             }
             hiddenMenus.Clear();
@@ -859,7 +944,7 @@ namespace BesiegeVR
             // more with every mesh menu hidden, for them.
             bool ugui = false;
             foreach (VrPane p in panes)
-                if (p.Root == null && p.Lift == 0 && p.Atlas.width > 0f) ugui = true;
+                if (p.Root == null && !p.OwnPicture && p.Atlas.width > 0f) ugui = true;
             if (!ugui) return;
             foreach (Transform menu in apartMenus)
             {
@@ -919,13 +1004,13 @@ namespace BesiegeVR
                 foreach (VrPane p in panes)
                 {
                     if (p.Atlas.width <= 0f) continue;
-                    if (p.Lift > 0)
+                    RenderTexture own;
+                    if (raisedDrawn.Contains(p.Name) && raisedTextures.TryGetValue(p.Name, out own) && own != null)
                     {
-                        RenderTexture own;
-                        if (raisedDrawn.Contains(p.Name) && raisedTextures.TryGetValue(p.Name, out own) && own != null)
-                            DrawOpaque(FromTop(p.Atlas), own, Whole);
+                        DrawOpaque(FromTop(p.Atlas), own, Whole);   // drawn apart, into a picture of its own
                         continue;
                     }
+                    if (p.OwnPicture) continue;
                     Rect drawn;
                     if (!uiRects.TryGetValue(p.Name, out drawn)) continue;   // not in the picture yet
                     DrawOpaque(FromTop(p.Atlas), p.Root == null && uguiDrawn ? uguiTexture : uiTexture, TextureRect(drawn));

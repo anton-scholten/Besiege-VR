@@ -26,7 +26,8 @@ public:
     // Called by the frame loop with each newly predicted pose. `aim`, if not null: a
     // controller points into the world along it.
     void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
-                 const WirePose* aim = nullptr, const WirePose* const* hands = nullptr, uint32_t recenters = 0);
+                 const WirePose* aim = nullptr, const WirePose* const* hands = nullptr, uint32_t recenters = 0,
+                 const float* walk = nullptr);
 
     // The runtime's controller models this frame: appended to every pose answer.
     void publishModels(const ModelFrame models[2]);

@@ -13,10 +13,22 @@ namespace {
 
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
-constexpr float kRayLength = 1.0f;                    // metres of ray when it meets no menu
+constexpr float kRayLength = 30.0f;                   // metres of ray when it meets no menu: into the world, to aim
 constexpr float kStickAt = 0.6f;
 constexpr float kStickDead = 0.2f;  // below this a thumbstick is at rest
 constexpr float kDockRadius = 0.25f;  // a menu let go this close to the other controller docks to it
+
+// A carried menu stands square to the ray that carries it, facing back along it: hold it up
+// over your head and it faces down at you. Level with the world while it can be; held nearly
+// straight up or down, its top is the controller's top instead (level is undefined there).
+static XrQuaternionf carryFacing(V3 point, const XrPosef& aim) {
+    V3 back = normalize(sub(of(aim.position), point));
+    if (length(back) < 0.5f) return aim.orientation;
+    V3 up = std::fabs(back.y) < 0.95f ? V3{0, 1, 0} : rotate(aim.orientation, {0, 1, 0});
+    V3 x = normalize(cross(up, back));
+    if (length(x) < 0.5f) return aim.orientation;
+    return fromBasis(x, cross(back, x), back);
+}
 
 // A key or chord held while `down` is true, released once when it goes false.
 struct HeldKeys {
@@ -47,7 +59,15 @@ struct Grab {
     std::string name;
     float t = 0;
     float lx = 0, ly = 0;
+    float startDist = 0;  // a resize corner: its distance from the menu's centre when grabbed
 };
+
+// A menu's move bar or resize corner, shown under it while it is pointed at: "@move:Name".
+bool isHandle(const PaneTarget& p) { return p.handle && !p.name.empty() && p.name[0] == '@'; }
+std::string handleMenu(const std::string& name) {
+    size_t colon = name.find(':');
+    return colon == std::string::npos ? name : name.substr(colon + 1);
+}
 
 }  // namespace
 
@@ -68,9 +88,9 @@ struct Controllers::Impl {
 
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
     bool primaryWas[2] = {false, false};
+    bool handleTriggerWas[2] = {false, false};
     int pointingHand = -1;
     int lastX = -1, lastY = -1;
-    HeldKeys moveKeys[4];       // left stick: w a s d
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
     HeldKeys arrangeKeys;       // stick click: Alt+A, the mod's arrange toggle
     int wheelHold = 0;
@@ -170,7 +190,6 @@ struct Controllers::Impl {
             for (HeldKeys& k : buttonKeys[h]) k.set(input, false);
             grab[h] = Grab{};
         }
-        for (HeldKeys& k : moveKeys) k.set(input, false);
         arrangeKeys.set(input, false);
         pointingHand = -1;
     }
@@ -212,6 +231,7 @@ struct Controllers::Impl {
         V3 dir = rotate(aimPose.orientation, {0, 0, -1});
         for (size_t i = 0; i < panes.size(); i++) {
             const PaneTarget& p = panes[i];
+            if (p.noHit) continue;
             float t = 0, lx = 0, ly = 0;
             if (p.cylinder) {
                 V3 o = rotate(conjugate(p.pose.orientation), sub(origin, of(p.pose.position)));
@@ -365,10 +385,8 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
         return false;
     }
 
-    // Left stick walks the camera; buttons: right A = simulate, right B = close,
+    // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, right B = close,
     // left X = recentre, left Y = follow/table, left stick click = arrange menus.
-    const char* move[4] = {"w", "a", "s", "d"};
-    for (int i = 0; i < 4; i++) m.moveKeys[i].keys = {move[i]};
     m.buttonKeys[kRight][0].keys = {"space"};
     m.buttonKeys[kRight][1].keys = {"Escape"};
     m.buttonKeys[kLeft][0].keys = {"Alt_L", "r"};
@@ -413,6 +431,68 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         out.ray[h] = located[h];
         out.rayPose[h] = aimPose[h];
         out.rayLength[h] = located[h] && hit[h].pane >= 0 ? hit[h].t : kRayLength;
+        if (hit[h].pane >= 0) out.hovered[h] = handleMenu(panes[size_t(hit[h].pane)].name);
+    }
+
+    // Outside arrange mode, a menu's handles: the bar under it carries it (let go next to the
+    // other controller and it docks there), the corner resizes it. A hand holding one, or
+    // pointing at one, does not drive the mouse.
+    if (!arrange) {
+        for (int h = 0; h < 2; h++) {
+            Grab& g = m.grab[h];
+            float trig = located[h] ? m.getFloat(m.trigger, h) : 0.0f;
+            bool onHandle = hit[h].pane >= 0 && isHandle(panes[size_t(hit[h].pane)]);
+            bool pressed = trig > kPressAt;
+            if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle) {
+                const PaneTarget& handle = panes[size_t(hit[h].pane)];
+                std::string menu = handleMenu(handle.name);
+                for (const PaneTarget& p : panes) {
+                    if (p.name != menu) continue;
+                    V3 point = add(of(aimPose[h].position), mul(rotate(aimPose[h].orientation, {0, 0, -1}), hit[h].t));
+                    V3 local = rotate(conjugate(p.pose.orientation), sub(point, of(p.pose.position)));
+                    g.name = handle.name;
+                    g.t = hit[h].t;
+                    g.lx = local.x;
+                    g.ly = local.y;
+                    g.startDist = std::max(std::sqrt(local.x * local.x + local.y * local.y), 0.01f);
+                }
+            }
+            m.handleTriggerWas[h] = pressed;
+            if (g.name.empty() || g.name[0] != '@') continue;
+            std::string menu = handleMenu(g.name);
+            bool moving = g.name.compare(0, 6, "@move:") == 0;
+            V3 origin = of(aimPose[h].position);
+            V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
+            V3 point = add(origin, mul(dir, g.t));
+            if (trig < kReleaseAt || !located[h]) {
+                if (moving) {
+                    int other = 1 - h, dock = -1;
+                    XrPosef otherGrip;
+                    if (grip(other, time, space, otherGrip) && length(sub(point, of(otherGrip.position))) < kDockRadius) dock = other;
+                    out.drops.push_back({menu, dock});
+                } else {
+                    out.resizeEnds.push_back(menu);
+                }
+                g = Grab{};
+            } else if (moving) {
+                XrPosef pose;
+                pose.orientation = carryFacing(point, aimPose[h]);
+                pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
+                out.moves.push_back({menu, pose});
+                XrPosef otherGrip;
+                if (grip(1 - h, time, space, otherGrip) && length(sub(point, of(otherGrip.position))) < kDockRadius)
+                    out.nearDocks.push_back({menu, 1 - h});
+            } else {
+                for (const PaneTarget& p : panes) {
+                    if (p.name != menu) continue;
+                    V3 local = rotate(conjugate(p.pose.orientation), sub(point, of(p.pose.position)));
+                    out.resizes.push_back({menu, std::sqrt(local.x * local.x + local.y * local.y) / g.startDist});
+                }
+            }
+            hit[h].pane = -1;  // holding a handle: this hand is not a mouse
+        }
+        for (int h = 0; h < 2; h++)
+            if (hit[h].pane >= 0 && isHandle(panes[size_t(hit[h].pane)])) hit[h].pane = -1;
     }
 
     if (arrange) {
@@ -437,7 +517,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 V3 origin = of(aimPose[h].position);
                 V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
                 V3 point = add(origin, mul(dir, g.t));
-                XrQuaternionf face = facing(point, of(head.position));
+                XrQuaternionf face = carryFacing(point, aimPose[h]);
                 V3 centre = sub(point, rotate(face, {g.lx, g.ly, 0}));
                 int other = 1 - h, dock = -1;
                 XrPosef otherGrip;
@@ -451,9 +531,12 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
                 V3 point = add(origin, mul(dir, g.t));
                 XrPosef pose;
-                pose.orientation = facing(point, of(head.position));
+                pose.orientation = carryFacing(point, aimPose[h]);
                 pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
                 out.moves.push_back({g.name, pose});
+                XrPosef otherGrip;
+                if (grip(1 - h, time, space, otherGrip) && length(sub(of(pose.position), of(otherGrip.position))) < kDockRadius)
+                    out.nearDocks.push_back({g.name, 1 - h});
                 if (m.barHeld(h)) {  // a group's grab bar: the thumbstick sizes the group
                     XrVector2f st = m.getStick(h);
                     out.adjusts.push_back({g.name, std::fabs(st.x) > kStickDead ? st.x : 0, std::fabs(st.y) > kStickDead ? st.y : 0});
@@ -466,7 +549,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         }
     } else {
         for (int h = 0; h < 2; h++) {
-            m.grab[h] = Grab{};
+            if (m.grab[h].name.empty() || m.grab[h].name[0] != '@') m.grab[h] = Grab{};
             m.primaryWas[h] = false;
         }
     }
@@ -476,7 +559,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     // world, through the pixel the mod aims its picking cameras through.
     int onMenu = hit[kRight].pane >= 0 ? kRight : hit[kLeft].pane >= 0 ? kLeft : -1;
     int world = -1;
-    if (onMenu < 0 && !arrange && pointerX >= 0) world = located[kRight] ? kRight : located[kLeft] ? kLeft : -1;
+    bool holding[2] = {!m.grab[0].name.empty() && m.grab[0].name[0] == '@', !m.grab[1].name.empty() && m.grab[1].name[0] == '@'};
+    if (onMenu < 0 && !arrange && pointerX >= 0)
+        world = located[kRight] && !holding[kRight] ? kRight : located[kLeft] && !holding[kLeft] ? kLeft : -1;
     int driving = onMenu >= 0 ? onMenu : world;
     if (driving != m.pointingHand) {
         for (int h = 0; h < 2; h++) {  // buttons held by a hand that stopped driving must not stay held
@@ -521,11 +606,14 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
 
     XrVector2f left = m.getStick(kLeft);
-    bool holdingBar = m.barHeld(kLeft);  // the stick then sizes a group, it does not walk the camera
-    m.moveKeys[0].set(m.input, !holdingBar && left.y > kStickAt);
-    m.moveKeys[1].set(m.input, !holdingBar && left.x < -kStickAt);
-    m.moveKeys[2].set(m.input, !holdingBar && left.y < -kStickAt);
-    m.moveKeys[3].set(m.input, !holdingBar && left.x > kStickAt);
+    bool holdingBar = m.barHeld(kLeft);  // the stick then sizes a group, it does not walk
+    // The mod walks the player where the head faces (Besiege's own WASD goes where the game
+    // camera looks, pitch and all).
+    if (!holdingBar && std::sqrt(left.x * left.x + left.y * left.y) > kStickDead) {
+        out.walk = true;
+        out.walkX = left.x;
+        out.walkY = left.y;
+    }
 
     // Right stick up/down zooms, a notch every few frames while held.
     XrVector2f right = m.getStick(kRight);

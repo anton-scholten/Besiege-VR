@@ -30,6 +30,7 @@ public:
     bool fillsWholeImage() const override;
     void paintCursor(uint64_t image, int size) override;
     void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) override;
+    void paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) override;
     double grabMs() override;
 
 private:

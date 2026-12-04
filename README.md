@@ -73,7 +73,7 @@ Keep Besiege **fullscreen** and uncovered: the helper reads the picture from its
 | --- | --- | --- |
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
-| | Left stick / right stick | Move the camera (`WASD`) / zoom |
+| | Left stick / right stick | Walk where you look / zoom |
 | | Right A / B | `Space` (simulate) / `Escape` |
 | `Alt+V` | | VR on / off |
 | `Alt+R` | Left X | Recentre |
@@ -87,8 +87,14 @@ Keys are rebindable in Besiege's controls screen. Gamepads and other bindings:
 ### Menus
 
 Each menu floats on its own: **pinned in space** (stays put in the room), **pinned to your
-view** (follows your head) or **docked to a controller** (hovers above it). Arrange them in
-arrange mode, where the game ignores clicks:
+view** (follows your head) or **docked to a controller** (hovers above it, several stacked
+one above another). Point at a menu and two handles show under it, as in SteamVR's own
+windows (always shown, in the toolbars' dark grey): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
+controller to dock it there, anywhere else to leave it in the room; while it is close enough a
+light outline shows where it will go), on the bottom right **corner** to make it bigger or
+smaller. The pause menu, options, the level editor and the block mapper open straight in front
+of you. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
+handles. Arrange mode, where the game ignores clicks, does the same and more:
 
 | Keys | Controller | What it does |
 | --- | --- | --- |
@@ -101,8 +107,9 @@ arrange mode, where the game ignores clicks:
 | | Hold the bar, thumbstick up/down / left/right | Fan wider or narrower / buttons bigger or smaller |
 | | A or X on the bar | Toolbar as a fan ↔ flat rows |
 
-The toolbars are laid out as fans in the game itself, on screen as in the headset: the top
-bar stands on your left controller, the block bar on your right (`Alt+O` puts them back there).
+The toolbars are laid out as fans in the game itself, on screen as in the headset: both stand
+on your left controller, the tools above the blocks (`Alt+O` puts them back there). Dock one
+on the other controller to split them.
 `vr fan off` brings back Besiege's flat bars.
 
 ## If something is wrong
