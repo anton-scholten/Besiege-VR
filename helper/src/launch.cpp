@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -155,16 +157,46 @@ std::string configFile(const std::string& name) {
 
 GameProcess::~GameProcess() {}
 
+namespace {
+
+// Besiege VR is started by UnityDoorstop's script beside the game (tools/install.sh puts it
+// there), not by Besiege's mod loader. Steam's command line names the game somewhere after
+// its own wrappers; the script, put in front of it all, moves itself to just before the
+// game, inside the Steam Linux Runtime container. Empty when it is not installed.
+std::string loaderScript(int argc, char** argv, int first) {
+    for (int i = first; i < argc; i++) {
+        std::string arg = argv[i];
+        size_t slash = arg.rfind('/');
+        std::string base = slash == std::string::npos ? arg : arg.substr(slash + 1);
+        if (base != "Besiege.x86_64" && base != "Besiege.x86") continue;
+        std::string script = (slash == std::string::npos ? std::string(".") : arg.substr(0, slash)) + "/run_besiegevr.sh";
+        if (access(script.c_str(), X_OK) == 0) return script;
+    }
+    return "";
+}
+
+}  // namespace
+
 bool GameProcess::start(int argc, char** argv, int first) {
     if (first >= argc) return false;
+    std::vector<char*> args;
+    std::string script = loaderScript(argc, argv, first);
+    if (!script.empty()) {
+        fprintf(stderr, "[helper] starting the game through %s\n", script.c_str());
+        args.push_back(&script[0]);
+    } else {
+        fprintf(stderr, "[helper] no run_besiegevr.sh beside the game: Besiege VR is not installed (tools/install.sh)\n");
+    }
+    for (int i = first; i < argc; i++) args.push_back(argv[i]);
+    args.push_back(nullptr);
     pid_t pid = fork();
     if (pid < 0) {
         perror("[helper] fork");
         return false;
     }
     if (pid == 0) {
-        execvp(argv[first], argv + first);
-        fprintf(stderr, "[helper] could not start the game: %s: %s\n", argv[first], strerror(errno));
+        execvp(args[0], args.data());
+        fprintf(stderr, "[helper] could not start the game: %s: %s\n", args[0], strerror(errno));
         _exit(127);
     }
     pid_ = pid;

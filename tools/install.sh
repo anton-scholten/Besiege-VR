@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
 #
-# Installs the mod into Besiege's Mods folder.
+# Installs Besiege VR into the game folder. Not through Besiege's mod loader: UnityDoorstop
+# starts our loader before the game (docs/NATIVE-PLAN.md, third_party/doorstop/README.md).
 #
-#   ./tools/install.sh              build, then symlink the mod (development: a
-#                                   rebuild is picked up by the next game start)
+#   ./tools/install.sh              build, then link (development: a rebuild is picked up
+#                                   by the next game start)
 #   ./tools/install.sh --copy       build, then copy instead
 #   ./tools/install.sh --uninstall  remove it again
-#   ./tools/install.sh --no-build   skip the build step
+#   ./tools/install.sh --no-build   skip the build steps
 #
-# Besiege reads mods once at startup, so restart the game afterwards.
-# The helper app is separate: tools/build-helper.sh.
+# Puts into the Besiege folder:
+#   BesiegeVR/            BesiegeVR.dll and BesiegeVR.Loader.dll (a link to the repo's, or a copy)
+#   run_besiegevr.sh      doorstop's start script, pointed at the loader
+#   libdoorstop.so
+#   Besiege_Data/Plugins/x86_64/libbesiegevr.so   the OpenXR side (helper/, CMake target besiegevr),
+#       with libopenxr_loader.so.1 and libjsoncpp.so.26 beside it: Steam's container has no
+#       jsoncpp, which the system's OpenXR loader needs
+# and removes the old Besiege_Data/Mods/BesiegeVR, from when the mod went through
+# Besiege's loader (both would start it).
+#
+# Steam launch option: `/path/to/Besiege/run_besiegevr.sh %command%`.
 # Set BESIEGE_DIR if the install is not auto-detected.
 
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MOD_NAME="BesiegeVR"
-SRC="$REPO_DIR/$MOD_NAME"
+SRC="$REPO_DIR/BesiegeVR"
+DOORSTOP="$REPO_DIR/third_party/doorstop"
 
 MODE="link"
 BUILD=1
@@ -54,65 +64,70 @@ if ! BESIEGE="$(find_besiege)"; then
     exit 1
 fi
 
-MODS="$BESIEGE/Besiege_Data/Mods"
-DEST="$MODS/$MOD_NAME"
+DEST="$BESIEGE/BesiegeVR"
+OLD_MOD="$BESIEGE/Besiege_Data/Mods/BesiegeVR"
+PLUGINS="$BESIEGE/Besiege_Data/Plugins/x86_64"
+PLUGIN_BUILD="$REPO_DIR/helper/build"
+LIB_DIR="/usr/lib/x86_64-linux-gnu"
 
-if [[ "$MODE" == "uninstall" ]]; then
-    if [[ -L "$DEST" ]]; then
-        rm "$DEST"; echo "Removed symlink $DEST"
-    elif [[ -d "$DEST" ]]; then
-        rm -rf "$DEST"; echo "Removed $DEST"
-    else
-        echo "Nothing installed at $DEST"
+remove() {
+    local path="$1"
+    if [[ -L "$path" ]]; then
+        rm "$path"; echo "Removed link $path"
+    elif [[ -d "$path" ]]; then
+        rm -rf "$path"; echo "Removed $path"
+    elif [[ -e "$path" ]]; then
+        rm -f "$path"; echo "Removed $path"
     fi
+}
+
+# Only what this script puts there; another doorstop user's files are left alone.
+remove "$OLD_MOD"
+if [[ "$MODE" == "uninstall" ]]; then
+    remove "$DEST"
+    remove "$BESIEGE/run_besiegevr.sh"
+    remove "$PLUGINS/libbesiegevr.so"
+    remove "$PLUGINS/libopenxr_loader.so.1"
+    remove "$PLUGINS/libjsoncpp.so.26"
+    if [[ -f "$BESIEGE/libdoorstop.so" ]] && cmp -s "$BESIEGE/libdoorstop.so" "$DOORSTOP/libdoorstop.so" \
+            && [[ ! -e "$BESIEGE/run_bepinex.sh" ]]; then
+        remove "$BESIEGE/libdoorstop.so"
+    fi
+    echo "Besiege VR removed. Take run_besiegevr.sh out of Besiege's Steam launch options."
     exit 0
 fi
 
 if [[ $BUILD -eq 1 ]]; then
     BESIEGE_DIR="$BESIEGE" "$REPO_DIR/tools/build.sh"
+    cmake -S "$REPO_DIR/helper" -B "$PLUGIN_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$PLUGIN_BUILD" -j"$(nproc)" --target besiegevr
     echo
 fi
 
-if [[ ! -f "$SRC/BesiegeVR.dll" ]]; then
-    echo "$MOD_NAME/BesiegeVR.dll is missing; run ./tools/build.sh first." >&2
-    exit 1
-fi
-
-# A malformed Mod.xml gives no error in game: the mod just never appears.
-if command -v python3 >/dev/null 2>&1; then
-    if ! python3 - "$SRC" <<'PY'
-import os, sys, xml.dom.minidom
-src = sys.argv[1]
-try:
-    root = xml.dom.minidom.parse(os.path.join(src, "Mod.xml")).documentElement
-except Exception as e:
-    sys.exit("Mod.xml is not valid XML: %s" % e)
-for tag in ("Name", "Author", "Version", "Description", "MultiplayerCompatible"):
-    if not root.getElementsByTagName(tag):
-        sys.exit("Mod.xml lacks required <%s>" % tag)
-missing = [n.getAttribute("path") for n in root.getElementsByTagName("Assembly")
-           if not os.path.exists(os.path.join(src, n.getAttribute("path")))]
-if missing:
-    sys.exit("Mod.xml names files that are not there: %s" % ", ".join(missing))
-PY
-    then
-        echo "Refusing to install: the manifest is broken (see above)." >&2
+for f in "$SRC/BesiegeVR.dll" "$SRC/BesiegeVR.Loader.dll" "$PLUGIN_BUILD/libbesiegevr.so" \
+         "$LIB_DIR/libopenxr_loader.so.1" "$LIB_DIR/libjsoncpp.so.26"; do
+    if [[ ! -f "$f" ]]; then
+        echo "$f is missing; build first (without --no-build), or install libopenxr-loader1 / libjsoncpp26." >&2
         exit 1
     fi
-fi
+done
 
-mkdir -p "$MODS"
-[[ -L "$DEST" ]] && rm "$DEST"
-[[ -d "$DEST" ]] && rm -rf "$DEST"
-
+remove "$DEST"
 if [[ "$MODE" == "copy" ]]; then
-    cp -r "$SRC" "$DEST"
-    rm -rf "$DEST/BesiegeVRScripts"
-    echo "Copied mod to $DEST"
+    mkdir -p "$DEST"
+    cp "$SRC/BesiegeVR.dll" "$SRC/BesiegeVR.Loader.dll" "$DEST/"
+    echo "Copied the mod to $DEST"
 else
     ln -s "$SRC" "$DEST"
     echo "Linked $DEST -> $SRC"
 fi
+install -m 755 "$DOORSTOP/run_besiegevr.sh" "$BESIEGE/run_besiegevr.sh"
+install -m 755 "$DOORSTOP/libdoorstop.so" "$BESIEGE/libdoorstop.so"
+echo "Installed run_besiegevr.sh and libdoorstop.so in $BESIEGE"
+mkdir -p "$PLUGINS"
+cp "$PLUGIN_BUILD/libbesiegevr.so" "$PLUGINS/"
+cp -L "$LIB_DIR/libopenxr_loader.so.1" "$LIB_DIR/libjsoncpp.so.26" "$PLUGINS/"
+echo "Installed libbesiegevr.so, libopenxr_loader.so.1, libjsoncpp.so.26 in $PLUGINS"
 
 if pgrep -f 'Besiege\.x86' >/dev/null 2>&1; then
     echo "Besiege is running; restart it to pick this up."
@@ -121,10 +136,11 @@ fi
 cat <<'EOF'
 
 Done. Next:
-  1. Start the helper (tools/build-helper.sh builds it), then Besiege.
-  2. Enable "Besiege VR" in the mods menu and enter a level.
-  3. Console (Ctrl+K): `vr` for status, `vr dump` to list cameras and canvases.
-
-The game writes the generated mod ID into Mod.xml on first load. With a symlink
-that lands in the working copy -- commit it, it must never change.
+  1. Steam launch option for Besiege (Properties -> Launch options):
+EOF
+printf '       %q %%command%%\n' "$BESIEGE/run_besiegevr.sh"
+cat <<'EOF'
+  2. Start Besiege from Steam. It enters VR whenever SteamVR runs.
+  3. Console (Ctrl+K): `vr` for status, `vr keys` for the keys.
+     Settings and keys: ~/.config/besiege-vr/. Logs there: loader.log, vr.log.
 EOF

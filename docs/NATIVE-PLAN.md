@@ -3,8 +3,9 @@
 Besiege VR ships from GitHub only from now on, not the Workshop. That lifts every
 restriction the two-program design exists for (AGENTS.md, *Why there are two programs*).
 This note goes through the code as it is and says, piece by piece, what exists only
-because of the loader, what it becomes, and in what order to change it. Nothing here is
-built yet; the first section lists what has to be proved before any of it is.
+because of the loader, what it becomes, and in what order to change it. The spikes it
+asked for are in `spikes/native/`; what they showed is under *Spike results*, and it
+changed one choice: **our own loader on UnityDoorstop and Cecil, not BepInEx and Harmony.**
 
 Facts checked for this note (Besiege 1.91, Unity **5.4.0f3**, Linux player):
 
@@ -23,21 +24,73 @@ Facts checked for this note (Besiege 1.91, Unity **5.4.0f3**, Linux player):
 - uGUI 5.4 has no `BaseInput`, so there is no supported input-override hook. Overriding
   input means patching.
 
+## Spike results (2026-12-03)
+
+Run from a shell on the test machine (TITAN Xp, 4K window), `spikes/native/`:
+
+- **BepInEx 5.4.23.6 does not run on Besiege's Mono.** Its preloader crashes in MonoMod
+  (`NativeDetour..ctor`, then with `ApplyRuntimePatches = false`
+  `DetourHelper.GetIdentifiable`, both NullReferenceException; `HarmonyBackend = cecil`
+  changes nothing). Runtime detours, and so Harmony, are out. Its entry point would also
+  have needed moving: `Application` and `MonoBehaviour` have no static constructor in 5.4.
+- **UnityDoorstop on its own works**, and so does doing what BepInEx's preloader does
+  with Cecil alone (`spikes/native/Loader.cs`, about 150 lines):
+  - read `UnityEngine.dll` and `Assembly-CSharp.dll`, patch them, `Assembly.Load(bytes)`.
+    Unity 5.4 loads scripts into a child domain, and the patched images are the ones used
+    there;
+  - a call at the start of `Input..cctor` is the boot hook: it runs from the first
+    `InputManager.Awake`, where adding a component to a kept GameObject is safe;
+  - every `call Input::get_mousePosition` rewritten to our `VrInput` (29 in
+    Assembly-CSharp, 1 in UnityEngine's `SendMouseEvents`): `SendMouseEvents` read the
+    mouse through it once a frame. The input plan works, without detours and without the
+    inlining question.
+- **The native plugin**: P/Invoke from the loaded code reaches
+  `Besiege_Data/Plugins/x86_64/libvrspike.so`, and Unity calls its `UnityPluginLoad`.
+  Calling `IUnityInterfaces::GetInterface` with the `IUnityGraphics` GUID crashed 5.4.0f3
+  (the struct layout differs from today's header); not needed: on the render thread
+  (`GL.IssuePluginEvent`) `glXGetCurrentContext()` is Unity's context, and a
+  RenderTexture's `GetNativeTexturePtr()` is its GL name (RGBA8).
+- **OpenXR in process, Monado (simulated headset)**: a frame thread with its own X display
+  and a GL context shared with Unity's (`glXCreateNewContext` with Unity's as share list,
+  a 16×16 pbuffer) made the session; the render thread copies the game's texture into
+  one of three hand-off textures and fences it, the frame thread copies the newest into a
+  quad layer's swapchain. Game held to 30 fps, Monado at 60 Hz: **60 headset fps, 30 new
+  images a second, every game frame delivered**; unheld, 20 Hz null compositor against
+  135 game fps, 20 and 20. The picture is the game's (`spikes/native/monado-spike.png`).
+  The shared context that was a dead end for CPU uploads is fine for GPU copies.
+
+- **From Steam, with SteamVR and the G2**: launch option
+  `.../Besiege/run_besiegevr_spike.sh %command%`. Doorstop reaches the game inside the
+  `SteamLinuxRuntime_soldier` container and the loader runs as from a shell. The native
+  plugin first failed to load there (`DllNotFoundException`): Debian's
+  `libopenxr_loader.so.1` needs `libjsoncpp.so.26`, which the container lacks. Bundled
+  beside it (and listed before the loader in the plugin's own dependencies, so it is found
+  through the plugin's `$ORIGIN` runpath), with libstdc++ linked statically, it loads;
+  glibc and libGL come from the host through pressure-vessel. Then: `SteamVR/OpenXR`
+  session, focused, **90 headset fps** against 108–135 game fps, 60–78 new images a
+  second. The release needs an OpenXR loader built without outside dependencies.
+  The headset showed the game's title render once one more thing was fixed: **a
+  RenderTexture's GL name is not stable.** It changed twice while the title loaded
+  (1473 → 1607 → 317) with `IsCreated()` true throughout; the plugin, still copying the
+  first name, showed magenta and black. Read `GetNativeTexturePtr()` every frame and pass
+  changes on (the shell runs happened not to hit it).
+
 ## The shape after
 
-One process. The game is started by Steam as usual, and on Linux it is started through
-BepInEx's launch script.
+One process. The game is started by Steam as usual, through our launch script on Linux.
 
-- **BepInEx 5 + Harmony** loads `BesiegeVR.dll` before the game's own code runs. It loads
-  on Linux through doorstop's `LD_PRELOAD` (launch option `./run_bepinex.sh %command%`),
-  and on Windows through the `winhttp.dll` proxy (no launch option).
-  - The plugin is ordinary C# compiled by `dotnet`/`csc` against net35, so modern syntax
+- **Our loader on UnityDoorstop** (no BepInEx, no Harmony) patches the game's assemblies
+  with Cecil before they load and starts `BesiegeVR.dll`. On Linux doorstop comes in by
+  `LD_PRELOAD` (launch option `./run_besiegevr.sh %command%`); on Windows by its
+  `winhttp.dll` proxy (no launch option). Every change to the game's code is a Cecil
+  rewrite at load: a call site redirected, a call inserted, a method body replaced.
+  - The mod is ordinary C# compiled by `dotnet`/`csc` against net35, so modern syntax
     works.
   - There is no blacklist: `System.IO`, `System.Diagnostics` and P/Invoke are all allowed.
 - **A native plugin** (`libbesiegevr.so` / `besiegevr.dll`) contains the OpenXR side of
   today's helper: session, swapchains, layers, controllers, render models, and pane
-  placement and docking. It gets the game's graphics device from
-  `IUnityInterfaces` / `IUnityGraphics`:
+  placement and docking. It gets the game's graphics device on the render thread
+  (`IUnityInterfaces` crashed on 5.4; not needed):
   - On Linux, the GLX context current on Unity's render thread.
   - On Windows, the `ID3D11Device`.
 - **Textures are handed over, not captured.**
@@ -54,7 +107,7 @@ BepInEx's launch script.
 
 | Today | Why it exists | Becomes | Gain |
 | --- | --- | --- | --- |
-| Helper as a second process, `launch.*`, `main.cpp`'s game-starting and SteamVR watching | the mod cannot load native code or start a process | native plugin inside the game; the launch option only starts BepInEx (Linux) | one thing to install, start and debug. No helper left behind or started twice, no 503 hand-off at the end of a session |
+| Helper as a second process, `launch.*`, `main.cpp`'s game-starting and SteamVR watching | the mod cannot load native code or start a process | native plugin inside the game; the launch option only starts our loader (Linux) | one thing to install, start and debug. No helper left behind or started twice, no 503 hand-off at the end of a session |
 | `http_server.*`, `VrLink.cs`, `PROTOCOL.md`'s 204-byte answer, model trailer | the only allowed channel is `UnityWebRequest` | P/Invoke calls: `vr_get_pose`, `vr_submit`, `vr_menu_rects` and the like, with plain structs | no wire format to version (`v=`), no poll in flight, no stale-answer handling |
 | The stamp (`VrLayout.VrStamp`, `stamp.*`) | the pose used has to travel with the pixels through the window | the pose is an argument of the submit call | the AGENTS.md rule about `renderedPoseId` becomes a function signature |
 | Window layout: eyes, stamp row and atlas packed into the game window (`VrLayout`, `VrAtlas`, `VrCompositor`, `VrPanel`) | the window is the only way out of the process | eyes and menus render into their own textures. The window shows the ordinary game, which becomes a spectator view for free | no MaxRects packing. Eye size no longer limited by window size. The game view isn't hidden and redrawn |
@@ -63,7 +116,7 @@ BepInEx's launch script.
 | Mouse and keys injected through XTest / `SendInput` (`input_*`, `controllers.cpp`'s mouse half) | the game's input can only be reached from outside | `Input.mousePosition`, the mouse buttons and the bound keys are answered by the mod (see *Input*) | the real mouse and keyboard stay free. No focus loss, no cursor racing to the window, no fight over the window under Wayland |
 | `VrPointer`: eye-camera viewport parked on a free pixel, mouse moved there, `keepMask`, `eventMask` muting on the title | every world pick is `ScreenPointToRay(mouse)` and the mouse is shared with the menus | the menu pointer and the world pointer are two separate inputs. World picks get a patched ray from the controller | removes one of the most fragile pieces. No pixel has to stay free of menus |
 | Arrange mode's full-screen shield, `eventMask = 0` | can't stop the game's input without breaking it | input is the mod's to give. In arrange mode the game simply gets none | simpler |
-| `VrNoDrag`, enabling and disabling behaviours on a 0.5 s scan | can't change the game's code | Harmony prefix on the drag handlers, skipped while VR runs | no scan, nothing to restore, catches windows the moment they open |
+| `VrNoDrag`, enabling and disabling behaviours on a 0.5 s scan | can't change the game's code | a check inserted at the start of the drag handlers (Cecil), skipped while VR runs | no scan, nothing to restore, catches windows the moment they open |
 | `VrFanUi`: moving the bars every frame, undoing after drawing (`UndoLifts`), parts moved only between `onPreRender` and `onPostRender`, colliders sent away | Besiege lays the bars out each frame and the mod can only move things afterwards | patch the bars' layout code to place buttons on the arc. Late-placed parts (tips, drop-downs, skin picker) get a postfix on whatever positions them | about 2000 lines become a layout function. Ends the class of bugs this session fixed (tips lifted twice, collider/drawing mismatch, the crash from switching renderers off mid-render) |
 | Menus drawn at full window size, then again per menu with the others' renderers switched off (`RenderMenusApart`, `strays`, `QuietPreCull`) | `SendMouseEvents` skips any camera with a `targetTexture`, so the interface cameras had to stay on screen | each menu gets its own camera (a copy of its HUD camera) cropped to that menu, rendering only its layer or subtree into a menu-sized texture. Clicks are sent by the mod's own pointer (see *Input*) | one render per menu at its own size instead of a full-window render plus N full-window renders. No overlap bleeding between menus. No per-frame renderer toggling |
 | `VrPace` (vsync and target frame rate) | no access to the runtime's timing | the same idea, fed by the plugin's real display period and its `xrWaitFrame` timing | the pacing decision uses measured headset timing, not a guess |
@@ -109,14 +162,14 @@ The menus are Besiege's own interface, so the controllers still act as a mouse. 
 difference is that the mouse is now virtual and lives inside the game.
 
 - **Mouse position and buttons.**
-  - A BepInEx **preloader patcher** (Mono.Cecil, before the assemblies load) rewrites every
+  - The loader (Mono.Cecil, before the assemblies load) rewrites every
     `call Input::get_mousePosition` / `GetMouseButton*` in `Assembly-CSharp`,
     `UnityEngine.UI` and `UnityEngine` (`SendMouseEvents`) to call the mod's
     `VrInput` instead.
   - When VR is off, `VrInput` returns the real values.
-  - It patches call sites rather than the getter because Mono's JIT can inline a method
-    as short as `get_mousePosition`, so a Harmony patch on the getter would be missed by
-    some of its callers.
+  - Call sites, not the getter: no runtime detour works on this Mono (see *Spike
+    results*), and a rewritten call site cannot be skipped by inlining. Proven for
+    `get_mousePosition` in Assembly-CSharp and `SendMouseEvents`.
 - **Menu clicks.**
   - The controller ray hits a menu's quad (this is already done in the helper code,
     which moves into the plugin). That gives a pixel in that menu's camera.
@@ -132,20 +185,20 @@ difference is that the mouse is now virtual and lives inside the game.
 
   The first is cleaner. The second is already proven, and is the fallback.
 - **Keys** (sticks and buttons today become WASD, Ctrl+Z and so on) are answered through
-  `InputManager`'s key queries. These are patched the same way, or with Harmony postfixes
-  where the methods are large enough not to be inlined.
+  `InputManager`'s key queries, rewritten the same way.
 
 ## Risks, and what to prove first
 
 Each of these is a yes/no question to settle with a throwaway spike before any migration
 work:
 
-1. **BepInEx inside Steam's container.** On Linux, Besiege runs inside
-   `SteamLinuxRuntime_soldier`. `LD_PRELOAD` from a launch option has to reach the game
-   through pressure-vessel. Check that BepInEx 5's doorstop loads a hello-world plugin
-   when started from Steam, not only from a shell. Fallback: start
-   `Besiege.x86_64` outside the container from our own launch script.
-2. **The render thread and the GL context.**
+1. **Doorstop inside Steam's container.** *Done, yes (Spike results).* On
+   Linux, Besiege runs inside `SteamLinuxRuntime_soldier`. `LD_PRELOAD` from a launch
+   option has to reach the game through pressure-vessel (doorstop's script inserts itself
+   just before the game in Steam's command line for this), and the native plugin's bundled
+   OpenXR loader has to find SteamVR from inside. Fallback: start `Besiege.x86_64` outside
+   the container from our own launch script.
+2. **The render thread and the GL context.** *Done, all yes (Spike results).*
    - Check that `UnityPluginLoad` is called for a plugin in `Plugins/x86_64` on 5.4 Linux.
      Fallback: read `glXGetCurrentContext()` inside an `IssuePluginEvent` callback.
    - Create the OpenXR session with that context (`XR_KHR_opengl_enable`, Xlib binding),
@@ -155,28 +208,32 @@ work:
      case, though one that still needs measuring.
    - Success: the headset shows a texture rendered by the game, at 90 Hz, while the game
      runs at 45.
-3. **SteamVR with an in-process GL client on Linux.** SteamVR's Linux OpenXR runtime
+3. **SteamVR with an in-process GL client on Linux.** *Done, yes: 90 Hz on the G2.* SteamVR's Linux OpenXR runtime
    with OpenGL is less used than Vulkan. If it fails, the plugin can create its own Vulkan
    device and import the game's textures through `GL_EXT_memory_object_fd`. That works, but
    is more code.
-4. **Inlining.** Confirm that the preloader rewrite catches every mouse read. A test
+4. **Every mouse read.** Confirm that the rewrite catches every mouse read. A test
    scene logs any frame where `Input.mousePosition` and `VrInput` disagree while VR runs.
 5. **Game updates.** Patches name methods. Besiege updates rarely. The plugin checks the
    game version and the presence of each patched method at startup, and leaves VR off
    (normal game) on any mismatch rather than half-working. This matches today's rule that
    a fault switches VR off.
 6. **Living beside the game's own mod loader.** Workshop mods still load through the
-   game's loader. BepInEx must not interfere with it, and our patches must not break mods
+   game's loader. Our loader must not interfere with it (the spike ran beside it: the
+   current Besiege VR mod loaded as usual), and our patches must not break mods
    that touch the same UI (UI Factory). Check with a few popular mods enabled.
-7. **Windows.** D3D11 through `IUnityGraphicsD3D11` is the well-trodden path. BepInEx's
-   `winhttp.dll` proxy needs no launch option. Lowest risk of the set.
+7. **Windows.** D3D11: the device from a D3D11 texture's `GetDevice` on the render thread,
+   since `IUnityInterfaces` is unusable on 5.4. Doorstop's `winhttp.dll` proxy needs no
+   launch option.
 
 ## Order of work
 
 Each step leaves a working game:
 
-1. **Spikes 1–3** above. Stop and rethink if 1 or 2 fails on Linux.
-2. **Move the mod to BepInEx, nothing else.**
+1. **Spikes 1–3** above. Done, all three yes.
+2. **Move the mod to our loader, nothing else.** *Done on Linux (2026-12-03): started from
+   Steam through the helper, VR at 90 Hz as before. Still built with Besiege's compiler (no
+   other here yet); Windows waits on doorstop's `winhttp.dll`.*
    - Same code, built with `dotnet`.
    - Settings written with `System.IO`.
    - The helper unchanged.
@@ -189,7 +246,7 @@ Each step leaves a working game:
      helper.
    - The injected mouse stays for now: the plugin calls the same `Input` interface.
 4. **Input in process.**
-   - The preloader rewrite and `VrInput`.
+   - The loader's rewrites and `VrInput`.
    - The controller ray drives the virtual mouse.
    - Delete `input_*` and `VrPointer`'s mouse parking.
 5. **Menus apart.**
@@ -200,8 +257,9 @@ Each step leaves a working game:
    buttons and their popups, and place them on the arc there. Delete the move and undo,
    `UndoLifts`, and the collider hiding.
 7. **Install.**
-   - A GitHub release zip: BepInEx 5 (LGPL, redistributable), `BesiegeVR.dll`, the
-     preloader patcher, and the native plugins for both platforms.
+   - A GitHub release zip: UnityDoorstop (LGPL, redistributable) and its launch script,
+     Mono.Cecil (MIT), our loader, `BesiegeVR.dll`, the native plugins and the OpenXR
+     loader for both platforms.
    - `tools/install.sh` / `install.ps1` unpack it into the game folder.
    - The README gives the one Linux launch option.
    - Uninstall deletes the folders it added.

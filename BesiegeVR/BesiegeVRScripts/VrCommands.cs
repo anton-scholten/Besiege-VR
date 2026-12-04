@@ -89,6 +89,10 @@ namespace BesiegeVR
                     VrSettings.ScreenInterface = value == "on";
                     VrSettings.Save();
                     break;
+                case "keys":
+                    VrKeys.Load();
+                    VrLog.Info("keys (" + VrPaths.Config("keys.txt") + "): " + VrKeys.Describe());
+                    return;
             }
             VrLog.Info("enabled=" + VrSettings.Enabled + " helper=" + (rig.Link.Connected ? "connected" : "not connected")
                        + " port=" + VrSettings.Port + " active=" + rig.Active

@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace bvr {
 
@@ -45,6 +46,11 @@ public:
     // reprojects keeps them fixed in the room as the head turns; one that does not, on the face.
     std::atomic<bool> freezeEyes{false};
     double secondsSinceRequest();
+
+    // One request, without sockets: `target` is the path and query ("/frame?w=..."). Fills
+    // `body` and returns the status (200, 503 while there is no pose, 404). The in-game
+    // plugin calls this directly (bvr_exchange); the socket server answers through it.
+    int handle(const std::string& target, std::vector<uint8_t>& body);
 
 private:
     void run();

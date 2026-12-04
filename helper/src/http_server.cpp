@@ -360,13 +360,8 @@ void HttpServer::run() {
     for (const Client& c : clients) closeSocket(c.fd);
 }
 
-bool HttpServer::respond(intptr_t fd, const std::string& head) {
-    size_t sp1 = head.find(' ');
-    size_t sp2 = sp1 == std::string::npos ? std::string::npos : head.find(' ', sp1 + 1);
-    if (sp2 == std::string::npos) return false;
-    std::string target = head.substr(sp1 + 1, sp2 - sp1 - 1);
-    bool closeAfter = head.find("onnection: close") != std::string::npos;
-
+int HttpServer::handle(const std::string& target, std::vector<uint8_t>& body) {
+    body.clear();
     std::string path = target, query;
     size_t q = target.find('?');
     if (q != std::string::npos) {
@@ -374,32 +369,20 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
         query = target.substr(q + 1);
     }
 
-    char header[256];
     if (path == "/frame") {
-        std::vector<uint8_t> body(kPayloadSize);
-        bool have;
-        {
-            // Every request is answered, so every event in one is seen exactly once.
-            Layout parsed;
-            std::vector<PaneEvent> events;
-            parseQuery(query, parsed, events);
-            std::lock_guard<std::mutex> lock(mutex_);
-            layout_ = std::move(parsed);
-            events_.insert(events_.end(), events.begin(), events.end());
-            lastRequest_ = std::chrono::steady_clock::now();
-            requests_++;
-            have = havePayload_;
-            memcpy(body.data(), payload_, kPayloadSize);
-            body.insert(body.end(), modelTrailer_.begin(), modelTrailer_.end());
-        }
-        if (have) {
-            int n = snprintf(header, sizeof header,
-                             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-                             "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", unsigned(body.size()));
-            return sendAll(fd, header, size_t(n)) && sendAll(fd, (const char*)body.data(), body.size()) && !closeAfter;
-        }
-        const char* busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
-        return sendAll(fd, busy, strlen(busy)) && !closeAfter;
+        // Every request is answered, so every event in one is seen exactly once.
+        Layout parsed;
+        std::vector<PaneEvent> events;
+        parseQuery(query, parsed, events);
+        std::lock_guard<std::mutex> lock(mutex_);
+        layout_ = std::move(parsed);
+        events_.insert(events_.end(), events.begin(), events.end());
+        lastRequest_ = std::chrono::steady_clock::now();
+        requests_++;
+        if (!havePayload_) return 503;
+        body.assign(payload_, payload_ + kPayloadSize);
+        body.insert(body.end(), modelTrailer_.begin(), modelTrailer_.end());
+        return 200;
     }
 
     if (path == "/debug/freeze") {
@@ -407,10 +390,8 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
         freezeEyes = now;
         fprintf(stderr, "[helper] eyes %s\n", now ? "frozen (reprojection test)" : "live again");
         std::string text = now ? "frozen\n" : "live\n";
-        char head[160];
-        int n = snprintf(head, sizeof head, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %u\r\n\r\n",
-                         unsigned(text.size()));
-        return sendAll(fd, head, size_t(n)) && sendAll(fd, text.data(), text.size()) && !closeAfter;
+        body.assign(text.begin(), text.end());
+        return 200;
     }
 
     if (path == "/model") {
@@ -421,19 +402,30 @@ bool HttpServer::respond(intptr_t fd, const std::string& head) {
             std::lock_guard<std::mutex> lock(mutex_);
             source = modelSource_;
         }
-        std::vector<uint8_t> blob = source ? source(hand) : std::vector<uint8_t>();
-        if (!blob.empty()) {
-            int n = snprintf(header, sizeof header,
-                             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-                             "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", unsigned(blob.size()));
-            return sendAll(fd, header, size_t(n)) && sendAll(fd, (const char*)blob.data(), blob.size()) && !closeAfter;
-        }
+        body = source ? source(hand) : std::vector<uint8_t>();
+        if (!body.empty()) return 200;
     }
 
-    std::string text = path == "/" ? "Besiege VR helper\n" : "not found\n";
-    int n = snprintf(header, sizeof header, "HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\n\r\n",
-                     path == "/" ? "200 OK" : "404 Not Found", unsigned(text.size()));
-    return sendAll(fd, header, size_t(n)) && sendAll(fd, text.data(), text.size()) && !closeAfter;
+    std::string text = path == "/" ? "Besiege VR\n" : "not found\n";
+    body.assign(text.begin(), text.end());
+    return path == "/" ? 200 : 404;
+}
+
+bool HttpServer::respond(intptr_t fd, const std::string& head) {
+    size_t sp1 = head.find(' ');
+    size_t sp2 = sp1 == std::string::npos ? std::string::npos : head.find(' ', sp1 + 1);
+    if (sp2 == std::string::npos) return false;
+    std::string target = head.substr(sp1 + 1, sp2 - sp1 - 1);
+    bool closeAfter = head.find("onnection: close") != std::string::npos;
+
+    std::vector<uint8_t> body;
+    int status = handle(target, body);
+    const char* reason = status == 200 ? "200 OK" : status == 503 ? "503 Service Unavailable" : "404 Not Found";
+    char header[256];
+    int n = snprintf(header, sizeof header,
+                     "HTTP/1.1 %s\r\nContent-Type: application/octet-stream\r\n"
+                     "Content-Length: %u\r\nCache-Control: no-store\r\n\r\n", reason, unsigned(body.size()));
+    return sendAll(fd, header, size_t(n)) && (body.empty() || sendAll(fd, (const char*)body.data(), body.size())) && !closeAfter;
 }
 
 }  // namespace bvr

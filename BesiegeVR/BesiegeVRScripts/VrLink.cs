@@ -1,15 +1,13 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace BesiegeVR
 {
     /// <summary>
-    /// The mod's side of the helper protocol (docs/PROTOCOL.md): one HTTP GET at a
-    /// time to the helper on localhost, answered with the latest predicted eye poses.
-    ///
-    /// UnityWebRequest is the one network API the loader's blacklist leaves alone;
-    /// P/Invoke into an XR runtime is refused outright.
+    /// The mod's side of the protocol (docs/PROTOCOL.md): once a frame, the layout goes to
+    /// the native plugin (VrNative) and the latest predicted eye poses come back, in the
+    /// same call. Was an HTTP GET to a separate helper while the mod went through Besiege's
+    /// loader, which refused native code.
     /// </summary>
     public class VrLink
     {
@@ -67,8 +65,6 @@ namespace BesiegeVR
         public readonly List<Quaternion>[] NodeRot = { new List<Quaternion>(), new List<Quaternion>() };
         public readonly List<bool>[] NodeVisible = { new List<bool>(), new List<bool>() };
 
-        UnityWebRequest request;
-        float requestStart;
         float nextAttempt;
         int failures;
 
@@ -81,29 +77,15 @@ namespace BesiegeVR
         }
 
         /// <summary>
-        /// Call once per frame. Finishing a request starts the next at once. `query` is
-        /// only called when a request is about to go out.
+        /// Call once per frame. While the headset is not there, only once a second. `query`
+        /// is only called when a request actually goes out, so its events are sent once.
         /// </summary>
         public void Poll(System.Func<string> query)
         {
-            float now = Time.realtimeSinceStartup;
-            if (request != null)
-            {
-                if (!request.isDone)
-                {
-                    if (now - requestStart < 1f) return;
-                    request.Abort();
-                    Finish(false);
-                    return;
-                }
-                bool ok = !request.isError && request.responseCode == 200
-                          && Parse(request.downloadHandler.data);
-                Finish(ok);
-            }
-            if (now < nextAttempt) return;
-            request = UnityWebRequest.Get("http://127.0.0.1:" + VrSettings.Port + query());
-            request.Send();
-            requestStart = now;
+            if (!Connected && Time.realtimeSinceStartup < nextAttempt) return;
+            byte[] answer;
+            int status = VrNative.Request(query(), out answer);
+            Finish(status == 200 && Parse(answer));
         }
 
         public string Describe()
@@ -113,11 +95,9 @@ namespace BesiegeVR
 
         void Finish(bool ok)
         {
-            request.Dispose();
-            request = null;
             if (ok)
             {
-                if (!Connected) VrLog.Info("helper connected on port " + VrSettings.Port);
+                if (!Connected) VrLog.Info("headset connected");
                 Connected = true;
                 failures = 0;
                 nextAttempt = 0f;
@@ -128,7 +108,7 @@ namespace BesiegeVR
             {
                 Connected = false;
                 TrackingValid = false;
-                VrLog.Info("helper lost");
+                VrLog.Info("headset lost");
             }
             if (!Connected) nextAttempt = Time.realtimeSinceStartup + 1f;
         }

@@ -26,16 +26,22 @@ Download ZIP**).
 
 ```sh
 sudo apt install cmake g++ pkg-config libopenxr-dev libx11-dev libxext-dev libgl-dev libxtst6
-./tools/install.sh --copy        # the mod, into Besiege_Data/Mods
+./tools/install.sh --copy        # the mod and its loader, into the Besiege folder
 ./tools/build-helper.sh          # the helper; prints the Steam launch option to use
 ```
 
-Set `BESIEGE_DIR=/path/to/Besiege` if the game is not found.
+Set `BESIEGE_DIR=/path/to/Besiege` if the game is not found. The mod does not go through
+Besiege's Mods menu any more: `install.sh` puts `BesiegeVR/`, `run_besiegevr.sh` and
+`libdoorstop.so` (UnityDoorstop) in the game folder, and removes an older
+`Besiege_Data/Mods/BesiegeVR`. `./tools/install.sh --uninstall` takes them out again.
 
 ### Windows
 
-1. **The mod:** copy the `BesiegeVR` folder into `...\steamapps\common\Besiege\Besiege_Data\Mods\`.
-2. **The helper:** build it on Linux or in WSL (Ubuntu):
+**The mod does not start on Windows yet.** It now starts through UnityDoorstop instead of
+Besiege's mod loader, and doorstop's Windows half (`winhttp.dll`) is not in this
+repository yet. What follows is the helper alone.
+
+1. **The helper:** build it on Linux or in WSL (Ubuntu):
    ```sh
    sudo apt install g++-mingw-w64-x86-64-posix unzip
    ./tools/build-helper-windows.sh
@@ -56,7 +62,7 @@ put the helper's full path in front of `%command%`:
 "C:\Games\BesiegeVR\besiege-vr-helper.exe" %command%
 ```
 
-Then start Besiege and enable **Besiege VR** in its Mods menu (first time only).
+The helper starts the game through `run_besiegevr.sh`, which starts Besiege VR with it.
 
 **Every time:** start SteamVR, then Besiege. The game opens in the headset; without
 SteamVR it plays flat, and switches to the headset when SteamVR starts. Quitting Besiege
@@ -81,7 +87,7 @@ Keep Besiege **fullscreen** and uncovered: the helper reads the picture from its
 | `Alt+=` / `Alt+-` | | Bigger / smaller world |
 | `Alt+Q` / `Alt+E` | | Turn the table 15° |
 
-Keys are rebindable in Besiege's controls screen. Gamepads and other bindings:
+Keys are rebound in `~/.config/besiege-vr/keys.txt` (`%APPDATA%\besiege-vr\keys.txt` on Windows): `vr-toggle=LeftAlt+V`, Unity key names; `vr keys` in the console reloads it. Gamepads and other bindings:
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
 
 ### Menus

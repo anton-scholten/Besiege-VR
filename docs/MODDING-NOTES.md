@@ -158,3 +158,11 @@ All buttons of a menu share one render (`RenderMenusApart` renders once per menu
 other menus' renderers, then copies each button's rectangle); one render per button would
 be dozens of full-window renders a frame. `VrAtlas` tiles under 128 px grow in 16 px steps
 instead of 64.
+
+## The level editor crashed with the plugin in the game: GLIBC_TUNABLES
+
+With OpenXR in-process (step 3), SteamVR's title screen worked and opening the level editor
+crashed: Unity 5.4's allocator only tracks five 4 GB address windows (Besiege-Modding-AI-notes,
+`01-loader-and-blacklist.md`). `run_besiegevr.sh` sets
+`GLIBC_TUNABLES=glibc.malloc.mmap_max=0:glibc.malloc.arena_max=1`, so everything glibc hands out
+comes from the brk heap. Started without that script (plain `%command%`), the crash comes back.

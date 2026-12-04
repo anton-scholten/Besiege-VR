@@ -1,15 +1,22 @@
 using System.Globalization;
+using System.IO;
 using System.Text;
+using UnityEngine;
 
 namespace BesiegeVR
 {
     /// <summary>
-    /// Player settings, kept as key=value lines in the mod's data folder
+    /// Player settings, kept as key=value lines in settings.txt in the config folder
+    /// (VrPaths: ~/.config/besiege-vr, %APPDATA%\besiege-vr), beside the helper's panes.txt.
+    /// The first start copies the file the mod kept while Besiege's loader ran it
     /// (Besiege_Data/Mods/Data/BesiegeVR_&lt;id&gt;/settings.txt).
     /// </summary>
     public static class VrSettings
     {
         const string FileName = "settings.txt";
+
+        /// <summary>The ID Besiege's loader gave the mod; only to find the old settings.</summary>
+        const string OldModId = "c9e69ec2-69a6-4b3d-a63f-7292d208d90c";
 
         public const int ModeFollow = 0;
         public const int ModeTable = 1;
@@ -99,8 +106,15 @@ namespace BesiegeVR
         {
             try
             {
-                if (!Modding.ModIO.ExistsFile(FileName, true)) return;
-                foreach (string raw in Modding.ModIO.ReadAllLines(FileName, true))
+                string path = VrPaths.Config(FileName);
+                if (!File.Exists(path))
+                {
+                    string old = Path.Combine(Application.dataPath, "Mods/Data/BesiegeVR_" + OldModId + "/" + FileName);
+                    if (!File.Exists(old)) return;
+                    File.Copy(old, path);
+                    VrLog.Info("settings copied from " + old);
+                }
+                foreach (string raw in File.ReadAllLines(path))
                 {
                     int eq = raw.IndexOf('=');
                     if (eq <= 0) continue;
@@ -144,7 +158,7 @@ namespace BesiegeVR
             Line(sb, "buttonMenus", ButtonMenus);
             try
             {
-                Modding.ModIO.WriteAllText(FileName, sb.ToString(), true);
+                File.WriteAllText(VrPaths.Config(FileName), sb.ToString());
             }
             catch (System.Exception e)
             {

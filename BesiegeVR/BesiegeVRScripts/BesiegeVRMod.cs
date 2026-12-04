@@ -1,45 +1,82 @@
+using System.Reflection;
 using UnityEngine;
 
 namespace BesiegeVR
 {
     /// <summary>
-    /// Entry point. Creates the persistent rig and the `vr` console command.
+    /// Entry point, called by the loader (loader/Loader.cs) from UnityEngine.Input's static
+    /// constructor, the first time the game's InputManager wakes. Creates the persistent rig;
+    /// the `vr` console command follows once the game's console exists (VrConsole).
     /// </summary>
-    public class BesiegeVRMod : Modding.ModEntryPoint
+    public static class BesiegeVRMod
     {
-        public override void OnLoad()
+        public static void Boot()
         {
             if (VrRig.Instance != null) return;
 
-            // This runs on the title screen, before the player can reach the Mods menu to turn
-            // the mod off again: nothing that fails here may reach the game.
+            // This runs before the title screen: nothing that fails here may reach the game.
             try
             {
                 VrSettings.Load();
+                VrKeys.Load();
                 GameObject go = new GameObject("BesiegeVR");
                 Object.DontDestroyOnLoad(go);
                 go.AddComponent<VrRig>();
-
-                Modding.ModConsole.RegisterCommand("vr", VrCommands.Run,
-                    "Besiege VR. vr [status | on | off | recenter | mode follow|table | scale <n> | port <n> | dump | pick"
-                    + " | stats | eyescale <n> | reserve <n> | uirate <n> | effects on|off | screenui on|off]");
-                VrLog.Info("loaded; waiting for the helper on port " + VrSettings.Port);
+                VrNative.Start();
+                VrLog.Info("loaded");
             }
             catch (System.Exception e)
             {
                 VrLog.Warn("could not start, the game is left as it was: " + e);
             }
         }
+    }
 
-        /// <summary>Adds no blocks or entities, so nothing saved depends on it.</summary>
-        public override bool IsRequiredForMachine(Modding.Blocks.PlayerMachineInfo machine)
-        {
-            return false;
-        }
+    /// <summary>
+    /// The `vr` console command, put into the game's own console. Besiege's
+    /// ModConsole.RegisterCommand refuses callers not listed in a mod manifest, so this goes
+    /// one level down: ModConsole's private static BesiegeConsoleController and
+    /// ConsoleController's private RegisterCommand(name, handler, help), which is what
+    /// ModConsole calls for a command no other mod has taken.
+    /// </summary>
+    public static class VrConsole
+    {
+        const string Help = "Besiege VR. vr [status | on | off | recenter | mode follow|table | scale <n> | port <n> | dump | pick"
+            + " | stats | eyescale <n> | reserve <n> | uirate <n> | effects on|off | screenui on|off | keys]";
 
-        public override bool IsRequiredForLevel(Modding.Levels.Level level)
+        static bool done;
+        static float nextTry;
+
+        /// <summary>Called every frame until it has worked; the console comes up after the mod starts.</summary>
+        public static void TryRegister()
         {
-            return false;
+            if (done || Time.unscaledTime < nextTry) return;
+            nextTry = Time.unscaledTime + 1f;
+            try
+            {
+                const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                FieldInfo field = typeof(Modding.ModConsole).GetField("consoleController", any);
+                object controller = field == null ? null : field.GetValue(null);
+                if (controller == null) return;
+                MethodInfo has = typeof(ConsoleController).GetMethod("HasCommand", any);
+                MethodInfo register = typeof(ConsoleController).GetMethod("RegisterCommand", any, null,
+                    new System.Type[] { typeof(string), typeof(CommandHandler), typeof(string) }, null);
+                if (register == null)
+                {
+                    done = true;
+                    VrLog.Warn("the game's console has changed; no `vr` command");
+                    return;
+                }
+                if (has == null || !(bool)has.Invoke(controller, new object[] { "vr" }))
+                    register.Invoke(controller, new object[] { "vr", new CommandHandler(VrCommands.Run), Help });
+                done = true;
+                VrLog.Info("`vr` console command ready");
+            }
+            catch (System.Exception e)
+            {
+                done = true;
+                VrLog.Warn("no `vr` console command: " + e);
+            }
         }
     }
 

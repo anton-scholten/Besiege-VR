@@ -188,6 +188,12 @@ namespace BesiegeVR
             quietedMasks.RemoveAt(i);
         }
 
+
+        void OnApplicationQuit()
+        {
+            VrNative.Shutdown();   // ends the headset session the way the runtime wants
+        }
+
         void OnDestroy()
         {
             Camera.onPreCull -= QuietPreCull;
@@ -271,6 +277,8 @@ namespace BesiegeVR
             // throwing every frame.
             try
             {
+                VrConsole.TryRegister();
+                VrNative.Tick();
                 Frame();
             }
             catch (System.Exception e)
@@ -513,8 +521,7 @@ namespace BesiegeVR
 
         static bool Pressed(string name)
         {
-            Modding.ModKey key = Modding.ModKeys.GetKey(name);
-            return key != null && key.IsPressed;
+            return VrKeys.Pressed(name);
         }
 
         void SetActive(bool on)
@@ -813,7 +820,13 @@ namespace BesiegeVR
             h = Mathf.Max(h, 1);
             RenderTexture own;
             raisedTextures.TryGetValue(name, out own);
-            if (own != null && own.width == w && own.height == h) return own;
+            if (own != null && own.width == w && own.height == h)
+            {
+                // Lost when the game changes resolution or goes fullscreen (Besiege does, once the
+                // title has loaded): a camera recreates its target, CopyTexture's destination is not.
+                if (!own.IsCreated()) own.Create();
+                return own;
+            }
             if (own != null)
             {
                 own.Release();
@@ -978,6 +991,7 @@ namespace BesiegeVR
                 uguiTexture.name = "BesiegeVR Unity UI";
                 uguiTexture.Create();
             }
+            if (!uguiTexture.IsCreated()) uguiTexture.Create();   // lost on a resolution change, see OwnTexture
             Graphics.CopyTexture(apartTexture, uguiTexture);
             uguiDrawn = true;
         }
@@ -1018,6 +1032,7 @@ namespace BesiegeVR
             }
             stamp.Draw(FromTop(layout.Stamp), renderedPoseId);
             GL.PopMatrix();
+            VrNative.EyesDrawn(renderedPoseId);
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Compiles the mod into BesiegeVR/BesiegeVR.dll with Besiege's OWN C# compiler.
+# Compiles the mod into BesiegeVR/BesiegeVR.dll, and its loader into
+# BesiegeVR/BesiegeVR.Loader.dll, with Besiege's OWN C# compiler (C# 4).
 #
 #   ./tools/build.sh            build the mod's assembly
 #   ./tools/build.sh --check    compile to a temp file only (see verify-build.sh)
@@ -91,19 +92,13 @@ EOF
     exit $rc
 fi
 
-# Compiling cleanly says nothing about the loader's blacklist, which refuses the
-# whole assembly over one reference. Catch that here. The checker is rebuilt
-# from scratch every time: a stale checker reporting OK is worse than none.
-BLACKLIST="$BUILD_DIR/blacklist.exe"
-rm -f "$BLACKLIST"
-if ! "$HOST" -target:exe -out:"$BLACKLIST" -lib:"$MANAGED" -r:System.dll \
-        "$REPO_DIR/tools/tests/BlacklistCheck.cs" >/dev/null; then
-    echo "The blacklist checker itself failed to compile; refusing to continue." >&2
-    exit 1
-fi
-if ! TARGET_ASM="$BLACKLIST" "$BUILD_DIR/monohost" "$TMP_OUT"; then
-    echo >&2
-    echo >&2 "Refusing to install an assembly Besiege would reject."
+# The loader (loader/Loader.cs): started by UnityDoorstop, starts BesiegeVR.dll. Built against
+# the game's own Mono.Cecil, which it then uses from Besiege_Data/Managed.
+TMP_LOADER="$BUILD_DIR/BesiegeVR.Loader.$$.dll"
+trap 'rm -f "$TMP_OUT" "$TMP_LOADER"' EXIT
+if ! "$HOST" -target:library -out:"$TMP_LOADER" -lib:"$MANAGED" \
+        -r:Mono.Cecil.dll -r:System.dll "$REPO_DIR/loader/Loader.cs"; then
+    echo "Loader build FAILED. The previously built assemblies were left untouched." >&2
     exit 1
 fi
 
@@ -111,5 +106,6 @@ if [[ $CHECK_ONLY -eq 1 ]]; then
     echo "Build OK (check only; $(stat -c%s "$TMP_OUT") bytes, not installed)"
 else
     mv -f "$TMP_OUT" "$OUT"
-    echo "Build OK -> $OUT"
+    mv -f "$TMP_LOADER" "$REPO_DIR/BesiegeVR/BesiegeVR.Loader.dll"
+    echo "Build OK -> $OUT, BesiegeVR/BesiegeVR.Loader.dll"
 fi

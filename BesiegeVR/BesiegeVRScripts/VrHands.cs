@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Networking;
 using UnityEngine.Rendering;
 
 namespace BesiegeVR
@@ -12,7 +11,7 @@ namespace BesiegeVR
     ///
     /// When the runtime has its own model of a controller (SteamVR does, through
     /// XR_EXT_render_model) that is what is drawn, its buttons and stick moving as the runtime
-    /// reports them; the helper relays the glTF once per model (/model) and its pose every
+    /// reports them; the plugin hands over the glTF once per model (/model) and its pose every
     /// frame. Otherwise a few primitives at the grip pose stand in.
     /// </summary>
     public class VrHands
@@ -23,7 +22,6 @@ namespace BesiegeVR
         readonly GameObject[] model = new GameObject[2];
         readonly uint[] modelVersion = new uint[2];
         readonly uint[] failedVersion = new uint[2];
-        readonly UnityWebRequest[] download = new UnityWebRequest[2];
         readonly List<Transform>[] moving = { new List<Transform>(), new List<Transform>() };
         Material baseMaterial;
 
@@ -74,12 +72,6 @@ namespace BesiegeVR
                 if (simple[h] != null) Object.Destroy(simple[h]);
                 simple[h] = null;
                 DropModel(h);
-                if (download[h] != null)
-                {
-                    download[h].Abort();
-                    download[h].Dispose();
-                    download[h] = null;
-                }
                 failedVersion[h] = 0;
             }
             if (baseMaterial != null) Object.Destroy(baseMaterial);
@@ -116,28 +108,19 @@ namespace BesiegeVR
         void FetchModel(VrLink link, int h)
         {
             uint want = link.ModelVersion[h];
-            UnityWebRequest r = download[h];
-            if (r != null)
-            {
-                if (!r.isDone) return;
-                download[h] = null;
-                if (!r.isError && r.responseCode == 200) Unpack(h, r.downloadHandler.data);
-                else
-                {
-                    VrLog.Warn("controller model " + h + ": download failed");
-                    failedVersion[h] = want;
-                }
-                r.Dispose();
-                return;
-            }
             if (want == 0)
             {
                 if (model[h] != null) DropModel(h);
                 return;
             }
             if (want == modelVersion[h] || want == failedVersion[h]) return;
-            download[h] = UnityWebRequest.Get("http://127.0.0.1:" + VrSettings.Port + "/model?hand=" + h);
-            download[h].Send();
+            byte[] asset;
+            if (VrNative.Request("/model?hand=" + h, out asset) == 200) Unpack(h, asset);
+            else
+            {
+                VrLog.Warn("controller model " + h + ": not available");
+                failedVersion[h] = want;
+            }
         }
 
         // "BVRM", version, node count, node names (64 bytes each), glTF size, glTF.
