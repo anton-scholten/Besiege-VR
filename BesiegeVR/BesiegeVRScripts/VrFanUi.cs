@@ -622,7 +622,7 @@ namespace BesiegeVR
         }
 
         /// <summary>One renderer's own rectangle on screen (top-left pixels), without its children.</summary>
-        static bool RendRect(Renderer r, out Rect rect)
+        public static bool RendRect(Renderer r, out Rect rect)
         {
             rect = new Rect();
             if (r == null) return false;
@@ -731,10 +731,25 @@ namespace BesiegeVR
                 }
                 if (colliderTargets.ContainsKey(c)) continue;
                 Vector3 world = c.transform.TransformPoint(colliderCentre[c]);
-                if (away) world += Vector3.up * 100000f;
+                if (away) world = Away(c, world);
                 colliderTargets[c] = world;
                 targetList.Add(c);
             }
+        }
+
+        /// <summary>
+        /// Where a collider takes no clicks: beyond its camera's far plane, straight back along
+        /// the camera's ray, so it stays at the same screen point. Sent up out of the view
+        /// instead, Besiege hid the button's icon (the bars showed bare tiles, flickering as the
+        /// mouse crossed a window).
+        /// </summary>
+        static Vector3 Away(Collider c, Vector3 world)
+        {
+            Camera camera = VrPanes.CameraFor(c.gameObject.layer);
+            if (camera == null) return world + Vector3.up * 100000f;
+            Vector3 back = camera.orthographic ? camera.transform.forward
+                                               : (world - camera.transform.position).normalized;
+            return world + back * (camera.farClipPlane * 2f + 1000f);
         }
 
         // No foreach over a Dictionary's keys or values (the old compiler): copied out by enumerator.
@@ -1846,6 +1861,7 @@ namespace BesiegeVR
             public string Name, Parent, Kind = "";
             public int Lift;
             public Rect Rect;
+            public Rect Content;     // what it draws, measured where it is drawn; Rect is rounded up (Settle)
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -1995,6 +2011,15 @@ namespace BesiegeVR
                     if (Open(tip, 30f, 30f, out r)) AddRaised("Settings", 3, "tip", tip, r);
                 }
             }
+            // The other menus' tips (the level editor's list): each a window of its own, in front.
+            for (int i = 0; i < hoverMenus.Count && !VrRig.Experiment("nomenutips"); i++)
+            {
+                if (hoverMenus[i] == null) continue;
+                tipList.Clear();
+                Tooltips(hoverMenus[i], tipList);
+                foreach (Transform tip in tipList)
+                    if (tipSeen.Add(tip) && Open(tip, 30f, 30f, out r)) AddRaised(hoverMenuNames[i], 3, "tip", tip, r);
+            }
             foreach (Transform t in blockTips)
                 if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 3, "tip", t, r);
             if (skinHolder != null && skinOpen && skinOpenFrame == Time.frameCount)
@@ -2004,7 +2029,17 @@ namespace BesiegeVR
             bool onPopup = false;
             foreach (Raised up in RaisedParts)
                 if (up.Lift > 0 && up.Kind != "tip" && up.Rect.Contains(mouse)) onPopup = true;
-            if (!onPopup && !MouseOnWindow()) FindHover(mouse);
+            if (!onPopup)
+            {
+                int before = RaisedParts.Count;
+                if (!MouseOnWindow()) FindHover(mouse);
+                if (RaisedParts.Count == before && !VrRig.Experiment("nomenuhover")) FindMenuHover(mouse);
+            }
+            // Besiege parks some tips far off the screen rather than hiding them (one at
+            // y = -3918): listed, each took room in the window's packing and moved the rest.
+            Rect screen = new Rect(0f, 0f, Screen.width, Screen.height);
+            for (int i = RaisedParts.Count - 1; i >= 0; i--)
+                if (RaisedParts[i].Lift > 0 && !RaisedParts[i].Rect.Overlaps(screen)) RaisedParts.RemoveAt(i);
             Settle();
         }
 
@@ -2026,15 +2061,77 @@ namespace BesiegeVR
             if (hover == null) return;
             string hm = MenuName(hover.T);
             if (hm.Length == 0) return;
+            RaiseHover(hover.T, hm);
+        }
+
+        // The other menus VrRig found this frame (not the fanned bars): their roots, pane names and
+        // rectangles. The button under the mouse in the smallest one containing it rises as on the bars.
+        readonly List<Transform> hoverMenus = new List<Transform>();
+        readonly List<string> hoverMenuNames = new List<string>();
+        readonly List<Rect> hoverMenuRects = new List<Rect>();
+        readonly List<Transform> hoverButtons = new List<Transform>();
+        Transform scannedMenu;
+        float rescanAt;
+
+        public void ClearHoverMenus()
+        {
+            hoverMenus.Clear();
+            hoverMenuNames.Clear();
+            hoverMenuRects.Clear();
+        }
+
+        public void AddHoverMenu(Transform root, string name, Rect rect)
+        {
+            hoverMenus.Add(root);
+            hoverMenuNames.Add(name);
+            hoverMenuRects.Add(rect);
+        }
+
+        void FindMenuHover(Vector2 mouse)
+        {
+            int menu = -1;
+            for (int i = 0; i < hoverMenus.Count; i++)
+                if (hoverMenus[i] != null && hoverMenuRects[i].Contains(mouse)
+                    && (menu < 0 || Area(hoverMenuRects[i]) < Area(hoverMenuRects[menu])))
+                    menu = i;
+            if (menu < 0) return;
+            // Its buttons found again twice a second, or when the mouse moves to another menu.
+            if (hoverMenus[menu] != scannedMenu || Time.unscaledTime >= rescanAt)
+            {
+                scannedMenu = hoverMenus[menu];
+                rescanAt = Time.unscaledTime + 0.5f;
+                hoverButtons.Clear();
+                AllButtons(scannedMenu, hoverButtons);
+            }
+            Transform hover = null;
+            float best = float.MaxValue, most = Area(hoverMenuRects[menu]) * 0.25f;
+            foreach (Transform b in hoverButtons)
+            {
+                Rect br;
+                // A collider over most of the menu is a click-catcher, not a button.
+                if (b == null || !b.gameObject.activeInHierarchy || !VrPanes.ColliderRect(b, out br) || !br.Contains(mouse) || Area(br) > most || Area(br) >= best) continue;
+                best = Area(br);
+                hover = b;
+            }
+            if (hover != null) RaiseHover(hover, hoverMenuNames[menu]);
+        }
+
+        static float Area(Rect r)
+        {
+            return r.width * r.height;
+        }
+
+        void RaiseHover(Transform button, string hm)
+        {
             // The whole button rises, its tile with it; whatever rises on its own stays out.
-            Raised h = AddRaised(hm, 1, "hover", hover.T, new Rect());
+            Raised h = AddRaised(hm, 1, "hover", button, new Rect());
             foreach (Raised up in RaisedParts)
                 if (up != h)
                     foreach (Transform k in up.Keep)
-                        if (k.IsChildOf(hover.T)) h.Skip.Add(k);
+                        if (k.IsChildOf(button)) h.Skip.Add(k);
             bool any = false;
             Rect icon = new Rect();
-            foreach (Renderer rend in hover.T.GetComponentsInChildren<Renderer>(false))
+            foreach (Renderer rend in button.GetComponentsInChildren<Renderer>(false))
             {
                 Rect d;
                 bool skipped = false;
@@ -2050,8 +2147,9 @@ namespace BesiegeVR
 
         // Each raised part's tile keeps one size (64-pixel steps, about its centre), and a part
         // gone stays listed, empty, for a second: the window's packing then stays as it is while
-        // the pointer moves from button to button. A new packing makes the helper wait for the
-        // window to show it, and a button that just rose had no picture in the headset meanwhile.
+        // the pointer moves from button to button. (With the separate helper a new packing held
+        // the menus back until the window showed it; the plugin takes each frame's packing with
+        // the frame, but fewer repacks still mean fewer swapchain resizes.)
         const float StickySeconds = 1f;
         readonly Dictionary<string, Raised> lastRaised = new Dictionary<string, Raised>();
         readonly Dictionary<string, float> lastRaisedAt = new Dictionary<string, float>();
@@ -2062,6 +2160,7 @@ namespace BesiegeVR
             float now = Time.unscaledTime;
             foreach (Raised up in RaisedParts)
             {
+                up.Content = up.Rect;
                 if (up.Lift > 0)
                 {
                     float w = Mathf.Ceil(up.Rect.width / 64f) * 64f, h = Mathf.Ceil(up.Rect.height / 64f) * 64f;

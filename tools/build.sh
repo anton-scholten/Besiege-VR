@@ -10,7 +10,7 @@
 # Mono.CSharp.CompilerCallableEntryPoint.InvokeCompiler in its mcs.dll, the code
 # path the game uses. gcc is needed once, to build the host.
 #
-# The helper app (helper/) is built separately by tools/build-helper.sh.
+# The native plugin (plugin/) is built by tools/install.sh, with CMake.
 #
 # Set BESIEGE_DIR if the install is not auto-detected.
 

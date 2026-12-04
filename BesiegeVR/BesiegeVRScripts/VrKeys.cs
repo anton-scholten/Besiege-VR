@@ -115,7 +115,7 @@ namespace BesiegeVR
     }
 
     /// <summary>
-    /// The config folder the helper uses too: %APPDATA%\besiege-vr on Windows, else
+    /// The config folder the plugin uses too: %APPDATA%\besiege-vr on Windows, else
     /// $XDG_CONFIG_HOME/besiege-vr or ~/.config/besiege-vr.
     /// </summary>
     public static class VrPaths

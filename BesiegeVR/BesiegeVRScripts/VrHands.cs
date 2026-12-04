@@ -22,6 +22,9 @@ namespace BesiegeVR
         readonly GameObject[] model = new GameObject[2];
         readonly uint[] modelVersion = new uint[2];
         readonly uint[] failedVersion = new uint[2];
+        readonly Vector3[] offsetPos = new Vector3[2];      // the model's origin in the grip's frame
+        readonly Quaternion[] offsetRot = { Quaternion.identity, Quaternion.identity };
+        readonly bool[] haveOffset = new bool[2];
         readonly List<Transform>[] moving = { new List<Transform>(), new List<Transform>() };
         Material baseMaterial;
 
@@ -32,13 +35,30 @@ namespace BesiegeVR
             for (int h = 0; h < 2; h++)
             {
                 FetchModel(link, h);
-                bool runtimeModel = model[h] != null && modelVersion[h] == link.ModelVersion[h] && link.ModelLocated[h];
+                // The model's own pose comes and goes; between, it keeps its place on the grip.
+                // Falling back to the stand-in for those frames drew both, flickering.
+                bool haveModel = model[h] != null && modelVersion[h] == link.ModelVersion[h];
+                if (haveModel && link.ModelLocated[h] && link.HandActive[h])
+                {
+                    Quaternion inv = Quaternion.Inverse(link.HandRot[h]);
+                    offsetPos[h] = inv * (link.ModelPos[h] - link.HandPos[h]);
+                    offsetRot[h] = inv * link.ModelRot[h];
+                    haveOffset[h] = true;
+                }
+                bool runtimeModel = haveModel && (link.ModelLocated[h] || (haveOffset[h] && link.HandActive[h]));
                 if (runtimeModel)
                 {
-                    Place(model[h].transform, link.ModelPos[h], link.ModelRot[h], anchorPosition, anchorRotation, scale,
-                          originPosition, unturn);
+                    Vector3 at = link.ModelPos[h];
+                    Quaternion turn = link.ModelRot[h];
+                    if (!link.ModelLocated[h])
+                    {
+                        at = link.HandPos[h] + link.HandRot[h] * offsetPos[h];
+                        turn = link.HandRot[h] * offsetRot[h];
+                    }
+                    Place(model[h].transform, at, turn, anchorPosition, anchorRotation, scale, originPosition, unturn);
                     PoseParts(link, h);
                     model[h].SetActive(true);
+                    Report(link, h, anchorPosition, anchorRotation, scale, originPosition, unturn);
                 }
                 else if (model[h] != null) model[h].SetActive(false);
 
@@ -78,6 +98,49 @@ namespace BesiegeVR
             baseMaterial = null;
         }
 
+        // Once per scene and hand, where the runtime's model went: it was fetched and built
+        // but never seen in the headset (December 2026), so say what it is and where.
+        readonly string[] reportedScene = { "", "" };
+        readonly string[] sceneSince = { "", "" };
+        readonly float[] sceneAt = new float[2];
+
+        void Report(VrLink link, int h, Vector3 anchorPosition, Quaternion anchorRotation, float scale,
+                    Vector3 originPosition, Quaternion unturn)
+        {
+            string scene = Application.loadedLevelName;
+            if (reportedScene[h] == scene) return;
+            if (sceneSince[h] != scene)
+            {
+                sceneSince[h] = scene;
+                sceneAt[h] = Time.realtimeSinceStartup;
+            }
+            if (Time.realtimeSinceStartup - sceneAt[h] < 3f) return;   // settled, not its first frame
+            reportedScene[h] = scene;
+            int nodesShown = 0;
+            foreach (bool v in link.NodeVisible[h]) if (v) nodesShown++;
+            Vector3 grip = anchorPosition + anchorRotation * ((unturn * (link.HandPos[h] - originPosition)) * scale);
+            Bounds b = new Bounds();
+            int count = 0, visible = 0;
+            string shader = "";
+            foreach (Renderer r in model[h].GetComponentsInChildren<Renderer>(true))
+            {
+                if (count == 0) b = r.bounds;
+                else b.Encapsulate(r.bounds);
+                count++;
+                if (r.enabled && r.gameObject.activeInHierarchy) visible++;
+                if (shader.Length == 0 && r.sharedMaterial != null) shader = r.sharedMaterial.shader.name;
+            }
+            Camera c = Camera.main;
+            VrLog.Info((h == 0 ? "left" : "right") + " controller model in " + scene + ": at " + model[h].transform.position
+                       + ", grip at " + grip + " (" + (link.HandActive[h] ? "tracked" : "untracked") + "), apart "
+                       + (model[h].transform.position - grip).magnitude.ToString("F3") + ", tracking apart "
+                       + (link.ModelPos[h] - link.HandPos[h]).magnitude.ToString("F3") + " m, scale " + scale.ToString("F2")
+                       + ", " + visible + "/" + count + " renderers shown, bounds " + b.center + " size " + b.size
+                       + ", shader " + shader + ", layer " + model[h].layer + ", runtime shows " + nodesShown + "/"
+                       + link.NodeVisible[h].Count + " parts, stand-in " + (simple[h] != null && simple[h].activeSelf ? "on" : "off")
+                       + (c != null ? ", main camera at " + c.transform.position + " mask 0x" + c.cullingMask.ToString("X8") : ""));
+        }
+
         static void Place(Transform t, Vector3 trackingPos, Quaternion trackingRot, Vector3 anchorPosition,
                           Quaternion anchorRotation, float scale, Vector3 originPosition, Quaternion unturn)
         {
@@ -93,13 +156,19 @@ namespace BesiegeVR
         {
             List<Transform> parts = moving[h];
             int n = Mathf.Min(parts.Count, link.NodePos[h].Count);
+            // Every mesh of SteamVR's G2 model hangs from a moving part. With every part reported
+            // hidden (as seen in the level editor) nothing at all was drawn: trust the flags
+            // only while they leave something showing.
+            bool anyShown = false;
+            for (int i = 0; i < n; i++)
+                if (link.NodeVisible[h][i]) anyShown = true;
             for (int i = 0; i < n; i++)
             {
                 Transform t = parts[i];
                 if (t == null) continue;
                 t.localPosition = link.NodePos[h][i];
                 t.localRotation = link.NodeRot[h][i];
-                t.gameObject.SetActive(link.NodeVisible[h][i]);
+                t.gameObject.SetActive(link.NodeVisible[h][i] || !anyShown);
             }
         }
 
@@ -113,6 +182,8 @@ namespace BesiegeVR
                 if (model[h] != null) DropModel(h);
                 return;
             }
+            // A scene load destroys what it does not know to keep: fetch again if that happened.
+            if (want == modelVersion[h] && model[h] == null) modelVersion[h] = 0;
             if (want == modelVersion[h] || want == failedVersion[h]) return;
             byte[] asset;
             if (VrNative.Request("/model?hand=" + h, out asset) == 200) Unpack(h, asset);
@@ -153,6 +224,9 @@ namespace BesiegeVR
                 if (g == null) throw new System.Exception(error);
 
                 DropModel(h);
+                // Kept across scene loads: loading the level editor destroyed it, and the
+                // simple stand-in was drawn from then on.
+                Object.DontDestroyOnLoad(g);
                 model[h] = g;
                 modelVersion[h] = version;
                 moving[h].Clear();

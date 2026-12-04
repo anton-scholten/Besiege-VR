@@ -6,7 +6,7 @@ namespace BesiegeVR
     /// <summary>
     /// The mod's side of the protocol (docs/PROTOCOL.md): once a frame, the layout goes to
     /// the native plugin (VrNative) and the latest predicted eye poses come back, in the
-    /// same call. Was an HTTP GET to a separate helper while the mod went through Besiege's
+    /// same call. Was an HTTP GET to a separate helper program while the mod went through Besiege's
     /// loader, which refused native code.
     /// </summary>
     public class VrLink
@@ -151,7 +151,7 @@ namespace BesiegeVR
             return true;
         }
 
-        // The controller-model trailer after the fixed answer, if the helper sent one.
+        // The controller-model trailer after the fixed answer, if the plugin sent one.
         void ParseModels(byte[] d, int start)
         {
             int o = start;

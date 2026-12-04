@@ -7,7 +7,7 @@ namespace BesiegeVR
 {
     /// <summary>
     /// Player settings, kept as key=value lines in settings.txt in the config folder
-    /// (VrPaths: ~/.config/besiege-vr, %APPDATA%\besiege-vr), beside the helper's panes.txt.
+    /// (VrPaths: ~/.config/besiege-vr, %APPDATA%\besiege-vr), beside the plugin's panes.txt.
     /// The first start copies the file the mod kept while Besiege's loader ran it
     /// (Besiege_Data/Mods/Data/BesiegeVR_&lt;id&gt;/settings.txt).
     /// </summary>
@@ -21,9 +21,8 @@ namespace BesiegeVR
         public const int ModeFollow = 0;
         public const int ModeTable = 1;
 
-        /// <summary>Render VR whenever the helper is connected.</summary>
+        /// <summary>Render VR whenever the plugin is connected.</summary>
         public static bool Enabled = true;
-        public static int Port = 47811;
         public static int Mode = ModeFollow;
 
         /// <summary>World units per real metre, per mode. Table mode shrinks the world.</summary>
@@ -34,7 +33,7 @@ namespace BesiegeVR
         public static float TableHeight = -0.35f;
         public static float TableDistance = 0.6f;
 
-        /// <summary>Share of the window height kept below the eyes for menus. More: sharper menus, smaller eyes.</summary>
+        /// <summary>Unused since the eyes left the window (the menus have all of it); kept so old settings files read.</summary>
         public static float UiReserve = 0.25f;
 
         /// <summary>Fraction of the largest eye size the window allows.</summary>
@@ -43,7 +42,7 @@ namespace BesiegeVR
         /// <summary>Eyes are never rendered bigger than the headset's recommended size times this.</summary>
         public static float Supersample = 1f;
 
-        /// <summary>Render the interface texture every this many frames (the helper takes menus at ~30 Hz).</summary>
+        /// <summary>Render the interface texture every this many frames: 1 updates the menus with every frame, 2 halves their cost.</summary>
         public static int UiRate = 2;
 
         /// <summary>
@@ -90,6 +89,9 @@ namespace BesiegeVR
 
         /// <summary>Draw each Besiege menu on its own, so overlapping menus do not show in each other's panels.</summary>
         public static bool MenusApart = true;
+        // Draw the controllers in the eyes (the runtime's model with BESIEGEVR_OPTIONS=runtime-models,
+        // else a simple stand-in). Off: they lagged the hands and did not help.
+        public static bool DrawControllers = false;
 
         /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi); works without VR too.</summary>
         public static bool FanUi = true;
@@ -131,7 +133,6 @@ namespace BesiegeVR
         {
             StringBuilder sb = new StringBuilder();
             Line(sb, "enabled", Enabled ? "true" : "false");
-            Line(sb, "port", Port.ToString(CultureInfo.InvariantCulture));
             Line(sb, "mode", Mode == ModeTable ? "table" : "follow");
             Line(sb, "followScale", F(FollowScale));
             Line(sb, "tableScale", F(TableScale));
@@ -152,6 +153,7 @@ namespace BesiegeVR
             Line(sb, "menuDistance", F(MenuDistance));
             Line(sb, "frameRate", FrameRate);
             Line(sb, "menusApart", MenusApart ? "true" : "false");
+            Line(sb, "drawControllers", DrawControllers ? "true" : "false");
             Line(sb, "fanUi", FanUi ? "true" : "false");
             Line(sb, "fanMenus", FanMenus);
             Line(sb, "buttons", Buttons ? "true" : "false");
@@ -171,7 +173,6 @@ namespace BesiegeVR
             switch (key)
             {
                 case "enabled": Enabled = value == "true"; break;
-                case "port": Port = ParseInt(value, Port); break;
                 case "mode": Mode = value == "table" ? ModeTable : ModeFollow; break;
                 case "followScale": FollowScale = Parse(value, FollowScale); break;
                 case "tableScale": TableScale = Parse(value, TableScale); break;
@@ -192,6 +193,7 @@ namespace BesiegeVR
                 case "menuDistance": MenuDistance = Parse(value, MenuDistance); break;
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
                 case "menusApart": MenusApart = value == "true"; break;
+                case "drawControllers": DrawControllers = value == "true"; break;
                 case "fanUi": FanUi = value == "true"; break;
                 case "fanMenus": FanMenus = value; break;
                 case "buttons": Buttons = value == "true"; break;

@@ -9,7 +9,7 @@ namespace BesiegeVR
     /// moves its floating quad in the headset. Alt+P flips the menu under the mouse
     /// between pinned in space and pinned to the view; Alt+O puts every menu back.
     ///
-    /// The helper owns where menus are; this only reports what the mouse did, as
+    /// The plugin owns where menus are; this only reports what the mouse did, as
     /// events carried on the next pose request (docs/PROTOCOL.md).
     ///
     /// Shielding follows the overlay note: Besiege's mesh interface answers legacy

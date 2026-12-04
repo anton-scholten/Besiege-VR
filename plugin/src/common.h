@@ -1,0 +1,94 @@
+// Types shared by the plugin's parts. Wire format: docs/PROTOCOL.md.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bvr {
+
+inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
+inline constexpr size_t kPayloadSize = 204;
+inline constexpr uint32_t kFlagTracking = 1;
+inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
+inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
+inline constexpr uint32_t kFlagRightHand = 8;  // right controller's grip pose at offset 168
+inline constexpr uint32_t kFlagWalk = 16;      // the left stick at offset 196 (x, y): the player walks
+
+// Window pixels, top-left origin.
+struct Rect {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool empty() const { return w <= 0 || h <= 0; }
+    int right() const { return x + w; }
+    int bottom() const { return y + h; }
+    bool contains(int px, int py) const { return px >= x && py >= y && px < right() && py < bottom(); }
+    bool operator==(const Rect& o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
+};
+
+inline Rect unite(const Rect& a, const Rect& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    int x = a.x < b.x ? a.x : b.x, y = a.y < b.y ? a.y : b.y;
+    int r = a.right() > b.right() ? a.right() : b.right();
+    int btm = a.bottom() > b.bottom() ? a.bottom() : b.bottom();
+    return Rect{x, y, r - x, btm - y};
+}
+
+// One of Besiege's menus, as the mod found it inside the panel.
+struct Pane {
+    std::string name;
+    Rect rect;                // in the game's full-size interface: where input goes
+    Rect atlas;               // its tile in the window: what to capture (== rect from an older mod)
+    bool viewPinned = false;  // the mod's default: bars along the top or bottom edge
+    bool hidden = false;      // set by the capture: nothing of its own is drawn (see backend)
+    std::string group;        // a button of this group (docs/DESIGN-BUTTONS.md); empty: a whole menu
+    int order = 0;            // its place in the group
+    int lift = 0;             // raised over its parent menu: 1 a hovered button, 2 a popup or tip
+    std::string parent;       // the menu it is raised over
+    bool softKey = false;     // keyed, alpha from brightness (title text): sent as ",lift,parent,1"
+    bool keyed = false;       // drawn over black, black see-through (sent with ",lift,parent")
+};
+
+// Where the mod put each part of the VR frame in its window; sent with every request.
+struct Layout {
+    int winW = 0, winH = 0;
+    Rect left, right, panel;
+    std::vector<Pane> panes;  // in drawing order, last on top
+    bool arrange = false;     // arrange mode: menus are being moved, not used
+    int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
+    float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
+    bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)
+    uint32_t uiSerial = 0;             // how often the mod has drawn its menus; same: same pictures
+
+    bool valid() const { return winW > 0 && winH > 0 && !left.empty() && !right.empty(); }
+};
+
+// Something the player did to a menu in arrange mode, reported once.
+struct PaneEvent {
+    enum Kind { Drag, TogglePin, Reset };
+    Kind kind = Drag;
+    std::string name;
+    int dx = 0, dy = 0;  // window pixels, Drag only
+};
+
+// One eye as OpenXR reports it: pose in the LOCAL space, field of view as
+// half-angles in radians (left, right, up, down).
+struct EyeView {
+    float pos[3] = {0, 0, 0};
+    float ori[4] = {0, 0, 0, 1};
+    float fov[4] = {-0.785f, 0.785f, 0.785f, -0.785f};
+};
+
+struct PoseRecord {
+    uint32_t id = 0;
+    EyeView eye[2];
+};
+
+// A pose as sent on the wire: position x y z, orientation x y z w.
+struct WirePose {
+    float pos[3] = {0, 0, 0};
+    float ori[4] = {0, 0, 0, 1};
+};
+
+}  // namespace bvr

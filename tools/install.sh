@@ -13,7 +13,7 @@
 #   BesiegeVR/            BesiegeVR.dll and BesiegeVR.Loader.dll (a link to the repo's, or a copy)
 #   run_besiegevr.sh      doorstop's start script, pointed at the loader
 #   libdoorstop.so
-#   Besiege_Data/Plugins/x86_64/libbesiegevr.so   the OpenXR side (helper/, CMake target besiegevr),
+#   Besiege_Data/Plugins/x86_64/libbesiegevr.so   the OpenXR side (plugin/, CMake target besiegevr),
 #       with libopenxr_loader.so.1 and libjsoncpp.so.26 beside it: Steam's container has no
 #       jsoncpp, which the system's OpenXR loader needs
 # and removes the old Besiege_Data/Mods/BesiegeVR, from when the mod went through
@@ -67,7 +67,7 @@ fi
 DEST="$BESIEGE/BesiegeVR"
 OLD_MOD="$BESIEGE/Besiege_Data/Mods/BesiegeVR"
 PLUGINS="$BESIEGE/Besiege_Data/Plugins/x86_64"
-PLUGIN_BUILD="$REPO_DIR/helper/build"
+PLUGIN_BUILD="$REPO_DIR/plugin/build"
 LIB_DIR="/usr/lib/x86_64-linux-gnu"
 
 remove() {
@@ -99,7 +99,7 @@ fi
 
 if [[ $BUILD -eq 1 ]]; then
     BESIEGE_DIR="$BESIEGE" "$REPO_DIR/tools/build.sh"
-    cmake -S "$REPO_DIR/helper" -B "$PLUGIN_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake -S "$REPO_DIR/plugin" -B "$PLUGIN_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
     cmake --build "$PLUGIN_BUILD" -j"$(nproc)" --target besiegevr
     echo
 fi

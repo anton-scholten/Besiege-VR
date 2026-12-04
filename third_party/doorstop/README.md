@@ -8,13 +8,14 @@ the assembly named by `target_assembly` before any of the game's own code.
 - Version 4.6.0, taken unchanged from the BepInEx 5.4.23.6 Linux x64 release
   (`BepInEx_linux_x64_5.4.23.6.zip`): `libdoorstop.so` sha256
   `42287f4b8a3a3607f5e7f026657d022da69bc678385986bace3d7c4979321edf`.
-- `run_besiegevr.sh` is that release's `run_bepinex.sh` with a new header and
-  `target_assembly="BesiegeVR/BesiegeVR.Loader.dll"`.
+- `run_besiegevr.sh` is that release's `run_bepinex.sh` with a new header,
+  `target_assembly="BesiegeVR/BesiegeVR.Loader.dll"`, and a `GLIBC_TUNABLES` export before
+  the script proper: Unity 5.4's allocator crashes when glibc spreads it over more than five
+  4 GB address windows, which the in-game OpenXR plugin caused (docs/MODDING-NOTES.md).
 
 Started by Steam (`... %command%`), the script finds the game in Steam's command line and
 puts itself just before it, so it runs inside the Steam Linux Runtime container with the
-game. The helper does this for the player: when `run_besiegevr.sh` sits beside
-`Besiege.x86_64` it starts the game through it.
+game.
 
 BepInEx itself is not used: its MonoMod-based patching crashes on Besiege's Mono
 (docs/NATIVE-PLAN.md, *Spike results*).

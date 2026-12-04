@@ -6,8 +6,6 @@ __pycache__/
 /[0-9]*.jpeg
 /[0-9]*.png
 
-# Helper build output (tools/build-helper.sh, tools/build-helper-windows.sh)
-/helper/build/
-/helper/build-windows/
-# Khronos' prebuilt Windows OpenXR loader, fetched by build-helper-windows.sh
-/helper/third_party/
+# Plugin build output (tools/install.sh)
+/plugin/build/
+/dist/

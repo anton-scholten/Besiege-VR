@@ -1,49 +1,51 @@
 #!/usr/bin/env bash
 #
-# Builds everything and lays out what ships:
+# Builds everything and packs a release for players: dist/besiege-vr-linux-x86_64.tar.gz,
+# laid out as the Besiege folder, so it is extracted straight into it.
 #
-#   BesiegeVR/Helper/linux-x86_64/besiege-vr-helper      bundled in the Workshop folder
-#   BesiegeVR/Helper/windows-x64/besiege-vr-helper.exe   (+ openxr_loader.dll)
-#   dist/besiege-vr-helper-linux-x86_64.tar.gz            for a GitHub release
-#   dist/besiege-vr-helper-windows-x64.zip
+#   BesiegeVR/BesiegeVR.dll, BesiegeVR.Loader.dll
+#   run_besiegevr.sh, libdoorstop.so
+#   Besiege_Data/Plugins/x86_64/libbesiegevr.so, libopenxr_loader.so.1, libjsoncpp.so.26
+#   BesiegeVR-README.txt
 #
-# The Windows half needs mingw-w64 (see tools/build-helper-windows.sh) and is
-# skipped with a warning if it is missing.
+# Set BESIEGE_DIR if the install is not auto-detected (the mod is compiled with the game's
+# own compiler).
 
 set -euo pipefail
-
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HELPER_DIR="$REPO_DIR/BesiegeVR/Helper"
 DIST="$REPO_DIR/dist"
+STAGE="$DIST/besiege-vr-linux-x86_64"
+PLUGIN_BUILD="$REPO_DIR/plugin/build"
+LIB_DIR="/usr/lib/x86_64-linux-gnu"
 
 "$REPO_DIR/tools/build.sh"
-"$REPO_DIR/tools/build-helper.sh"
+cmake -S "$REPO_DIR/plugin" -B "$PLUGIN_BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$PLUGIN_BUILD" -j"$(nproc)" --target besiegevr
 
-rm -rf "$HELPER_DIR" "$DIST"
-mkdir -p "$HELPER_DIR/linux-x86_64" "$DIST"
-cp "$REPO_DIR/helper/build/besiege-vr-helper" "$HELPER_DIR/linux-x86_64/"
-tar -C "$HELPER_DIR/linux-x86_64" -czf "$DIST/besiege-vr-helper-linux-x86_64.tar.gz" besiege-vr-helper
+rm -rf "$STAGE"
+mkdir -p "$STAGE/BesiegeVR" "$STAGE/Besiege_Data/Plugins/x86_64"
+cp "$REPO_DIR/BesiegeVR/BesiegeVR.dll" "$REPO_DIR/BesiegeVR/BesiegeVR.Loader.dll" "$STAGE/BesiegeVR/"
+install -m 755 "$REPO_DIR/third_party/doorstop/run_besiegevr.sh" "$REPO_DIR/third_party/doorstop/libdoorstop.so" "$STAGE/"
+cp "$PLUGIN_BUILD/libbesiegevr.so" "$STAGE/Besiege_Data/Plugins/x86_64/"
+cp -L "$LIB_DIR/libopenxr_loader.so.1" "$LIB_DIR/libjsoncpp.so.26" "$STAGE/Besiege_Data/Plugins/x86_64/"
 
-if "$REPO_DIR/tools/build-helper-windows.sh"; then
-    mkdir -p "$HELPER_DIR/windows-x64"
-    cp "$REPO_DIR/helper/build-windows/besiege-vr-helper.exe" "$REPO_DIR/helper/build-windows/openxr_loader.dll" \
-       "$HELPER_DIR/windows-x64/"
-    (cd "$HELPER_DIR/windows-x64" && zip -q "$DIST/besiege-vr-helper-windows-x64.zip" besiege-vr-helper.exe openxr_loader.dll)
-else
-    echo "Windows helper not built; the package has the Linux helper only." >&2
-fi
+cat > "$STAGE/BesiegeVR-README.txt" <<'TXT'
+Besiege VR (Linux, SteamVR)
 
-# Workshop downloads may not keep the executable bit; say how to run it anyway.
-cat > "$HELPER_DIR/README.txt" <<'EOF'
-Besiege VR helper -- run this beside Besiege, with your headset's OpenXR runtime
-(SteamVR, WiVRn, Monado) already started.
+1. Extract this archive into the Besiege folder
+   (Steam: right-click Besiege > Manage > Browse local files).
+2. Steam: right-click Besiege > Properties > Launch options:
+       "<the Besiege folder>/run_besiegevr.sh" %command%
+3. Start Besiege from Steam. It enters VR whenever SteamVR runs and plays flat otherwise.
 
-Linux:    sh -c 'chmod +x linux-x86_64/besiege-vr-helper && linux-x86_64/besiege-vr-helper'
-Windows:  double-click windows-x64\besiege-vr-helper.exe (keep openxr_loader.dll beside it)
+Console (Ctrl+K): `vr` for status, `vr keys` for the keys.
+Settings, keys and logs: ~/.config/besiege-vr/.
+To remove: clear the launch option, delete BesiegeVR/, run_besiegevr.sh, libdoorstop.so
+and the three .so files in Besiege_Data/Plugins/x86_64/.
 
-Source, options and troubleshooting: https://github.com/anton-scholten/Besiege-VR
-EOF
+Source and troubleshooting: https://github.com/anton-scholten/Besiege-VR
+TXT
 
-echo
-echo "Packaged:"
-find "$HELPER_DIR" "$DIST" -type f | sed "s|$REPO_DIR/||"
+tar -C "$STAGE" -czf "$DIST/besiege-vr-linux-x86_64.tar.gz" .
+echo "Packaged $DIST/besiege-vr-linux-x86_64.tar.gz:"
+tar -tzf "$DIST/besiege-vr-linux-x86_64.tar.gz"

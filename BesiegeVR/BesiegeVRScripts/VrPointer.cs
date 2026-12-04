@@ -8,11 +8,11 @@ namespace BesiegeVR
     ///
     /// Every world pick in Besiege -- placing blocks (AddPiece), the level editor, the
     /// transform gizmos, selection -- is camera.ScreenPointToRay(mouse) and a physics
-    /// raycast. A mod cannot move the mouse, but the helper can, and ScreenPointToRay
+    /// raycast. A mod cannot move the mouse, but the plugin can, and ScreenPointToRay
     /// uses the camera's view and projection matrices, which can be overridden without
     /// touching the transform MouseOrbit drives. So each eye camera gets a small viewport
     /// in an unused corner of the window, draws nothing there (culling mask 0), and looks
-    /// down the controller ray; the helper parks the mouse at that viewport's centre.
+    /// down the controller ray; the plugin parks the mouse at that viewport's centre.
     ///
     /// The override is released before the eyes render and applied again after, for the
     /// next frame's picking.

@@ -6,7 +6,7 @@ namespace BesiegeVR
     /// <summary>
     /// Packs the menus into the window space the eyes leave free, one tile each, as large
     /// as fits -- full size when there is room, all shrunk by one factor when not. The
-    /// helper crops each tile; the bigger it is, the sharper its text in the headset.
+    /// plugin crops each tile; the bigger it is, the sharper its text in the headset.
     ///
     /// MaxRects: the free space is kept as possibly overlapping rectangles -- to begin with
     /// the full-height column beside the eyes and the full-width strip below them -- so a tall
@@ -16,8 +16,8 @@ namespace BesiegeVR
     ///
     /// Sticky: menus change size all the time (a list grows, a popup rises over the block bar),
     /// and packing afresh every frame moved them between the column and the strip from one frame
-    /// to the next. Each repack is a window the helper has to wait out and a resize in the
-    /// headset. So a menu keeps last frame's tile while it still fits there, tiles grow in steps,
+    /// to the next. Each repack moves menus about in the window and can resize their textures
+    /// in the headset. So a menu keeps last frame's tile while it still fits there, tiles grow in steps,
     /// and the shrink factor only changes when the menus no longer fit or clearly could be larger.
     /// </summary>
     public static class VrAtlas

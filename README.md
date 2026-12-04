@@ -6,72 +6,51 @@ Play [Besiege](https://store.steampowered.com/app/346010/Besiege/) in a VR heads
 in the world beside your machine, or shrink it onto a table in front of you. Besiege's
 menus float around you and work with a controller or the mouse.
 
-Two parts, both from this repository:
+It is not a Workshop mod: Besiege's mod loader does not let a mod talk to a headset. It
+starts with the game through a small launcher script (UnityDoorstop) and puts the game in the
+headset through OpenXR, from inside the game.
 
-- **the mod**, which Besiege loads, draws both eyes into the game window;
-- **the helper**, a small program run beside the game, puts them in the headset. Besiege
-  does not let a mod talk to a headset itself.
-
-Works with any OpenXR runtime: SteamVR, Monado, WiVRn. Tested on Linux with an HP Reverb
-G2 on SteamVR; the Windows helper has had little testing.
+Linux only, so far. Tested with an HP Reverb G2 on SteamVR, and with Monado.
 
 <br clear="right">
 
 ## Install
 
 There are no prebuilt downloads yet; get this repository (`git clone` or **Code →
-Download ZIP**).
-
-### Linux
+Download ZIP**) and build it:
 
 ```sh
-sudo apt install cmake g++ pkg-config libopenxr-dev libx11-dev libxext-dev libgl-dev libxtst6
-./tools/install.sh --copy        # the mod and its loader, into the Besiege folder
-./tools/build-helper.sh          # the helper; prints the Steam launch option to use
+sudo apt install cmake g++ pkg-config libopenxr-dev libopenxr-loader1 libjsoncpp26 libx11-dev libgl-dev libxtst6
+./tools/install.sh --copy
 ```
 
-Set `BESIEGE_DIR=/path/to/Besiege` if the game is not found. The mod does not go through
-Besiege's Mods menu any more: `install.sh` puts `BesiegeVR/`, `run_besiegevr.sh` and
-`libdoorstop.so` (UnityDoorstop) in the game folder, and removes an older
-`Besiege_Data/Mods/BesiegeVR`. `./tools/install.sh --uninstall` takes them out again.
+That compiles the mod with Besiege's own compiler and the OpenXR side with CMake, and puts
+into the Besiege folder: `BesiegeVR/`, `run_besiegevr.sh` and `libdoorstop.so`, and
+`libbesiegevr.so` with the two libraries it needs in `Besiege_Data/Plugins/x86_64/`. Set
+`BESIEGE_DIR=/path/to/Besiege` if the game is not found. It also removes an older
+`Besiege_Data/Mods/BesiegeVR`, from when this was a Workshop mod (both would start).
+`./tools/install.sh --uninstall` takes it all out again.
 
-### Windows
-
-**The mod does not start on Windows yet.** It now starts through UnityDoorstop instead of
-Besiege's mod loader, and doorstop's Windows half (`winhttp.dll`) is not in this
-repository yet. What follows is the helper alone.
-
-1. **The helper:** build it on Linux or in WSL (Ubuntu):
-   ```sh
-   sudo apt install g++-mingw-w64-x86-64-posix unzip
-   ./tools/build-helper-windows.sh
-   ```
-   Copy `helper/build-windows/besiege-vr-helper.exe` and `openxr_loader.dll` to one folder on
-   Windows; the `.dll` must stay beside the `.exe`. The Steam launch option below has not
-   been tried on Windows yet.
+**Windows:** not yet. The OpenXR side is Linux (OpenGL, X11) and doorstop's Windows half is
+not in this repository.
 
 ## Play
 
-**Set up once:** in Steam, right-click Besiege → **Properties** → **Launch options**, and
-put the helper's full path in front of `%command%`:
+**Set up once:** in Steam, right-click Besiege → **Properties** → **Launch options**:
 
 ```
-/home/you/Besiege-VR/helper/build/besiege-vr-helper %command%
-```
-```
-"C:\Games\BesiegeVR\besiege-vr-helper.exe" %command%
+"/path/to/Besiege/run_besiegevr.sh" %command%
 ```
 
-The helper starts the game through `run_besiegevr.sh`, which starts Besiege VR with it.
+(`install.sh` prints the line with your path.) Started without it, Besiege is the plain game.
 
-**Every time:** start SteamVR, then Besiege. The game opens in the headset; without
-SteamVR it plays flat, and switches to the headset when SteamVR starts. Quitting Besiege
-closes the helper.
+**Every time:** start SteamVR and Besiege, in either order. The game is in the headset
+whenever SteamVR runs and plays flat when it does not. Quitting VR from SteamVR's dashboard
+leaves the game flat until SteamVR restarts.
 
-**Other runtimes (Monado, WiVRn):** start the runtime, run `besiege-vr-helper` yourself,
-then start Besiege. VR switches on when the mod finds the helper, and off when it closes.
-
-Keep Besiege **fullscreen** and uncovered: the helper reads the picture from its window.
+**Other runtimes (Monado, WiVRn):** put the runtime in front of the launch option,
+`BESIEGEVR_RUNTIME=monado "/path/to/Besiege/run_besiegevr.sh" %command%`, or a runtime's
+manifest path instead of `monado`. VR then starts whenever that runtime has a headset.
 
 ## Controls
 
@@ -87,7 +66,7 @@ Keep Besiege **fullscreen** and uncovered: the helper reads the picture from its
 | `Alt+=` / `Alt+-` | | Bigger / smaller world |
 | `Alt+Q` / `Alt+E` | | Turn the table 15° |
 
-Keys are rebound in `~/.config/besiege-vr/keys.txt` (`%APPDATA%\besiege-vr\keys.txt` on Windows): `vr-toggle=LeftAlt+V`, Unity key names; `vr keys` in the console reloads it. Gamepads and other bindings:
+Keys are rebound in `~/.config/besiege-vr/keys.txt`: `vr-toggle=LeftAlt+V`, Unity key names; `vr keys` in the console reloads it. Gamepads and other bindings:
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
 
 ### Menus
@@ -95,7 +74,7 @@ Keys are rebound in `~/.config/besiege-vr/keys.txt` (`%APPDATA%\besiege-vr\keys.
 Each menu floats on its own: **pinned in space** (stays put in the room), **pinned to your
 view** (follows your head) or **docked to a controller** (hovers above it, several stacked
 one above another). Point at a menu and two handles show under it, as in SteamVR's own
-windows (always shown, in the toolbars' dark grey): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
+windows (always shown, in the toolbars' dark grey, lighter while you point at one): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
 controller to dock it there, anywhere else to leave it in the room; while it is close enough a
 light outline shows where it will go), on the bottom right **corner** to make it bigger or
 smaller. The pause menu, options, the level editor and the block mapper open straight in front
@@ -120,14 +99,17 @@ on the other controller to split them.
 
 ## If something is wrong
 
-- **Helper messages:** `~/.config/besiege-vr/helper.log` (Windows: `%APPDATA%\besiege-vr\helper.log`).
-  Every 5 s it logs headset fps, missed frames and game fps.
+- **Logs:** `~/.config/besiege-vr/vr.log` (the OpenXR side: every 5 s headset fps, missed
+  frames and game fps) and `loader.log` (starting up). The mod's own messages are in the
+  game's console and Player.log.
 - **Game console** (`Ctrl+K`): `vr` shows status; `vr eyescale 0.7` lowers eye resolution if
   the game is slow; `vr framerate full|half|auto` sets how the game is paced (default `auto`
   drops to half the headset's rate when the game can't keep up).
 - **Overlays** that draw into the game (MangoHud, FPS counters) show up in the left eye: turn
   them off.
-- **Helper options:** `besiege-vr-helper --help`.
+- **The game crashed opening a level** with Besiege VR in it: was it started through
+  `run_besiegevr.sh`? The script also sets how memory is handed out, which Besiege needs with
+  VR inside it.
 - **HP Reverb G2 on Linux** (Wayland vs X11, 90 Hz, OpenXR default runtime):
   [HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux).
 

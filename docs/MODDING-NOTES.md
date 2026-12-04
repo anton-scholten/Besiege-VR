@@ -1,5 +1,9 @@
 # Modding notes for Besiege VR
 
+*Until December 2026 the OpenXR side was a separate program, "the helper", which captured
+the game window; sections that speak of it, of capture or of the stamp record that time.
+It is now the in-game plugin (AGENTS.md).*
+
 What this mod found out about Besiege that is specific to rendering it in VR. The
 general findings (drawing to the window, `Camera.Render` on game cameras, the focus
 pause, UnityWebRequest polling, the `Dictionary.Values` compiler error) went to the
@@ -166,3 +170,59 @@ crashed: Unity 5.4's allocator only tracks five 4 GB address windows (Besiege-Mo
 `01-loader-and-blacklist.md`). `run_besiegevr.sh` sets
 `GLIBC_TUNABLES=glibc.malloc.mmap_max=0:glibc.malloc.arena_max=1`, so everything glibc hands out
 comes from the brk heap. Started without that script (plain `%command%`), the crash comes back.
+
+## Menus late and jumping on hover: the readback, not the game
+
+Measured in the level editor on SteamVR (TITAN Xp, 4K window), the first plugin build still
+handled menus the way the window capture had: read the menu area back to a mapped buffer,
+cut tiles on a worker thread, upload them again, and wait until the packing had been the
+same for 50 ms. The cut alone took 55 ms; with tips and hovered buttons changing the packing
+every few frames, menus showed 100 ms or more late, or not at all while the pointer moved.
+The frame now carries its own layout, so no wait is needed, and the tiles are copied on the
+GPU with every frame (0.15 ms). Only a 24 × 24 sample per menu comes back to the CPU, for the
+all-black test.
+
+The same session: headset 90 fps with a few missed frames, game 40 fps against the 45 it is
+held to, render-thread hand-off 0.1 ms. What holds the game below 45 is the game's own
+frame: eyes, the interface drawn at 4K, and the window composite (`vr stats`).
+
+## Opening the level editor takes 9.5 s, and it is the game's
+
+`Player.log` has `scene <name> loaded: that frame took N s` for every scene change
+(`VrRig.TimeSceneLoads`; `Application.LoadLevel` blocks one frame whole). Started flat through
+`run_besiegevr.sh` with `BESIEGEVR_RUNTIME` naming no runtime and `BESIEGEVR_LOAD_LEVEL=
+MasterSceneMultiplayer` (the level editor's scene), December 2026, TITAN Xp: 9.52 s with the
+script's `GLIBC_TUNABLES`, 9.65 s without. The tunables cost nothing measurable and the mod is
+idle while the scene loads, so there is nothing of ours to shorten. Besiege reads its skins
+(162 MB here) on that load.
+
+## The runtime's controller model disappeared in a level
+
+The G2 model from SteamVR (`VrGltf`) was built once per model version into a GameObject
+of its own, and the title screen showed it. Entering a level destroyed that GameObject with
+the scene; the version had not changed, so nothing fetched it again, and the stand-in
+showed. It is `DontDestroyOnLoad` now, and a model found destroyed is fetched again.
+
+The fix did not show the model either (December 2026): fetched and built, never seen. `Player.log`
+now says once per scene and hand where it went (`left controller model in <scene>: at ..., grip
+at ..., apart ...`): model against grip, renderers, bounds, shader, and the main camera's mask.
+
+## The title's haze: `Quad Big`
+
+The title logo and corner menus showed on a hazy background in VR although none has a backing
+plate (`BESIEGEVR_DUMP_TREE`): `HUD Cam` has a child `Quad Big` (`MenuPlanetGlow`, additive,
+about 5000 × 6000 pixels, layer 19), drawn by `Title CAm` together with the logo. Each title
+menu drawn apart had it behind it. Hiding the other children of each menu's parent, as already
+done for `HUD`, removes it.
+
+The report from the headset (December 2026): "0/7 renderers shown" in both scenes. Every mesh
+of SteamVR's G2 model hangs from one of its seven moving parts, and the runtime's per-part
+`isVisible` had switched all of them off; on the title the model also lost its located pose
+for frames at a time, and the stand-in was drawn in those. The mod now ignores visibility that
+would hide every part, and keeps the model on the grip between located frames.
+
+## Loading: the game's frame is the signal
+
+Besiege loads a scene inside one frame. The plugin's own loop goes on, so it sees the game
+stop handing frames: after 0.3 s it shows a spinner and holds the controllers, which needs no
+hook into the game's loading at all and so cannot break it.

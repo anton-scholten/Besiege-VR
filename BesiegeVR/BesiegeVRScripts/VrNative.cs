@@ -5,8 +5,8 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// The native plugin (libbesiegevr.so in Besiege_Data/Plugins/x86_64, built from helper/):
-    /// the OpenXR side, in the game. Requests that were HTTP to the helper are calls here
+    /// The native plugin (libbesiegevr.so in Besiege_Data/Plugins/x86_64, built from plugin/):
+    /// the OpenXR side, in the game. Requests that were HTTP to the separate helper are calls here
     /// (same paths and answers, docs/PROTOCOL.md), and the eyes reach it by a render event
     /// after the compositor has drawn them, carrying the pose they were rendered with.
     /// </summary>
@@ -18,7 +18,7 @@ namespace BesiegeVR
         [DllImport(Lib)] static extern void bvr_shutdown();
         [DllImport(Lib)] static extern IntPtr bvr_render_event_func();
         [DllImport(Lib)] static extern int bvr_have_context();
-        [DllImport(Lib)] static extern int bvr_eyes_drawn(uint poseId, int width, int height);
+        [DllImport(Lib)] static extern int bvr_eyes_drawn(uint poseId, int width, int height, int eyeWidth, int eyeHeight);
         [DllImport(Lib)] static extern int bvr_request(string target, out int length);
         [DllImport(Lib)] static extern int bvr_response(byte[] buffer, int capacity);
 
@@ -65,11 +65,24 @@ namespace BesiegeVR
             GL.IssuePluginEvent(renderEvent, 0);
         }
 
-        /// <summary>From the compositor's OnPostRender, after drawing: hand this frame over.</summary>
-        public static void EyesDrawn(uint poseId)
+        /// <summary>
+        /// From the compositor's OnPostRender, after drawing the menus: hand this frame over, the
+        /// window and then each eye. An eye is handed over by making its texture the render
+        /// target before its event: on the render thread the plugin copies whatever framebuffer
+        /// is bound, which needs no texture handle (asking Unity for one waits for its render
+        /// thread, and the handle changed under us while scenes loaded).
+        /// </summary>
+        public static void EyesDrawn(uint poseId, RenderTexture left, RenderTexture right)
         {
-            if (!available) return;
-            GL.IssuePluginEvent(renderEvent, bvr_eyes_drawn(poseId, Screen.width, Screen.height));
+            if (!available || left == null || right == null) return;
+            int e = bvr_eyes_drawn(poseId, Screen.width, Screen.height, left.width, left.height);
+            GL.IssuePluginEvent(renderEvent, e);
+            RenderTexture before = RenderTexture.active;
+            RenderTexture.active = left;
+            GL.IssuePluginEvent(renderEvent, e + 1);
+            RenderTexture.active = right;
+            GL.IssuePluginEvent(renderEvent, e + 2);
+            RenderTexture.active = before;
         }
 
         /// <summary>One request of the protocol: the status (200, 503, 404), the answer in `body`.</summary>

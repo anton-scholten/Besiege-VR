@@ -17,12 +17,13 @@ namespace BesiegeVR
         public int Order;        // for a button: its place among its group's buttons, left to right, then top to bottom
         public int Lift;         // raised over its menu in VR (VrFanUi.Raised): 1 a hovered button, 2 a popup, 3 a tip (drawn only)
         public string Parent = "";  // the menu it rises from
+        public bool SoftKey;     // with SeeThrough: alpha from brightness, edges soft (the title's text)
         public bool SeeThrough;  // drawn over black, black see-through in VR (the fanned bars, raised parts)
         public bool OwnPicture;  // drawn alone into a picture of its own (VrRig.RenderRaised)
     }
 
     /// <summary>
-    /// Finds Besiege's menus inside the panel, each a window rectangle the helper crops
+    /// Finds Besiege's menus inside the panel, each a window rectangle the plugin crops
     /// into its own floating quad:
     /// - mesh UI under the scene's HUD root (top bar, block bar, editor windows), one pane
     ///   per active child, measured by projecting its renderers through the camera that
@@ -103,7 +104,11 @@ namespace BesiegeVR
                     {
                         if (System.Array.IndexOf(TitleHudSkip, child.name) >= 0) continue;
                         Rect r;
-                        if (child.gameObject.activeInHierarchy && MeshRect(child, clip, out r)) Add("Title_" + child.name, r, clip, child);
+                        if (!child.gameObject.activeInHierarchy || !MeshRect(child, clip, out r)) continue;
+                        // The logo and the corner buttons float with nothing behind them: the
+                        // black they are drawn over is see-through, softly at the text's edges.
+                        VrPane t = Add("Title_" + child.name, r, clip, child);
+                        if (t != null) t.SeeThrough = t.SoftKey = true;
                     }
                 }
             }
@@ -152,6 +157,13 @@ namespace BesiegeVR
         /// full-screen blur and click-catcher, which would make the whole thing one screen-sized
         /// "menu" (and those are dropped as invisible overlays).
         /// </summary>
+        public static bool InTooltip(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+                if (t.name.Contains("Tooltip")) return true;
+            return false;
+        }
+
         public static bool MeshRect(Transform root, Rect clip, out Rect rect)
         {
             // Only what was drawn last frame: the HUD keeps whole off-screen strips (the
@@ -163,7 +175,9 @@ namespace BesiegeVR
             {
                 // Not Renderer.isVisible: the interface renders only into a texture, every other
                 // frame, so it is "not visible" half the time. Off-screen parts are clipped instead.
-                if (!r.enabled || Transparent(r)) continue;
+                // A tip is not the menu: it rises in front of it on its own (VrFanUi.FindRaised).
+                // Counted in, the level editor's list grew sideways whenever a tip showed.
+                if (!r.enabled || Transparent(r) || InTooltip(r.transform, root)) continue;
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
                 if (one.Area(clip) >= backdrop) continue;
@@ -172,10 +186,10 @@ namespace BesiegeVR
             return box.ToRect(out rect);
         }
 
-        // A toolbar the fan arranges in the game (VrFanUi) goes to the helper whole: one menu,
+        // A toolbar the fan arranges in the game (VrFanUi) goes to the plugin whole: one menu,
         // already laid out, not a group of buttons to lay out again.
         /// <summary>
-        /// A window to read and click, which the helper floats in front of the player: the pause
+        /// A window to read and click, which the plugin floats in front of the player: the pause
         /// menu, options, the mod list, the block and key mappers. In the window the fanned bars
         /// overlap them, and the bars' colliders, nearer the camera, took their clicks.
         /// </summary>

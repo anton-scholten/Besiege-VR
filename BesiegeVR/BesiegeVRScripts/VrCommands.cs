@@ -34,10 +34,12 @@ namespace BesiegeVR
                 case "scale":
                     rig.SetScale(VrSettings.Parse(value, rig.CurrentScale()));
                     break;
-                case "port":
-                    VrSettings.Port = VrSettings.ParseInt(value, VrSettings.Port);
-                    VrSettings.Save();
-                    break;
+                case "freeze":
+                    // Reprojection test: the plugin keeps submitting the last eyes at their pose.
+                    byte[] answer;
+                    VrNative.Request("/debug/freeze", out answer);
+                    VrLog.Info("eyes " + (answer != null ? System.Text.Encoding.ASCII.GetString(answer).Trim() : "?"));
+                    return;
                 case "dump":
                     Dump();
                     return;
@@ -94,8 +96,8 @@ namespace BesiegeVR
                     VrLog.Info("keys (" + VrPaths.Config("keys.txt") + "): " + VrKeys.Describe());
                     return;
             }
-            VrLog.Info("enabled=" + VrSettings.Enabled + " helper=" + (rig.Link.Connected ? "connected" : "not connected")
-                       + " port=" + VrSettings.Port + " active=" + rig.Active
+            VrLog.Info("enabled=" + VrSettings.Enabled + " headset=" + (rig.Link.Connected ? "connected" : "not connected")
+                       + " active=" + rig.Active
                        + " mode=" + (VrSettings.Mode == VrSettings.ModeTable ? "table" : "follow")
                        + " scale=" + rig.CurrentScale());
         }
@@ -124,6 +126,36 @@ namespace BesiegeVR
             }
             foreach (Transform root in order)
                 VrLog.Info("layer root " + root.name + ": " + string.Join(" | ", roots[root].ToArray()));
+        }
+
+        /// <summary>Every active object under `t`, with what draws it (BESIEGEVR_DUMP_TREE).</summary>
+        public static void DumpTree(Transform t, string indent)
+        {
+            string what = t.gameObject.activeSelf ? "" : " (off)";
+            Renderer r = t.GetComponent<Renderer>();
+            if (r != null && r.enabled)
+            {
+                Material m = r.sharedMaterial;
+                what = " [" + r.GetType().ToString().Replace("UnityEngine.", "") + " L" + t.gameObject.layer;
+                if (m != null)
+                    what += " mat=" + m.name + " shader=" + m.shader.name + (m.HasProperty("_Color") ? " color=" + m.color : "")
+                            + (m.mainTexture != null ? " tex=" + m.mainTexture.name : "");
+                TextMesh text = t.GetComponent<TextMesh>();
+                if (text != null) what += " text=\"" + text.text.Replace("\n", " ") + "\" fontSize=" + text.fontSize + " charSize=" + text.characterSize + " font=" + (text.font != null ? text.font.name + (text.font.dynamic ? " dynamic" : "") : "none");
+                Rect rect;
+                if (VrFanUi.RendRect(r, out rect)) what += " at " + rect;
+                what += "]";
+            }
+            if (t.GetComponent<Collider>() != null) what += " collider";
+            if (r != null)
+            {
+                what += " {";
+                foreach (Component c in t.GetComponents<Component>())
+                    if (c != null && !(c is Transform)) what += c.GetType().ToString().Replace("UnityEngine.", "") + " ";
+                what += "}";
+            }
+            VrLog.Info("tree " + indent + t.name + what);
+            foreach (Transform c in t) DumpTree(c, indent + "  ");
         }
 
         public static void Dump()

@@ -9,27 +9,27 @@ what the next mod would want. What is learnt about the HP Reverb G2 on Linux (St
 [HP-Reverb-G2-V2-on-Linux](https://github.com/anton-scholten/HP-Reverb-G2-V2-on-Linux). This file and [docs/MODDING-NOTES.md](docs/MODDING-NOTES.md)
 cover only what is specific to Besiege VR.
 
-## Why there are two programs
+## How it gets into the game
 
-Besiege's mod loader refuses native code: P/Invoke, `System.Diagnostics`,
-`System.IO.File` are all blacklisted, so a mod cannot load an OpenXR or OpenVR
-runtime. The Linux Unity 5.4 player has no OpenVR device either (only `stereo`,
-`split`, `none`), and patching the game to enable one cannot ship on the Workshop.
+Besiege's mod loader refuses native code (P/Invoke, `System.Diagnostics`, `System.IO.File`
+are blacklisted), and the Linux Unity 5.4 player has no OpenVR device (only `stereo`,
+`split`, `none`). So Besiege VR does not go through the loader
+([docs/NATIVE-PLAN.md](docs/NATIVE-PLAN.md)):
 
-The mod has since left the Workshop and Besiege's loader: our own loader
-(`loader/Loader.cs`) is started by UnityDoorstop before the game and starts
-`BesiegeVR.dll`, with no blacklist ([docs/NATIVE-PLAN.md](docs/NATIVE-PLAN.md), step 2).
-The two programs stay until the plan's step 3 moves OpenXR into the game. Until then:
+- **the launch script** (`run_besiegevr.sh`, the Steam launch option) preloads UnityDoorstop,
+  which runs **our loader** (`loader/Loader.cs`) before the game; it patches `Input..cctor`
+  and starts `BesiegeVR.dll`, with no blacklist;
+- **the mod** (`BesiegeVR/`) renders both eyes through the game's own cameras, packs them
+  and every menu into the game window, and hands each frame to the plugin with the pose it
+  was rendered at;
+- **the plugin** (`plugin/`, `libbesiegevr.so` in `Besiege_Data/Plugins/x86_64`) is the
+  OpenXR side, on threads of its own in the game: it predicts poses, takes the frame on
+  Unity's render thread, and submits eyes and menus to the runtime. It was a separate
+  program (the helper) while the mod went through the loader; its frame loop and menu
+  handling (`xr_core`, `controllers`) came over unchanged.
 
-- **the mod** (`BesiegeVR/`) renders both eyes through the game's own
-  cameras into the game window, stamps the pose it used, and squeezes the normal game
-  view and interface into a panel beside them;
-- **the helper** (`helper/`, GitHub releases and bundled) is an ordinary OpenXR app:
-  serves head poses over localhost HTTP, captures the window, submits the eyes at the
-  stamped pose and the panel as a floating quad.
-
-[docs/PROTOCOL.md](docs/PROTOCOL.md) is the contract between them. Change both sides
-together, and bump `v=` if the wire format changes.
+[docs/PROTOCOL.md](docs/PROTOCOL.md) is the contract between mod and plugin. They ship
+together; change both sides together.
 
 ## Layout
 
@@ -41,10 +41,11 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     BesiegeVRMod.cs           entry point (Boot), the `vr` console command (VrConsole), VrLog
     VrKeys.cs                 keys.txt: the mod's keys; VrPaths: the config folder
     VrRig.cs                  the frame: poll, render eyes, anchor/scale, keys
-    VrCompositor.cs           camera whose OnPostRender draws eyes + stamp
+    VrCompositor.cs           camera whose OnPostRender draws eyes and menus, then hands over
     VrPanel.cs                nests game cameras/canvases into the panel viewport
-    VrLayout.cs               window layout and the stamp (VrStamp)
-    VrLink.cs                 HTTP pose client, VrMath (handedness, projection)
+    VrLayout.cs               window layout
+    VrLink.cs                 pose answer, VrMath (handedness, projection)
+    VrNative.cs               the plugin's calls (P/Invoke) and the render event
     VrSettings.cs             settings.txt in the config folder
     VrCommands.cs             `vr` console command and `vr dump`
     VrPanes.cs                finds Besiege's menus on screen, one rectangle each
@@ -53,29 +54,25 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
-helper/                       C++17 OpenXR app
-  src/main.cpp                options, picks the platform backend; --no-xr synthetic mode (Linux);
-                              beside a game it started: VR while SteamVR runs
-  src/launch.*                starting the game (Steam launch option, through run_besiegevr.sh),
-                              is SteamVR running
-  src/xr_core.*               portable: session, swapchains, layers, frame loop, stats
-  src/backend.h               what a platform supplies: graphics device, capture, copies
-  src/backend_gl_x11.*        Linux: GLX context, capture thread, PBO upload, flipped blits
-  src/capture_x11.*           XShm window capture (X11 / XWayland)
-  src/backend_d3d11_win.*     Windows: D3D11 device, DXGI Desktop Duplication, GPU-only copies
-  src/controllers.*           OpenXR actions; aim ray on the panel -> mouse, sticks/buttons -> keys
-  src/input.h, input_x11.*,   injecting that input: XTest / SendInput
-    input_win.*
-  src/http_server.*           pose endpoint (POSIX sockets / winsock), menu list and events
-  src/stamp.*                 stamp decoder
+plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
+  src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
+                              BESIEGEVR_OPTIONS, one headset session at a time
+  src/steamvr.*               is SteamVR running, the config folder
+  src/xr_core.*               session, swapchains, layers, frame loop, stats
+  src/backend.h               what a graphics backend supplies: device, frames, copies
+  src/backend_unity_gl.*      render-thread hand-off from Unity's GL context, shared context,
+                              menu readback into a mapped PBO
+  src/controllers.*           OpenXR actions; aim ray on a menu -> mouse, sticks/buttons -> keys
+  src/input.h, input_x11.*    injecting that input: XTest into the game's window
+  src/link.*                  what /frame, /model and /debug/freeze answer; the layout and events
   src/xr_math.h               pose arithmetic for placing menus
   src/group.h                 button groups: row layout, ray-cylinder hit, slot -> window pixel
-  src/x11_errors.*            one non-fatal X error handler for the whole process
+  src/x11_errors.*            X error handler, chained to Unity's, for our threads only
+  third_party/openxr/         OpenXR 1.1.63 headers (render model extensions)
 tools/build.sh                compiles the mod and the loader with Besiege's own compiler
 tools/verify-build.sh         run after editing any .cs
-tools/build-helper.sh         builds the Linux helper (CMake)
-tools/build-helper-windows.sh cross-builds the Windows helper with mingw-w64
-tools/install.sh              links (or --copy) the mod into the game folder, with doorstop
+tools/install.sh              builds both, links (or --copy) them into the game folder, with doorstop
+tools/package.sh              a release tarball laid out as the game folder
 docs/                         protocol, testing, mod-specific notes
 ```
 
@@ -95,13 +92,21 @@ segfault the compiler). No `foreach` over `Dictionary.Values` (internal compiler
 error) — keep a list beside the dictionary.
 
 **Everything the mod changes in the game is put back when VR stops.** Camera rects,
-canvas render modes, `Application.runInBackground`. VR stopping is routine — helper
+canvas render modes, `Application.runInBackground`. VR stopping is routine — SteamVR
 closed, headset off, `Alt+V` — and must leave the game exactly as it was.
 
-**The stamp names the pose the eyes were rendered with, not the latest pose.** Eyes
-render at end of frame and are drawn the next frame by the compositor; `renderedPoseId`
-travels with them. Stamping `Link.PoseId` at draw time would submit the wrong pose and
-bring back rotational latency.
+**A frame is handed over with the pose the eyes were rendered with, not the latest pose.**
+Eyes render at end of frame and are drawn the next frame by the compositor; `renderedPoseId`
+travels with them to `VrNative.EyesDrawn`. Passing `Link.PoseId` at draw time would submit
+the wrong pose and bring back rotational latency.
+
+**Start the game through `run_besiegevr.sh`.** Besides doorstop it sets `GLIBC_TUNABLES` so
+glibc allocates from the brk heap only: Unity 5.4's allocator tracks five 4 GB address
+windows and crashes past them, which the plugin's threads and libraries caused (the level
+editor crashed). Do not drop it from the script.
+
+**Never overwrite the installed `libbesiegevr.so` while the game runs.** It is mapped; an
+in-place copy crashes the game.
 
 ## Why it is built the way it is
 
@@ -125,36 +130,37 @@ inheriting the game camera's pitch tilts the horizon, which makes people sick.
 **The eyes are quads, because SteamVR here does not reproject.** A picture reaches the
 headset about 6 display periods after its pose is taken (64 ms at 90 Hz, game at 45 fps).
 SteamVR on NVIDIA/Linux shows a projection layer at the head regardless of the pose it was
-submitted with (frozen eyes moved with the head: `GET /debug/freeze`), and predicting the pose
-further ahead (`--latency-ms -2`) did not help. So each eye is a quad layer, visible to that
+submitted with (frozen eyes moved with the head: `vr freeze`), and predicting the pose
+further ahead (`latency-ms=-2`) did not help. So each eye is a quad layer, visible to that
 eye only, filling the frustum it was rendered with, 50 m out. The runtime places quads by the
 current head pose every frame, which is reprojection (rotation only). At the depth the mod
-reports as its focus (`f=`, `--eyes-at-focus`) near content would also follow head movement,
-but the menus then flickered behind the eye quads as the head moved. `--projection-eyes` brings the projection layer back for
+reports as its focus (`f=`, `eyes-at-focus`) near content would also follow head movement,
+but the menus then flickered behind the eye quads as the head moved. `projection-eyes` (in `BESIEGEVR_OPTIONS`) brings the projection layer back for
 runtimes that do reproject it.
 
-**UnityWebRequest, not anything else, carries the pose.** It is the one network API
-the blacklist allows; one request in flight at a time keeps pace with the frame rate.
+**The frame is handed over on the render thread; the frame loop never waits on the game.**
+The compositor issues a render event after drawing; on Unity's render thread the plugin
+blits the back buffer into one of three textures and fences it (well under 1 ms). The
+plugin's frame thread has its own GL context sharing Unity's, takes the newest texture,
+waits on its fence on the GPU, and copies the eyes into the swapchains; with nothing new it
+resubmits the last eyes for the runtime to reproject. Menus are copied on the GPU from the
+same texture with every frame (0.15 ms); only a 24 × 24 sample per menu is read back, for the
+all-black test. Reading the whole menu area back to the CPU and uploading it again, as the
+separate helper's capture had to, took 55 ms a cut at 4K and held the menus back a further
+50 ms after every repack: hovers, tips and popups showed late or in the wrong place.
+Unity's GL state touched in the render event (framebuffers, read buffer, scissor, sRGB,
+texture and unpack bindings) is saved and put back. When it was a separate program, capture
+and upload inside the loop held the headset at 48 of 60 fps, and at 90 Hz a 20 MB memcpy
+cost 5-6 ms of an 11 ms frame; the window capture and those copies are gone.
 
-**The helper's frame loop never waits on the game.** Capture runs on its own thread
-(Linux) or is a GPU copy (Windows); the loop only takes what is new, and otherwise
-resubmits the last eyes for the runtime to reproject. With capture and upload inside the
-loop the headset held 48 fps against a 60 Hz display; with them out, 60, and upload fell
-from 8 ms to 2-3 ms through a pixel buffer object. At 90 Hz (HP Reverb G2) even that
-memcpy, about 20 MB of eyes, cost 5-6 ms of an 11 ms frame and held the headset at 60 fps:
-the eyes now go from the capture thread straight into persistently mapped PBOs, and the
-frame loop only starts the GPU copy and fences it (0.3 ms, 90 fps). No GL call is made on
-the capture thread.
+**`backend.h` is the graphics boundary.** `xr_core.cpp` knows OpenXR and nothing about GL
+or X11; `backend_unity_gl.cpp` is the only backend. A Windows (D3D11) backend existed for the
+separate helper's desktop-duplication capture and was removed with it (git history, before
+the plugin); an in-game Windows port needs a new one that takes Unity's D3D11 texture.
 
-**`backend.h` is the whole platform boundary.** `xr_core.cpp` knows OpenXR and nothing
-about GL, D3D, X11 or Win32; a new platform is a new backend and a new `Input`. The Windows
-backend keeps pixels on the GPU: the desktop duplication frame is copied into
-B8G8R8A8 sRGB swapchain images with `CopySubresourceRegion` (same typeless family, so no
-conversion), and only the 512×8 stamp row is read back.
-
-**Menus: the mod finds them, the helper owns where they are.** `VrPanes` reports each
+**Menus: the mod finds them, the plugin owns where they are.** `VrPanes` reports each
 menu's rectangle every frame (children of the scene's `HUD`, the block mapper, uGUI
-windows); the helper crops each into its own swapchain and quad, keeps its pin and place
+windows); the plugin crops each into its own swapchain and quad, keeps its pin and place
 in `panes.txt` under its name, and applies arrange-mode events. Nothing about placement
 lives in the mod, so a restarted game keeps the layout, and the menus' 2D positions in
 Besiege can change without moving them in VR.
@@ -162,9 +168,8 @@ Besiege can change without moving them in VR.
 **An invisible menu is found by its pixels.** Besiege keeps some menus active with
 renderers but invisible (`ZONE COMPLETE` covers the screen all the time); neither
 `Renderer.isVisible` nor material or CanvasGroup alpha rules them out. With the game view
-hidden the panel is cleared black, so the Linux capture marks a menu hidden when its own
-area, minus smaller menus inside it, is all black. The Windows backend does not do this
-yet (its pixels stay on the GPU). The mod's own mouse hit-test picks the *smallest* menu
+hidden the panel is cleared black, so the plugin marks a menu hidden when a 24 × 24 sample
+of its tile is all black. The mod's own mouse hit-test picks the *smallest* menu
 under the pointer for the same reason.
 
 **Arrange mode covers the game rather than switching things off.** A transparent
@@ -174,35 +179,40 @@ interface. Disabling the EventSystem instead made Besiege throw every frame.
 **View-pinned menus are submitted in VIEW space**, so the runtime keeps them on the head
 with no frame of lag; space-pinned ones in LOCAL.
 
-**One X error handler, installed at startup.** Xlib's default handler exits the process;
-the game window vanishing mid-call (Besiege closed or restarted) used to kill the helper.
+**One X error handler, chained.** Xlib's default handler exits the process. The plugin's
+records errors from its own threads (`markXThreadOurs`) and passes everything else to the
+handler that was there before (Unity's).
 
 **World pointing aims the game's own picking.** Every world pick in Besiege is
 `ScreenPointToRay(mouse)`. `VrPointer` gives the eye cameras a small viewport at a pixel no
 menu covers, a view matrix down the controller ray (stood back by `nearClipPlane`, where
-Unity starts the ray) and culling mask 0; the helper parks the mouse on that pixel. The
+Unity starts the ray) and culling mask 0; the plugin parks the mouse on that pixel. The
 override is released before the eyes render and re-applied after. `vr pick` proves it.
 
 **Menus render at full size, into a texture, and are packed.** The interface cameras keep
 the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
 nothing for that render (`QuietPreCull`); at end of frame they render again into a
 window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
-finds beside and below the eyes (MaxRects over two overlapping free rectangles).
+finds in the window (MaxRects).
 Each Besiege mesh menu is then drawn again with the other menus' renderers switched off and
 its rectangle copied over (`RenderMenusApart`, `vr menusapart off`): menus overlap on a
 monitor (the block bar's popup over the level editor's window), and in VR that showed as
 pieces of one menu inside another's panel. The composite crops by the menu rectangles from
 the render, not the frame it paints in.
-Measured costs and the dead ends (texture-from-pixmap, shared upload context) are in
-[docs/MODDING-NOTES.md](docs/MODDING-NOTES.md); do not try them again without a new reason.
+Measured costs, and the dead ends of the window-capture days, are in
+[docs/MODDING-NOTES.md](docs/MODDING-NOTES.md).
 
-**Eyes are capped at the headset's recommended size.** Rendering and capturing more than
-the display uses was the largest single cost on the test machine.
+**The eyes are not in the window.** Each is its own texture at the headset's recommended
+size (times `eyeScale`), handed over by making it the render target before its render event
+(PROTOCOL.md). While they had to fit into the window beside the menus, a 4K window gave the
+G2 1131×917 eyes for 2332×2284 recommended, and the world looked pixelated. More than the
+recommended size is never rendered: rendering more than the display uses was the largest
+single cost on the test machine.
 
 **Scenes without a world are shown as a screen.** The title screen, its settings and the
 loading screens have no perspective camera to stand in (the title is all orthographic). There
 the mod switches to screen mode on its own: the eyes shrink to a black corner, and the whole
-game window, drawn every frame, is the one menu ("GameView") the helper floats in front of
+game window, drawn every frame, is the one menu ("GameView") the plugin floats in front of
 the player. The controller ray then drives the mouse on it as on any menu. The mod starts
 before the title screen (from `Input..cctor`, the first `InputManager.Awake`): `Boot` and the
 per-frame update catch everything and switch VR off rather than let a fault reach the game.
@@ -222,19 +232,55 @@ with each camera's culling mask, so the world pointer keeps the mask there (`kee
 remembers which held cameras were orthographic. Screen mode remains for scenes with no
 camera at all to stand in; `title3d false` brings it back for the title.
 
-**Controllers are drawn in the game.** The helper sends each grip pose, and the runtime's
-own controller model when it has one (XR_EXT_render_model; SteamVR); the mod draws it into
-the eyes only, never into the flat view or the physics. Monado's WMR controllers report no
-position: the helper gives them an arm model from the head.
+**Controllers are not drawn by default** (`drawControllers` in settings.txt). Drawn in the
+eyes, they were a game frame behind the hand, which on the headset looked laggy and helped
+nobody point. When on: the plugin sends each grip pose, and the runtime's own controller model
+when it has one and `runtime-models` is in `BESIEGEVR_OPTIONS` (XR_EXT_render_model; SteamVR);
+the mod draws it into the eyes only, never into the flat view or the physics. Monado's WMR controllers report no
+position: the plugin gives them an arm model from the head. The runtime's per-part visibility
+is followed only while it leaves some part showing (SteamVR reported all seven G2 parts hidden
+in the level editor, and every mesh hangs from a part); between frames where the model space
+is located, the model keeps its last offset from the grip rather than switching to the
+stand-in, which drew both, flickering.
 
-**Steam starts the helper; SteamVR decides VR.** The mod cannot start a process
-(`System.Diagnostics` is blacklisted), so the helper starts the game instead, as a Steam
-launch option in front of `%command%`, and exits with it. It enters VR only while
-`vrserver` runs: creating an OpenXR instance against SteamVR *starts* SteamVR, so the helper
-looks for the process first. Each headset session is a fresh backend and instance; when it
-ends the helper answers 503, the mod's link fails and it switches VR off by itself. A
-session the player ended from the dashboard is not reopened until SteamVR restarts.
-Without `--runtime`, a running SteamVR wins over the system's active runtime by hand too.
+**SteamVR decides VR.** The plugin enters VR only while `vrserver` runs: creating an OpenXR
+instance against SteamVR *starts* SteamVR, so it looks for the process first (/proc, which
+Steam's container shows). Each headset session is a fresh backend and instance; when it
+ends the link answers 503, the mod's link fails and it switches VR off by itself. A session
+the player ended from the dashboard is not reopened until SteamVR restarts.
+`BESIEGEVR_RUNTIME` (`monado`, `steamvr` or a manifest path) names a runtime instead, and
+then VR starts whenever it has a headset.
+
+**The title's logo and corner buttons have no background.** Their parent `HUD Cam` also holds
+`Quad Big`, the planets' additive glow, larger than the screen, drawn by `Title CAm` with the
+logo: each menu drawn apart hides every other child of its menu's parent (`strays`), not only
+of `HUD`. Then they are drawn over black and
+sent see-through by brightness (`SoftKey`, `,1` in `n`), and have no handles: they stay
+where arrange mode puts them. Alpha is the brightest channel
+times three, colour kept (layers are premultiplied), so text edges fade out rather than keep
+a dark fringe.
+
+**The button under the mouse rises in every Besiege mesh menu**, not only on the fanned bars:
+the level editor's window, options, the block mapper, the title's corners. The smallest menu
+under the mouse is searched for its buttons (`VrFanUi.FindMenuHover`, rescanned twice a
+second; a collider over a quarter of the menu is a click-catcher, not a button) and the one
+under the mouse becomes a raised part (`,1,Menu`), drawn alone with its menu's own root hidden
+round it. Their tips (anything named `Tooltip`) are no part of the menu's rectangle
+(`VrPanes.MeshRect`) and rise as tips of their own (`,3,Menu`), on the raised icon's plane: the
+level editor's list grew sideways whenever one showed.
+
+**Raised tips, and raised buttons of menus that are not fanned bars, stand on a dark rounded
+card** (`VrRig.DrawBacking`, nine pieces of a 64-pixel texture drawn before the raised part's
+render, which then skips clearing cameras): risen over their menu, the level editor's tips and
+icons were see-through wherever Besiege draws nothing behind them.
+
+**A stalled game shows a spinner and takes no input.** A level load blocks Besiege's frame whole.
+With no new eyes for 0.3 s (not `vr freeze`), or while the mod reports a load (`b=1`), the plugin shows a turning ring a metre ahead in
+VIEW space and passes the controllers `focused` false, so nothing is clicked into the frozen
+window to land on the next scene. Opening the level editor does not stall: Besiege loads it
+asynchronously for about 10 s with frames still coming, so the mod reports `b=1` while
+`Application.isLoadingLevel`, `BesiegeEntryPoint.loadingLevel` or `StartGameButton.isLoadingLevel`
+is set, and 1.5 s after (the scene's first frames still hitch).
 
 **Menus that are scene roots, behind full-screen backdrops.** The options window
 (`OptionsMenu`, a `MainOptionsMenu`) and the title's mod list (`Mod List`, `ModListUI`) are
@@ -260,17 +306,20 @@ latency and showed double images. It tries full again in each new scene. vsync a
 other controller and it docks there, shrunk, on top of the menus already docked to it
 (`stack`, laid out afresh every frame by `restack()`); carry it away and it is in space again
 at full size. `panes.txt`'s second field is 0 space, 1 view, then `2 + hand + 2 × stack`.
-Outside arrange mode every menu has handles, SteamVR-style: a thin bar below it (`@move:`,
-carry and dock) and a thin L round the bottom right corner (`@size:`, scale by distance from
-its centre). A carried menu stands square to the ray carrying it, facing back along it
+Outside arrange mode every menu has handles, SteamVR-style: a bar below it (`@move:`,
+carry and dock) and an L round the bottom right corner (`@size:`, scale by distance from
+its centre), 6 mm thick with round ends (each a capsule of one-row scissor clears), the L's
+two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), lighter
+while a ray is on one or a hand holds it (`ControllerResult::litHandle`; a pane is copied
+again when that changes). Each is hit 12 mm beyond what is drawn but never over the menu:
+the L is hit as its two arms. A carried menu stands square to the ray carrying it, facing back along it
 (`carryFacing`), so one held overhead faces down. Carried within reach of the other controller, a ghost (a half-ring for a fanned bar,
 a rounded rectangle otherwise; `placeGhost`, `ControllerResult::nearDocks`) shows where it would
 dock. Besiege's own window dragging (`UIDrag`, `DragWindow`, `DragableUI`...) is disabled while VR
-runs (`VrNoDrag`): a window dragged in the game left its crop. They are hit targets of the helper's own; a hand on one does not drive the mouse.
+runs (`VrNoDrag`): a window dragged in the game left its crop. They are hit targets of the plugin's own; a hand on one does not drive the mouse.
 Runtimes take 16 layers a frame (SteamVR, Monado), so handles are no layers of their own: the
-helper paints them into the menu's image, which is the menu plus see-through margins
-(`paintFramed`, `Backend::framesPanes`, Linux only; Windows still draws them as quads while
-pointed at). Fanned bars are measured by their buttons' click areas (`VrFanUi.FanRects`), not
+plugin paints them into the menu's image, which is the menu plus see-through margins
+(`paintFramed`, `Backend::framesPanes`). Fanned bars are measured by their buttons' click areas (`VrFanUi.FanRects`), not
 everything in them: a tip showing widened the bar and its frame jumped. The settings fold-out
 (`Settings`, a window of its own) is measured without its tips, which rise from it as tips of
 `Settings`: they made it jump as the pointer crossed its buttons. Tips are lifted towards the
@@ -287,7 +336,9 @@ a new scene clear it. Besiege's WASD moved along the game camera's view, pitch i
 the mod list and the block mapper (`BlockMapper`, measured alone, with its HUD child as root)
 open straight ahead (`inFront()`). In the window the fanned bars lie under them and their
 colliders, nearer the camera, took the windows' clicks: with the mouse on a window
-(`VrPanes.IsWindow`) the bars' colliders are sent away for that frame and nothing of them rises.
+(`VrPanes.IsWindow`) the bars' colliders are sent away for that frame and nothing of them rises:
+beyond their camera's far plane, straight back along its ray. Sent up out of the view, Besiege
+hid every button's icon, and the bars flickered to bare tiles as the pointer crossed a window.
 Each menu drawn apart gets a texture of its own: copied back into the shared picture, the
 mapper blanked half of the bars it overlaps.
 
@@ -296,7 +347,7 @@ reports each button of `TopBar` and `BottomBar` (`buttonMenus`) as a pane with a
 (`n=...,g,o`): every transform with an enabled collider and a Besiege button behaviour, nested
 ones too (blocks sit inside their category tab), measured by the collider (tooltips grew the drawn area),
 found by type name strings (the loader blacklists `Type.Name`), rescanned twice a second. The
-helper composes a group into one texture and shows it as one layer, a fan of upright buttons
+plugin composes a group into one texture and shows it as one layer, a fan of upright buttons
 on half-circles with a see-through background (cylinder layers looked like a bracelet; the
 code is kept, switched off), because runtimes cap layers per frame
 (`maxLayerCount`, logged; lowest-ranked layers are dropped past it). Group places live in
@@ -304,7 +355,7 @@ code is kept, switched off), because runtimes cap layers per frame
 
 **The toolbars are fanned in the game** (`VrFanUi`, on by default, `vr fan off`). Besiege's own
 `TopBar` and `BottomBar` buttons are moved and turned onto arcs every frame, on rounded tiles;
-the helper gets each bar as one ordinary menu and docks both to the left controller, the top
+the plugin gets each bar as one ordinary menu and docks both to the left controller, the top
 bar stacked above the block bar, so the button groups below are off while the fan is on. What the game places late
 (tooltips, drop-downs, the skin picker, the info panel) is moved only for drawing, some of it
 between `Camera.onPreRender` and `onPostRender`, with colliders left where it was drawn; never
@@ -322,5 +373,5 @@ menu work with no change to the mod. The bindings in `controllers.cpp` mirror
 
 ## Testing
 
-[docs/TESTING.md](docs/TESTING.md): `--no-xr` for the link and capture, Monado's
-simulated headset for the OpenXR half.
+[docs/TESTING.md](docs/TESTING.md): Monado's simulated headset, started through the launch
+script with `BESIEGEVR_RUNTIME`.

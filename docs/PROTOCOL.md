@@ -1,56 +1,50 @@
-# Mod ↔ helper protocol
+# Mod ↔ plugin protocol
 
-Two halves, because Besiege's mod loader refuses native code (P/Invoke,
-`System.Diagnostics`, `System.IO.File` are all blacklisted) and the Linux
-Unity 5.4 player has no OpenVR device:
+Both halves are in the game process:
 
-- **The mod** renders both eyes through the game's own cameras, into the game
-  window, and asks the helper for the head pose.
-- **The helper** is an ordinary OpenXR app. It serves the pose, captures the
-  window, and submits what it captured to the runtime.
+- **The mod** (`BesiegeVR.dll`) renders both eyes through the game's own cameras and packs
+  them, with each menu, into the game window (`VrLayout`, `VrAtlas`).
+- **The plugin** (`libbesiegevr.so`, `plugin/`) is the OpenXR side: it predicts the poses,
+  takes the finished frame on the render thread, and submits eyes and menus to the runtime.
 
-## Pose channel: HTTP on localhost
+They talk through four calls (`VrNative.cs`, `plugin.cpp`). The requests keep the paths and
+answers of the localhost HTTP endpoint this was while the plugin was a separate program
+(Besiege's mod loader refused native code); mod and plugin ship together now, so neither
+has to understand an older other half.
 
-`UnityWebRequest` is the one network API the blacklist leaves alone. The mod
-keeps exactly one request in flight and starts the next as soon as one
-finishes, so it polls at the game's frame rate.
+| Call | Who | What |
+| --- | --- | --- |
+| `bvr_request(target)`, `bvr_response(buf)` | main thread, once a frame | sends the layout, returns the pose (below) |
+| `bvr_eyes_drawn(poseId, w, h, eyeW, eyeH)` | compositor's `OnPostRender`, after drawing | queues the frame's pose id and the layout it was drawn with; returns a render event id |
+| `GL.IssuePluginEvent(bvr_render_event_func(), id)` | the same moment, three times | on the render thread: the drawn window, then each eye, is copied into a hand-off texture (below) |
+
+## Pose: `/frame`
 
 ```
-GET http://127.0.0.1:47811/frame?v=1&w=W&h=H&l=x,y,w,h&r=x,y,w,h&p=x,y,w,h&s=x,y,cell,bits
+/frame?v=3&w=W&h=H&l=x,y,w,h&r=x,y,w,h&p=x,y,w,h&m=x,y&n=...
 ```
 
 The query is the mod's current **layout**, in window pixels, top-left origin:
-`w`,`h` window size; `l`,`r` left and right eye; `p` the region holding the menu tiles
-(what the helper captures besides the eyes); `s` stamp origin, cell size and bit count
-(always 64).
+`w`,`h` window size; `l`,`r` left and right eye; `p` the region holding the menu tiles.
 
 Optional parameters, all about Besiege's menus:
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `m` | `x,y` | The window pixel the mod's picking cameras aim through; the helper parks the mouse there to point into the world. |
-| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window beside and below the eyes at up to full size — what to capture. Names are `[A-Za-z0-9_]`, stable across frames. (Protocol v1 sent only the first five; the tile was the same rectangle.) Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the helper lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. |
-| `f` | metres | Optional. How far away what the eyes mostly show is (title planets, table, orbit target). The helper places the eye images at that depth so they stay put as the head moves; without it, 50 m. |
+| `m` | `x,y` | The window pixel the mod's picking cameras aim through; the plugin parks the mouse there to point into the world. |
+| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally `,1`: see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe). |
+| `f` | metres | How far away what the eyes mostly show is (title planets, table, orbit target). With `eyes-at-focus` the plugin places the eye images at that depth; otherwise 50 m. |
+| `b` | `1` | The game is loading a scene (Besiege loads the level editor asynchronously, frames still coming): the plugin shows its spinner and passes the controllers no input, as for a stalled game. |
 | `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
 | `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
 | `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
 | `z` | `1` | Arrange mode: put every menu back in its default place. |
 
 `d`, `t` and `z` are events: each request carries only what happened since the one
-before, and the helper applies each exactly once. A request with no `n` means the mod
-found no menus; the helper then shows the whole panel as one.
+before, and the plugin applies each exactly once. A request with no `n` means the mod
+found no menus; the plugin then shows the whole panel as one.
 
-## Menus
-
-The helper gives each menu its own swapchain and quad layer, cropped from the panel
-capture. A view-pinned menu is submitted in `VIEW` space at a yaw, pitch and distance
-from the head; a space-pinned one in `LOCAL`. Space-pinned menus are drawn first, then
-view-pinned ones, then the cursor. Places are kept per menu name in
-`~/.config/besiege-vr/panes.txt` (`%APPDATA%\besiege-vr\panes.txt` on Windows). Each line: name, anchor
-(0 space, 1 view, `2 + hand + 2 × stack` docked to a controller, hand 0 left 1 right, stack 0
-nearest the hand), then the place and scale.
-
-Response `200`, `application/octet-stream`, 196 bytes, little-endian:
+Answer `200`, 204 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -62,16 +56,36 @@ Response `200`, `application/octet-stream`, 196 bytes, little-endian:
 | 20 | f32 | display refresh, Hz |
 | 24 | 44 bytes | left eye |
 | 68 | 44 bytes | right eye |
-
 | 112 | 28 bytes | aim pose, if flags bit 1: position (3 × f32), orientation (4 × f32) |
 | 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
-| 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces. Helpers from December 2026 send 204 bytes; the trailer follows at 204 (at 196 from older helpers) |
+| 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
+
+Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
+(4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
+signs). OpenXR's `LOCAL` space, right-handed; the mod mirrors Z for Unity.
+
+Flags bit 1 means a controller points into the world, not at a menu. The aim pose is in
+the same space, and predicted for the same moment, as the eyes. The mod then aims its
+picking cameras down that ray through the pixel it sent as `m`, and the plugin keeps
+the mouse on that pixel (see `VrPointer`).
+
+Flags bits 2 and 3: that hand's controller is tracked, and its grip pose (where the hand
+holds it, OpenXR's `input/grip/pose`) follows, in the same space and for the same moment
+as the eyes. The mod draws a controller there in the eyes (`VrHands`).
+
+The pose is predicted one display period beyond the headset's next frame
+(`latency-ms=` in `BESIEGEVR_OPTIONS` overrides), since that is roughly when the game's
+image of it reaches the headset.
+
+`503` until the plugin has a first pose, and again once the headset session ends. Three
+failures in a row and the mod stops rendering VR and restores the game's own view; it
+then asks once a second.
 
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 196 bytes:
+does, Monado does not), the answer continues after the 204 bytes:
 
 | Size | Field |
 | --- | --- |
@@ -83,74 +97,41 @@ does, Monado does not), the answer continues after the 196 bytes:
 | u32 | node count N |
 | N × 32 bytes | each moving part (button, stick, trigger): pose relative to its parent node, then u32 visible |
 
-The model itself is fetched once per version:
+The model itself is fetched once per version, `/model?hand=0|1`, answered with "BVRM"
+(u32), the version (u32), N (u32), N node names of 64 bytes each (the order of the
+trailer's nodes), the glTF binary's size (u32) and the glTF binary. 404 when the hand has
+no model. The mod draws it in place of its own simple controller (`VrHands`, `VrGltf`).
 
-```
-GET http://127.0.0.1:47811/model?hand=0|1
-```
+### `/debug/freeze`
 
-answered with "BVRM" (u32), the version (u32), N (u32), N node names of 64 bytes each (the
-order of the trailer's nodes), the glTF binary's size (u32) and the glTF binary. 404 when
-the hand has no model. The mod draws it in place of its own simple controller (`VrHands`,
-`VrGltf`).
+Toggles frozen eyes (`vr freeze` in the console): the plugin keeps submitting the last eyes
+with the pose they were rendered at. A runtime that reprojects keeps them fixed in the room
+as the head turns; one that does not, on the face.
 
-Flags bits 2 and 3: that hand's controller is tracked, and its grip pose (where the hand
-holds it, OpenXR's `input/grip/pose`) follows, in the same space and for the same moment
-as the eyes. The mod draws a controller there in the eyes (`VrHands`). Older helpers
-answer 112 or 140 bytes and older mods read only the first 140, so the two still work
-together in either direction.
+## Frame: the window and the eyes, handed over on the render thread
 
-Flags bit 1 means a controller points into the world, not at a menu. The aim pose is in
-the same space, and predicted for the same moment, as the eyes. The mod then aims its
-picking cameras down that ray through the pixel it sent as `m`, and the helper keeps
-the mouse on that pixel (see `VrPointer`). A 112-byte answer is an older helper with no
-pointer.
+The window holds only the menu tiles, packed over all of it. Each eye is a texture of its
+own, at the runtime's recommended size times `eyeScale` (the window does not limit it); `l`
+and `r` in the query give their size, side by side (`l=0,0,w,h&r=w,0,w,h`).
 
-Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
-(4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
-signs). OpenXR's `LOCAL` space, right-handed; the mod mirrors Z for Unity.
+The compositor draws the menus into the window's back buffer and then calls
+`bvr_eyes_drawn(poseId, windowW, windowH, eyeW, eyeH)` with **the pose id the eyes were
+rendered with** (not the latest one: they were rendered at the end of the previous frame).
+It returns an event id E, a multiple of 4: the mod issues E (the window), makes the left
+eye's texture Unity's render target and issues E+1, then the right eye's and E+2. On Unity's
+render thread the plugin copies whatever framebuffer is bound for drawing: the back buffer,
+flipped, into one of three hand-off textures, and each eye the same size (an antialiased
+framebuffer can only be resolved so), all in a GL context it shares with Unity's; after
+the right eye it fences them. No texture handles cross over: asking Unity for one waits on
+its render thread, and the handle changed while scenes loaded. Its own frame thread takes the newest, waits on the
+fence on the GPU, and submits the eyes as quad layers at that pose, so the runtime corrects
+for where the head has turned since. The menu tiles are copied on the GPU from the same
+texture, with every frame, and from there into one swapchain per menu
+(`backend_unity_gl.cpp`); raised parts go through a small shader that makes their black
+see-through. Whether a menu shows at all (Besiege keeps some active but invisible) comes
+from a 24 × 24 sample of each, read back a frame or two later: a menu not sampled yet, or
+all black, is not shown.
 
-The pose is predicted one display period beyond the headset's next frame
-(`--latency-ms` overrides), since that is roughly when the game's image of it
-reaches the headset.
-
-`503` until the helper has a first pose. Anything else, or no answer within a
-second, counts as a failure; three in a row and the mod stops rendering VR and
-restores the game's own view.
-
-## Frame channel: the window itself
-
-```
-+-----------+-----------+
-| left eye  | right eye |
-+-----------+-----------+
-| stamp               (64 cells × 8 px, one row)
-+---------------+
-| UI panel      |   game view + interface, nested into this viewport
-+---------------+
-```
-
-The helper reads the window over X11 (XShm), which XWayland also answers.
-Eyes are sized from the field of view's aspect and whatever fits beside the
-panel; `eyeScale` and `panelFraction` in the mod's settings trade between them.
-
-## The stamp: which pose a frame was rendered with
-
-64 black/white cells, least significant bit leftmost:
-
-| Bits | Value |
-| --- | --- |
-| 0–7 | `0xB2` start mark |
-| 8–39 | pose id |
-| 40–55 | check: `(id ^ (id >> 16) ^ 0x5A5A) & 0xFFFF` |
-| 56–63 | `0x4D` end mark |
-
-The helper keeps the last 512 poses it served. It reads the stamp from the
-**same** capture as the eyes, looks the id up, and submits the projection
-layer with *that* pose and field of view. The runtime then reprojects from
-the pose the image was rendered at to where the head is now, so the delay
-through game, capture and upload costs positional accuracy but not the
-rotational latency that makes people sick.
-
-A frame whose stamp has not changed since the last upload is not captured or
-uploaded again; the runtime keeps reprojecting the last one.
+The plugin keeps the last 512 poses it handed out and looks the id up; a frame whose id is
+unknown (too old) is dropped. A frame that is not new is not copied again; the runtime keeps
+reprojecting the last one.

@@ -127,7 +127,7 @@ namespace BesiegeVRLoader
             catch (Exception) { }
         }
 
-        /// <summary>Same folder as the helper's: %APPDATA%\besiege-vr, else $XDG_CONFIG_HOME or ~/.config.</summary>
+        /// <summary>Same folder as the plugin's: %APPDATA%\besiege-vr, else $XDG_CONFIG_HOME or ~/.config.</summary>
         static string ConfigDir()
         {
             string dir;

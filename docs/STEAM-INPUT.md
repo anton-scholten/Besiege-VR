@@ -21,7 +21,7 @@ driving belongs on the controller.
 
 | Control | Bind to | Why |
 | --- | --- | --- |
-| Left stick | `W` `A` `S` `D` | Move the camera (Besiege's defaults; the helper's own controllers walk instead) |
+| Left stick | `W` `A` `S` `D` | Move the camera (Besiege's defaults; the plugin's own controllers walk instead) |
 | Right stick | Mouse (joystick mouse) | Point at the floating panel |
 | Right trigger | Left mouse button | Place, pick, press buttons |
 | Right grip | Right mouse button (hold) | Orbit the camera |
@@ -45,4 +45,4 @@ off `WASD`, bind the stick to your keys instead.
 
 The panel is the game's normal view and interface, so the mouse works on it exactly as
 it does on a monitor: the joystick mouse moves the cursor over it, the trigger clicks.
-Pointing at it with a tracked controller instead is planned in the helper.
+Pointing at it with a tracked controller instead is planned in the plugin.

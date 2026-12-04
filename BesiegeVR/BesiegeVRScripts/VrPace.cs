@@ -9,7 +9,7 @@ namespace BesiegeVR
     /// Every game frame is a new pair of eyes. Faster than the headset is wasted GPU time the
     /// runtime's compositor needs (SteamVR on Linux with NVIDIA has no async reprojection, so a
     /// busy GPU drops headset frames); a little slower than the headset is worse, an uneven
-    /// cadence that judders, though the helper's reprojection hides most of that. So: the
+    /// cadence that judders, though the plugin's reprojection hides most of that. So: the
     /// headset's rate, or half of it -- every frame shown exactly twice -- when the game manages
     /// less than KeepUp of it. `auto` measures and decides, and tries the full rate again in
     /// each new scene. Measured: level editor 77 fps uncapped; halved to 45 it doubled the
@@ -18,7 +18,7 @@ namespace BesiegeVR
     public class VrPace
     {
         const float Window = 5f;         // seconds measured before deciding
-        // Share of the full rate that counts as keeping up. Low: the helper reprojects the eyes
+        // Share of the full rate that counts as keeping up. Low: the plugin reprojects the eyes
         // every headset frame, so an uneven 77 fps on 90 Hz is smoother, and half as late, as an
         // even 45. Halving is for a game that really cannot keep up.
         const float KeepUp = 0.6f;
@@ -35,7 +35,7 @@ namespace BesiegeVR
         public int Target { get; private set; }
         public bool Half { get { return half; } }
 
-        /// <param name="refreshHz">The headset's display rate, from the helper.</param>
+        /// <param name="refreshHz">The headset's display rate, from the plugin.</param>
         public void Update(float refreshHz)
         {
             string mode = VrSettings.FrameRate;

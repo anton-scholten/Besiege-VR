@@ -15,7 +15,7 @@ game's interface is reimplemented.
 
 ## How it fits what exists
 
-The mod finds things on the screen, the helper decides where they are in the room. That stays.
+The mod finds things on the screen, the plugin decides where they are in the room. That stays.
 
 - **Mod:** for chosen menus (`TopBar`, `BottomBar`, `Snap left`), report each **button** as its
   own rectangle instead of one rectangle for the menu. A button is a transform under the menu
@@ -23,12 +23,12 @@ The mod finds things on the screen, the helper decides where they are in the roo
   `BlockTabButton`, `BlockSubTabButton`). Name: its path (`TopBar/Mover/Translate Tool`), stable
   across frames. Each carries its **group** (the menu it came from) and its order in the group.
   Buttons are drawn apart (as menus are now) so their tiles are clean.
-- **Helper:** composes each group's buttons into **one texture** in its chosen arrangement and
+- **Plugin:** composes each group's buttons into **one texture** in its chosen arrangement and
   shows the group as **one layer**: a cylinder layer (`XR_KHR_composition_layer_cylinder`) for
   arcs, a quad for flat grids. One layer per group, not per button, because the runtime limits
   layers per frame (to be read from `XrSystemGraphicsProperties::maxLayerCount` first).
 - **Input:** the controller ray hits a group's cylinder or quad → which button, and where on it →
-  that button's pixel in the window → the helper moves the game's mouse there. The same path
+  that button's pixel in the window → the plugin moves the game's mouse there. The same path
   menus use today, so hover, tooltips, toggles and drag work unchanged.
 
 ## Arrangements
@@ -66,7 +66,7 @@ In arrange mode every group shows a grab bar on its top edge and a dot on each e
 ## Steps
 
 1. Mod: button discovery and per-button tiles for `TopBar` only; `vr dump` lists the buttons.
-2. Helper: group textures and one flat quad per group; ray → button → mouse. Check clicks,
+2. Plugin: group textures and one flat quad per group; ray → button → mouse. Check clicks,
    hover and tooltips match the flat game.
 3. Cylinder layers and the controller arc.
 4. Handles in arrange mode; saving.
@@ -104,5 +104,5 @@ In the headset the button under the pointer rises a little off its bar, and ever
 and tip (tool options, symmetry, toggles, info, settings, the skins panel, tooltips) a little
 more: `VrFanUi.FindRaised` names them after each interface render, `VrRig.RenderRaised` draws
 each alone over black into a picture of its own and leaves it out of its bar's picture, and the
-helper shows each as its own blended quad in front of the bar (`n`'s `,L,P`; the Linux capture
-makes black see-through, the Windows one does not yet).
+plugin shows each as its own blended quad in front of the bar (`n`'s `,L,P`; black is made
+see-through when the tile is cut out).

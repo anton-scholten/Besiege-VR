@@ -5,24 +5,16 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Where each part of the VR frame sits in the game window, which the helper captures.
-    /// Top-left origin, window pixels:
-    ///
-    ///   +-----------+-----------+-------+
-    ///   | left eye  | right eye |       |   FreeColumn: full height
-    ///   +-----------+-----------+       |
-    ///   | stamp                         |
-    ///   +-------------------------------+
-    ///   |                               |   FreeStrip: full width (overlaps the column)
-    ///   +-------------------------------+
-    ///
-    /// Menu tiles are packed into that free space by VrAtlas. The game's own interface
+    /// The eyes' size, and where the menus sit in the game window, which the plugin reads
+    /// back. The eyes are textures of their own, handed over apart (VrNative.EyesDrawn), at
+    /// the headset's recommended size whatever the window's; LeftEye and RightEye are their
+    /// sizes, side by side as the plugin names them. The whole window is free for the menu
+    /// tiles, which VrAtlas packs into it. The game's own interface
     /// still renders to the whole window underneath (legacy mouse events need that) and is
     /// painted over; the mouse works in its full-size coordinates.
     /// </summary>
     public class VrLayout
     {
-        public const int Cell = 8;
         public const int Gap = 4;
         public const int PointerSize = 128;
 
@@ -30,7 +22,6 @@ namespace BesiegeVR
         public int Height;
         public Rect LeftEye;
         public Rect RightEye;
-        public Rect Stamp;
         // The space the eyes leave, as two overlapping rectangles for VrAtlas: the full-height
         // column to their right and the full-width strip below them.
         public Rect FreeColumn;
@@ -48,10 +39,10 @@ namespace BesiegeVR
         {
             Width = width;
             Height = height;
-            int reserve = Mathf.RoundToInt(height * Mathf.Clamp(uiReserve, 0.1f, 0.6f));
-            int box = Mathf.Min(width / 2, height - reserve - Cell - Gap);
-            if (recommended > 0) box = Mathf.Min(box, recommended);
-            box = Mathf.Max(64, Mathf.RoundToInt(box * Mathf.Clamp(eyeScale, 0.25f, 1f)));
+            // Not limited by the window any more: when the eyes had to fit beside the menus in a
+            // 4K window, they came out at half the G2's resolution and the world looked pixelated.
+            int box = recommended > 0 ? recommended : 1440;
+            box = Mathf.Clamp(Mathf.RoundToInt(box * Mathf.Clamp(eyeScale, 0.25f, 1f)), 64, 4096);
 
             int ew = box;
             int eh = box;
@@ -60,10 +51,8 @@ namespace BesiegeVR
 
             LeftEye = new Rect(0, 0, ew, eh);
             RightEye = new Rect(ew, 0, ew, eh);
-            Stamp = new Rect(0, eh, VrStamp.Bits * Cell, Cell);
-            float below = eh + Cell + Gap;
-            FreeColumn = new Rect(2 * ew + Gap, 0, Mathf.Max(0, width - 2 * ew - Gap), height);
-            FreeStrip = new Rect(0, below, width, height - below);
+            FreeColumn = new Rect(0, 0, width, height);
+            FreeStrip = new Rect();
         }
 
         public void PlacePointer(List<VrPane> panes)
@@ -120,10 +109,8 @@ namespace BesiegeVR
             }
 
             StringBuilder sb = new StringBuilder(384);
-            sb.Append("/frame?v=2&w=").Append(Width).Append("&h=").Append(Height)
+            sb.Append("/frame?v=3&w=").Append(Width).Append("&h=").Append(Height)
               .Append("&l=").Append(R(LeftEye)).Append("&r=").Append(R(RightEye)).Append("&p=").Append(R(capture))
-              .Append("&s=").Append((int)Stamp.x).Append(',').Append((int)Stamp.y).Append(',')
-              .Append(Cell).Append(',').Append(VrStamp.Bits)
               .Append("&m=").Append((int)Pointer.center.x).Append(',').Append((int)Pointer.center.y);
             bool first = true;
             foreach (VrPane p in panes)
@@ -136,6 +123,7 @@ namespace BesiegeVR
                 bool keyed = p.Lift > 0 || p.SeeThrough;
                 if (p.Group.Length > 0 || keyed) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
                 if (keyed) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
+                if (keyed && p.SoftKey) sb.Append(",1");
             }
             return sb.ToString();
         }
@@ -149,55 +137,6 @@ namespace BesiegeVR
         static string R(Rect r)
         {
             return (int)r.x + "," + (int)r.y + "," + (int)r.width + "," + (int)r.height;
-        }
-    }
-
-    /// <summary>
-    /// A row of black/white cells telling the helper which pose a frame was rendered
-    /// with, so it submits that pose and the runtime's reprojection covers the lag.
-    /// 64 bits, least significant first: 0xB2 start, 32-bit pose id, 16-bit check, 0x4D end.
-    /// </summary>
-    public class VrStamp
-    {
-        public const int Bits = 64;
-
-        Texture2D texture;
-        readonly Color32[] pixels = new Color32[Bits];
-
-        public static uint Check(uint id)
-        {
-            return (id ^ (id >> 16) ^ 0x5A5Au) & 0xFFFFu;
-        }
-
-        public static ulong Encode(uint id)
-        {
-            return 0xB2UL | ((ulong)id << 8) | ((ulong)Check(id) << 40) | (0x4DUL << 56);
-        }
-
-        /// <summary>Draws into the active pixel matrix; call between GL.PushMatrix/PopMatrix.</summary>
-        public void Draw(Rect rect, uint id)
-        {
-            if (texture == null)
-            {
-                texture = new Texture2D(Bits, 1, TextureFormat.RGB24, false);
-                texture.filterMode = FilterMode.Point;
-                texture.wrapMode = TextureWrapMode.Clamp;
-            }
-            ulong code = Encode(id);
-            for (int i = 0; i < Bits; i++)
-            {
-                byte v = ((code >> i) & 1UL) != 0 ? (byte)255 : (byte)0;
-                pixels[i] = new Color32(v, v, v, 255);
-            }
-            texture.SetPixels32(pixels);
-            texture.Apply(false);
-            Graphics.DrawTexture(rect, texture);
-        }
-
-        public void Destroy()
-        {
-            if (texture != null) Object.Destroy(texture);
-            texture = null;
         }
     }
 }

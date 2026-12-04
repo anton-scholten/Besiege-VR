@@ -3,7 +3,7 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Draws the eyes and stamp into the window from the last camera to render.
+    /// Draws the eyes and menus into the window from the last camera to render.
     ///
     /// Drawing to the back buffer after WaitForEndOfFrame does nothing on Besiege's
     /// Linux OpenGL player; a camera's OnPostRender is where immediate-mode drawing

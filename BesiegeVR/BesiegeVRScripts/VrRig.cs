@@ -5,15 +5,15 @@ using UnityEngine;
 namespace BesiegeVR
 {
     /// <summary>
-    /// Owns the VR frame. Each frame: poll the helper for poses, render both eyes through the
+    /// Owns the VR frame. Each frame: ask the plugin for poses, render both eyes through the
     /// game's own camera stack, render the game's interface into a full-size texture, and have
-    /// the compositor paint the window with the eyes, the pose stamp and each menu packed into
-    /// the space left over (VrLayout, VrAtlas), for the helper to capture.
+    /// the compositor paint the window with the eyes and each menu packed into the space left
+    /// over (VrLayout, VrAtlas), then hand the frame to the plugin (VrNative).
     ///
     /// Eyes and interface render at end of frame, after the game has placed its cameras, by
     /// pointing each camera at a texture and calling Render; the cameras are put back at once,
-    /// so the game never sees the change. The compositor shows them during the next frame, the
-    /// eyes stamped with the pose they were rendered at.
+    /// so the game never sees the change. The compositor shows them during the next frame and
+    /// hands them over with the pose they were rendered at.
     ///
     /// The interface keeps rendering to the whole window as well, underneath: Unity sends
     /// legacy mouse events (Besiege's mesh menus) only through cameras rendering to the screen.
@@ -26,7 +26,6 @@ namespace BesiegeVR
         public bool Active { get { return active; } }
 
         VrPanel panel;
-        VrStamp stamp;
         VrLayout layout;
         VrArrange arrange;
         readonly VrPointer pointer = new VrPointer();
@@ -154,7 +153,6 @@ namespace BesiegeVR
             Instance = this;
             Link = new VrLink();
             panel = new VrPanel();
-            stamp = new VrStamp();
             layout = new VrLayout();
             arrange = new VrArrange();
             Camera.onPreCull += QuietPreCull;
@@ -203,7 +201,6 @@ namespace BesiegeVR
             arrange.SetActive(false);
             panel.Restore();
             ReleaseTextures();
-            stamp.Destroy();
             if (compositor != null) Destroy(compositor.gameObject);
             if (Instance == this) Instance = null;
         }
@@ -279,6 +276,8 @@ namespace BesiegeVR
             {
                 VrConsole.TryRegister();
                 VrNative.Tick();
+                TimeSceneLoads();
+                TestHooks();
                 Frame();
             }
             catch (System.Exception e)
@@ -286,6 +285,173 @@ namespace BesiegeVR
                 VrLog.Warn("frame failed, VR switched off: " + e);
                 VrSettings.Enabled = false;
                 if (active) SetActive(false);
+            }
+        }
+
+        // For testing without clicking (docs/TESTING.md): BESIEGEVR_LOAD_LEVEL loads a scene (its
+        // name or build index) 20 s after the start; BESIEGEVR_STATS_EVERY logs `vr stats` every
+        // so many seconds.
+        bool testStarted;
+        float traceUntil;
+        float nextUiClick;
+        readonly List<string> uiClicked = new List<string>();
+        string traced = "";
+        float traceStart = -1f;
+
+        // After a test click: every frame slower than 50 ms and every change of scene or loading flags.
+        void TraceLoading(float now)
+        {
+            if (traceStart < 0f) traceStart = now;
+            string state = Application.loadedLevelName + " isLoadingLevel=" + Application.isLoadingLevel
+                           + " entryLoading=" + BesiegeEntryPoint.loadingLevel + " startButton=" + StartGameButton.isLoadingLevel;
+            if (state != traced || Time.unscaledDeltaTime > 0.05f)
+                VrLog.Info("trace +" + (now - traceStart).ToString("F2") + " s: " + state + ", frame "
+                           + (Time.unscaledDeltaTime * 1000f).ToString("F0") + " ms");
+            traced = state;
+        }
+        bool dumped;
+        float statsEvery;
+        float nextStats;
+
+        bool wasLoading;
+        float lastLoadingAt = -1f;
+        float loadingSince;
+
+        bool Loading()
+        {
+            // Unity's own flag covers the asynchronous load itself; Besiege's title buttons fade out
+            // first and its entry point starts a server after (the level editor).
+            // Measured (level editor, flat): the button's flag for a frame, 1.2 s of fade with no flag
+            // at all, then 10 s of asynchronous load. Held 1.5 s past the last flag to bridge the fade.
+            bool flagged = Application.isLoadingLevel || BesiegeEntryPoint.loadingLevel || StartGameButton.isLoadingLevel;
+            if (flagged) lastLoadingAt = Time.realtimeSinceStartup;
+            bool now = flagged || (lastLoadingAt > 0f && Time.realtimeSinceStartup - lastLoadingAt < 1.5f);
+            if (now != wasLoading)
+            {
+                if (now) loadingSince = Time.realtimeSinceStartup;
+                else VrLog.Info("scene loading took " + (Time.realtimeSinceStartup - loadingSince).ToString("F2") + " s");
+                wasLoading = now;
+            }
+            return now;
+        }
+
+        // How long the frame that loaded a scene took: Application.LoadLevel blocks it whole.
+        string lastScene = "";
+        float lastUpdateAt;
+
+        void TimeSceneLoads()
+        {
+            float now = Time.realtimeSinceStartup;
+            string scene = Application.loadedLevelName;
+            if (scene != lastScene)
+            {
+                if (lastScene.Length > 0)
+                    VrLog.Info("scene " + scene + " loaded: that frame took " + (now - lastUpdateAt).ToString("F2") + " s");
+                lastScene = scene;
+            }
+            lastUpdateAt = now;
+        }
+
+        void TestHooks()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (!testStarted && now > 20f)
+            {
+                testStarted = true;
+                string level = System.Environment.GetEnvironmentVariable("BESIEGEVR_LOAD_LEVEL");
+                string island = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_ISLAND");
+                if (!string.IsNullOrEmpty(island))
+                {
+                    // As a click on a title island would: Besiege's own path to that scene.
+                    IslandController[] all = Resources.FindObjectsOfTypeAll<IslandController>();
+                    VrLog.Info("test: " + all.Length + " islands in " + Application.loadedLevelName);
+                    foreach (IslandController c in all)
+                        VrLog.Info("test: island " + c.name + " loads " + c.levelToLoad + (c.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                    foreach (IslandController c in all)
+                        if (c.levelToLoad == island && c.gameObject.activeInHierarchy)
+                        {
+                            VrLog.Info("test: clicking the island for " + island);
+                            c.onlyLoadOnHover = false;
+                            c.OnClickReleased();
+                            traceUntil = now + 40f;
+                        }
+                    if (island == "LevelEditor")
+                        foreach (StartLevelEditor e in Object.FindObjectsOfType<StartLevelEditor>())
+                        {
+                            VrLog.Info("test: opening the level editor (" + e.name + ")");
+                            e.LoadLevel();
+                            traceUntil = now + 40f;
+                            break;
+                        }
+                    foreach (StartGameButton b in Resources.FindObjectsOfTypeAll<StartGameButton>())
+                    {
+                        VrLog.Info("test: start button " + b.name + " loads " + b.levelToLoad + (b.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                        if (b.levelToLoad != island || !b.gameObject.activeInHierarchy || traceUntil > now) continue;
+                        VrLog.Info("test: clicking " + b.name);
+                        b.OnClickReleased();
+                        traceUntil = now + 40f;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(level))
+                {
+                    VrLog.Info("test: loading " + level);
+                    int index;
+                    if (int.TryParse(level, out index)) Application.LoadLevel(index);
+                    else Application.LoadLevel(level);
+                }
+                statsEvery = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_STATS_EVERY") ?? "", 0f);
+                nextStats = now + statsEvery;
+            }
+            // BESIEGEVR_DUMP_TREE: roots to list, ';'-separated ("cameras" for the cameras), at
+            // BESIEGEVR_DUMP_AT seconds (default 30).
+            if (!dumped && now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_AT") ?? "", 30f))
+            {
+                dumped = true;
+                string dump = System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_TREE");
+                if (!string.IsNullOrEmpty(dump))
+                    foreach (string root in dump.Split(';'))
+                    {
+                        if (root == "buttons")
+                    {
+                        foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
+                        {
+                            string path = b.name;
+                            for (Transform t = b.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            VrLog.Info("button " + path + (b.IsInteractable() ? "" : " (not interactable)"));
+                        }
+                        continue;
+                    }
+                    if (root == "cameras")
+                        {
+                            VrCommands.Dump();
+                            continue;
+                        }
+                        GameObject g = GameObject.Find(root);
+                        if (g != null) VrCommands.DumpTree(g.transform, "");
+                        else VrLog.Info("dump: no " + root);
+                    }
+            }
+            if (now < traceUntil) TraceLoading(now);
+            // BESIEGEVR_CLICK_UI: uGUI buttons to press, ';'-separated, each once when it shows.
+            if (now > 20f && now >= nextUiClick)
+            {
+                nextUiClick = now + 1f;
+                string clicks = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_UI") ?? "";
+                foreach (string name in clicks.Split(';'))
+                {
+                    if (name.Length == 0 || uiClicked.Contains(name)) continue;
+                    GameObject g = GameObject.Find(name);
+                    UnityEngine.UI.Button b = g != null ? g.GetComponent<UnityEngine.UI.Button>() : null;
+                    if (b == null || !b.IsInteractable()) continue;
+                    VrLog.Info("test: pressing " + name);
+                    uiClicked.Add(name);
+                    b.onClick.Invoke();
+                }
+            }
+            if (statsEvery > 0f && now >= nextStats)
+            {
+                nextStats = now + statsEvery;
+                LogStats();
             }
         }
 
@@ -319,8 +485,15 @@ namespace BesiegeVR
                 // The world pointer's pixel first: raised parts come and go with the pointer, and
                 // moving its pixel with them made the block ghost flicker.
                 else layout.PlacePointer(panes);
+                fanUi.ClearHoverMenus();
                 foreach (VrPane p in panes)
+                {
                     if (VrPanes.IsWindow(p.Name)) fanUi.Windows.Add(p.Rect);
+                    // Every other Besiege mesh menu (the level editor, options, the title's corners):
+                    // its button under the mouse rises too.
+                    if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name))
+                        fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
+                }
                 if (!screenMode) AddRaisedPanes();
                 LogPaneChange();
                 if (screenMode) layout.PlacePointer(panes);
@@ -359,7 +532,10 @@ namespace BesiegeVR
         /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
         string BuildQuery()
         {
-            return layout.Query(panes) + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
+            // b=1 while a scene loads: Besiege loads the level editor asynchronously, frames keep
+            // coming, and the plugin's own stall test never saw it. It shows its spinner for this too.
+            return layout.Query(panes) + "&u=" + uiSerial + (Loading() ? "&b=1" : "")
+                   + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + arrange.TakeQuery();
         }
 
@@ -388,7 +564,7 @@ namespace BesiegeVR
         {
             try
             {
-                // The helper takes menus about 30 times a second; drawing the whole
+                // The plugin takes the menus with every frame, but drawing the whole
                 // interface again at full size costs the GPU every time.
                 timer.Reset();
                 timer.Start();
@@ -482,7 +658,7 @@ namespace BesiegeVR
         }
 
         /// <summary>
-        /// How far, in real metres, what the eyes mostly show is: the helper places the eye
+        /// How far, in real metres, what the eyes mostly show is: the plugin places the eye
         /// images at that depth, so it stays put as the head moves between render and display.
         /// Title: its planets. Table: the table. Follow: what the game camera orbits.
         /// </summary>
@@ -614,7 +790,7 @@ namespace BesiegeVR
             LogStackChange();
 
             Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
-            hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
+            if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
             for (int e = 0; e < 2; e++)
             {
                 Rect r = e == 0 ? layout.LeftEye : layout.RightEye;
@@ -652,7 +828,6 @@ namespace BesiegeVR
                 foreach (Camera c in stack) names += " " + c.name + "(" + c.depth + ")";
                 VrLog.Info("first eyes: window " + Screen.width + "x" + Screen.height
                            + ", eyes " + (int)eyeRects[0].width + "x" + (int)eyeRects[0].height
-                           + ", stamp at " + (int)layout.Stamp.x + "," + (int)layout.Stamp.y
                            + ", cameras:" + names);
                 loggedFirstFrame = true;
             }
@@ -663,8 +838,13 @@ namespace BesiegeVR
         /// it -- not the eyes, not screen effects, not cameras painting a backdrop -- in depth
         /// order. With the game view shown, the world goes in as well.
         /// </summary>
+        // Counts the menus' drawings (sent as `u`): the plugin copies a menu again only when it
+        // was drawn again or moved.
+        uint uiSerial;
+
         void RenderUi()
         {
+            uiSerial++;
             // Where each menu is in the picture about to be rendered: the composite crops with
             // these, not with where the menus are by the time it paints (a frame or two later,
             // with uirate 2). Cropping by the newer rectangle showed pieces of neighbouring menus
@@ -719,7 +899,7 @@ namespace BesiegeVR
         readonly List<Renderer> raisedHidden = new List<Renderer>();
 
         // Last frame's raised parts, as panes of their own, after the menu they rise from: the
-        // helper draws each a little in front of it (docs/PROTOCOL.md, `n`).
+        // plugin draws each a little in front of it (docs/PROTOCOL.md, `n`).
         void AddRaisedPanes()
         {
             if (!VrSettings.FanUi) return;
@@ -745,6 +925,14 @@ namespace BesiegeVR
             }
         }
 
+        static bool IsFanMenu(string name)
+        {
+            if (!VrSettings.FanUi) return false;
+            foreach (string raw in VrSettings.FanMenus.Split(','))
+                if (raw.Trim() == name) return true;
+            return false;
+        }
+
         // What a raised part draws: its renderers, less those raised on their own.
         void Kept(VrFanUi.Raised r, HashSet<Renderer> into)
         {
@@ -765,7 +953,7 @@ namespace BesiegeVR
         /// <summary>
         /// Each raised part drawn alone over black (everything else of the interface switched
         /// off, put back at once: no game code runs) and its rectangle copied into a picture of
-        /// its own, which Composite paints into its tile. The helper makes the black see-through.
+        /// its own, which Composite paints into its tile. The plugin makes the black see-through.
         /// </summary>
         void RenderRaised()
         {
@@ -791,12 +979,18 @@ namespace BesiegeVR
                 raisedHidden.Clear();
                 HideAllBut(hud, raisedKeep);
                 HideAllBut(tips, raisedKeep);
+                // A button of a menu outside HUD (the title's, options): its own root, too.
+                foreach (Transform k in r.Keep)
+                    if (k != null && (hud == null || k.root != hud.transform)) HideAllBut(k.root.gameObject, raisedKeep);
                 RenderTexture was = RenderTexture.active;
                 RenderTexture.active = apartTexture;
                 GL.Clear(true, true, Color.black);
+                if (Backed(r)) DrawBacking(r);
                 RenderTexture.active = was;
                 foreach (Camera c in uiStack)
                 {
+                    // Cleared above; a clearing camera (the panel's own black) would wipe the backing.
+                    if (!Experiment("keepclear") && (c.clearFlags == CameraClearFlags.SolidColor || c.clearFlags == CameraClearFlags.Skybox)) continue;
                     c.targetTexture = apartTexture;
                     c.Render();
                     c.targetTexture = null;
@@ -812,6 +1006,79 @@ namespace BesiegeVR
                 Graphics.CopyTexture(apartTexture, 0, 0, x, apartTexture.height - top - h2, w, h2, own, 0, 0, 0, 0);
                 raisedDrawn.Add(r.Name);
             }
+        }
+
+        // A tip, and a raised button of a menu that is not a fanned bar (whose tiles are their
+        // own), get a dark rounded card behind them: raised over the rest of the menu, the level
+        // editor's tips and icons were see-through where Besiege draws nothing behind them.
+        bool Backed(VrFanUi.Raised r)
+        {
+            if (Experiment("nobacking")) return false;
+            return r.Kind == "tip" || (r.Kind == "hover" && !IsFanMenu(r.Parent));
+        }
+
+        static string experiments;
+
+        // BESIEGEVR_EXPERIMENT: switches for bisecting a regression without rebuilding.
+        public static bool Experiment(string name)
+        {
+            if (experiments == null) experiments = " " + (System.Environment.GetEnvironmentVariable("BESIEGEVR_EXPERIMENT") ?? "") + " ";
+            return experiments.Contains(" " + name + " ");
+        }
+
+        const int BackingCorner = 16;    // pixels of the window
+        const int BackingPad = 10;
+        Texture2D backing;
+
+        void DrawBacking(VrFanUi.Raised r)
+        {
+            // Where it was drawn this frame (VrFanUi measures tips between their placing and their
+            // drawing); measuring the renderers here instead found them where the game keeps them.
+            Rect box = r.Content;
+            if (box.width < 1f || box.height < 1f) return;
+            box = Rect.MinMaxRect(Mathf.Max(box.xMin - BackingPad, r.Rect.xMin + 1f), Mathf.Max(box.yMin - BackingPad, r.Rect.yMin + 1f),
+                                  Mathf.Min(box.xMax + BackingPad, r.Rect.xMax - 1f), Mathf.Min(box.yMax + BackingPad, r.Rect.yMax - 1f));
+            if (box.width < 2f * BackingCorner || box.height < 2f * BackingCorner) return;
+            if (backing == null) backing = MakeBacking();
+            GL.PushMatrix();
+            GL.LoadPixelMatrix(0f, apartTexture.width, 0f, apartTexture.height);
+            // Nine pieces: the corners at their own size, edges and middle stretched.
+            float c = BackingCorner;
+            float[] xs = { box.xMin, box.xMin + c, box.xMax - c, box.xMax };
+            float[] ys = { box.yMin, box.yMin + c, box.yMax - c, box.yMax };
+            float[] us = { 0f, 0.25f, 0.75f, 1f };
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                {
+                    Rect piece = Rect.MinMaxRect(xs[i], ys[j], xs[i + 1], ys[j + 1]);
+                    Rect source = Rect.MinMaxRect(us[i], 1f - us[j + 1], us[i + 1], 1f - us[j]);
+                    DrawOpaque(FromTop(piece), backing, source);
+                }
+            GL.PopMatrix();
+        }
+
+        // 64 x 64: the fan tiles' dark grey with a rounded corner of 16 in each quarter, black
+        // (see-through once keyed) outside it.
+        static Texture2D MakeBacking()
+        {
+            const int n = 64;
+            const float rad = 16f;
+            Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            t.wrapMode = TextureWrapMode.Clamp;
+            Color dark = new Color(0.07f, 0.07f, 0.08f, 1f);
+            Color[] px = new Color[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float fx = x + 0.5f, fy = y + 0.5f;
+                    float qx = Mathf.Max(Mathf.Max(rad - fx, fx - (n - rad)), 0f);
+                    float qy = Mathf.Max(Mathf.Max(rad - fy, fy - (n - rad)), 0f);
+                    bool inside = qx * qx + qy * qy <= rad * rad;
+                    px[y * n + x] = inside ? dark : Color.black;
+                }
+            t.SetPixels(px);
+            t.Apply();
+            return t;
         }
 
         RenderTexture OwnTexture(string name, int w, int h)
@@ -872,6 +1139,7 @@ namespace BesiegeVR
         /// Unity UI windows (no Root) keep the shared picture.
         /// </summary>
         readonly List<Renderer> strays = new List<Renderer>();
+        readonly List<Transform> strayParents = new List<Transform>();
 
         void RenderMenusApart()
         {
@@ -895,10 +1163,18 @@ namespace BesiegeVR
             EnsureApartTexture();
             // The HUD's other children, reported as no menu, are drawn in none: one of them left a
             // dark band along the bottom of the block bar's picture.
+            // So are the other children of any menu's parent: under the title's `HUD Cam` the planet
+            // glow (`Quad Big`, additive, larger than the screen) lay behind the logo and both
+            // corner menus, a haze the see-through key could not take out.
             strays.Clear();
+            strayParents.Clear();
             GameObject hud = GameObject.Find("HUD");
-            if (hud != null)
-                foreach (Transform child in hud.transform)
+            if (hud != null) strayParents.Add(hud.transform);
+            if (!Experiment("nostrays"))
+                foreach (Transform menu in apartMenus)
+                    if (menu != null && menu.parent != null && !strayParents.Contains(menu.parent)) strayParents.Add(menu.parent);
+            foreach (Transform parent in strayParents)
+                foreach (Transform child in parent)
                     if (!apartMenus.Contains(child))
                         foreach (Renderer r in child.GetComponentsInChildren<Renderer>(false))
                             if (r.enabled) strays.Add(r);
@@ -1011,8 +1287,6 @@ namespace BesiegeVR
             GL.PushMatrix();
             GL.LoadPixelMatrix();
             DrawOpaque(FromTop(new Rect(0f, 0f, Screen.width, Screen.height)), Texture2D.blackTexture, Whole);
-            DrawOpaque(FromTop(eyeRects[0]), eyeTextures[0], Whole);
-            DrawOpaque(FromTop(eyeRects[1]), eyeTextures[1], Whole);
             if (haveUi)
             {
                 foreach (VrPane p in panes)
@@ -1030,9 +1304,8 @@ namespace BesiegeVR
                     DrawOpaque(FromTop(p.Atlas), p.Root == null && uguiDrawn ? uguiTexture : uiTexture, TextureRect(drawn));
                 }
             }
-            stamp.Draw(FromTop(layout.Stamp), renderedPoseId);
             GL.PopMatrix();
-            VrNative.EyesDrawn(renderedPoseId);
+            VrNative.EyesDrawn(renderedPoseId, eyeTextures[0], eyeTextures[1]);
         }
 
         /// <summary>
@@ -1279,7 +1552,7 @@ namespace BesiegeVR
             if (titleCamera != null) VrCommands.DumpLayers((1 << 13) | (1 << 19));
         }
 
-        /// <summary>Screen mode's eyes: black, but stamped, so the helper keeps submitting frames.</summary>
+        /// <summary>Screen mode's eyes: black, but handed over, so the plugin keeps submitting frames.</summary>
         void ClearEyes()
         {
             for (int e = 0; e < 2; e++)

@@ -238,7 +238,12 @@ Each step leaves a working game:
    - Settings written with `System.IO`.
    - The helper unchanged.
    - Drop the C# 4 rules and the blacklist check.
-3. **Native plugin for the eyes.**
+3. **Native plugin for the eyes.** *Done on Linux (2026-12-03): `plugin/`, OpenGL only. The
+   frame is handed over by render event from the window's back buffer, not by texture
+   handles (the window layout stays until step 5), and the mod calls the link's paths
+   directly. SteamVR 88-90 headset fps, level editor and sandbox load (after
+   `GLIBC_TUNABLES`). Capture, the stamp, the sockets, `main.cpp`, game starting and the
+   Windows helper are deleted.*
    - `xr_core.cpp`, `controllers.cpp`, `render_models.cpp`, `group.h` and `xr_math.h`
      move into the plugin with a GL/D3D backend that takes texture handles.
    - Eyes and the current menu atlas are submitted from there.
@@ -256,7 +261,8 @@ Each step leaves a working game:
 6. **Fan in the game's layout.** Find the methods that place `TopBar` / `BottomBar`
    buttons and their popups, and place them on the arc there. Delete the move and undo,
    `UndoLifts`, and the collider hiding.
-7. **Install.**
+7. **Install.** *Linux started: `tools/package.sh` makes a tarball laid out as the game
+   folder, with the OpenXR loader and jsoncpp beside the plugin; no release yet.*
    - A GitHub release zip: UnityDoorstop (LGPL, redistributable) and its launch script,
      Mono.Cecil (MIT), our loader, `BesiegeVR.dll`, the native plugins and the OpenXR
      loader for both platforms.
@@ -264,5 +270,4 @@ Each step leaves a working game:
    - The README gives the one Linux launch option.
    - Uninstall deletes the folders it added.
 
-The docs follow each step. AGENTS.md's *Why there are two programs* and most of
-PROTOCOL.md go away at step 3, and the AGENTS.md rules each step deletes go with it.
+The docs follow each step; AGENTS.md and PROTOCOL.md describe the plugin since step 3.
