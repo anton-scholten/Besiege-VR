@@ -103,6 +103,7 @@ namespace BesiegeVR
             if (name == "Mod List") return 40f;
             if (name == "DestroyConfirm" || name == ClearLevel) return 40f;
             if (name == "LEVEL SETTINGS") return 48f;
+            if (name == FileBrowser) return 40f;
             return 0f;
         }
 
@@ -111,14 +112,30 @@ namespace BesiegeVR
         /// darkened behind them; the plugin's modalWindow() names the same.</summary>
         static bool IsModal(string name)
         {
-            return name == HomeMenu || name == "OptionsMenu" || name == "DestroyConfirm" || name == ClearLevel ||
-                   name == FileBrowser || IsAchievements(name);
+            return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" || name == ClearLevel ||
+                   name == FileBrowser || name == "LEVEL SETTINGS" || IsAchievements(name);
         }
 
         /// <summary>The level editor's "delete the level?" question (a HUD child).</summary>
         const string ClearLevel = "CLEAR LEVEL WARNING";
         /// <summary>Load and save, machines and levels: a HUD child made when it opens.</summary>
         const string FileBrowser = "FileBrowserView";
+
+        /// <summary>
+        /// Load and save (machines and levels) as tall as two rows of saves, whatever they hold:
+        /// Besiege's window ends at its last row of cards, so with one row it was short and its
+        /// background stopped at the cards, and each of the four came up a different size. Its
+        /// width is at least 0.9 of the screen, about the machine browser's (the level browser's
+        /// measured 0.87), about its own middle; two rows measured 0.55 of it. The space below
+        /// the cards is the translucent floor every menu gets.
+        /// </summary>
+        static Rect TwoRows(Rect r)
+        {
+            float w = Mathf.Min(Mathf.Max(r.width, Screen.width * 0.9f), Screen.width);
+            float x = Mathf.Clamp(r.center.x - w * 0.5f, 0f, Screen.width - w);
+            float h = Mathf.Max(r.height, w * 0.55f);
+            return new Rect(x, r.y, w, h);
+        }
         /// <summary>The achievements list (canvas_child): JournalCanvas_ on the title, Canvas_
         /// from a level's Home menu.</summary>
         static bool IsAchievements(string name)
@@ -162,12 +179,19 @@ namespace BesiegeVR
                     }
                     Rect r;
                     if (DuplicateTabs(child.name)) continue;
+                    // The level's progress is an arc under the fanned tools (VrTimeArcs); Besiege's
+                    // own bar, left active in the sandbox with nothing to show, floated as an empty
+                    // dark strip with handles.
+                    if (VrSettings.FanUi && child.name == "ProgressBar") continue;
                     if (child.name == HomeMenu) HideBack(child.Find("BG"));
                     if (IsModal(child.name)) ModalOpen = true;
                     if (VrSettings.FanUi && IsFanMenu(child.name) && VrFanUi.FanRects.TryGetValue(child.name, out r))
                         Add(child.name, r, clip, child);
                     else if (MeshRect(child, clip, out r))
+                    {
+                        if (child.name == FileBrowser) r = TwoRows(r);
                         Add(child.name, Pad(r, Margin(child.name)), clip, child);
+                    }
                 }
             }
 

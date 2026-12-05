@@ -760,7 +760,8 @@ struct UnityGlBackend::Impl {
             p.hidden = !inside;
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
-            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : p.keyed && p.lift == 3 ? 5 : p.keyed ? 1
+            // The time knob's dial (VRTimeKnob) is a dark disc on black: cut out, round, opaque.
+            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) || p.name == "VRTimeKnob" ? 5 : p.keyed ? 1
                                    : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }

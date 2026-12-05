@@ -1773,6 +1773,8 @@ namespace BesiegeVR
         readonly HashSet<Transform> liftedTips = new HashSet<Transform>();
         readonly List<Transform> liftUndo = new List<Transform>();
         readonly List<Vector3> liftUndoBy = new List<Vector3>();
+        readonly List<Transform> uprightUndo = new List<Transform>();
+        readonly List<Quaternion> uprightUndoRot = new List<Quaternion>();
 
         bool IsDrawn(Transform t)
         {
@@ -1787,6 +1789,10 @@ namespace BesiegeVR
                 if (liftUndo[i] != null) liftUndo[i].position += liftUndoBy[i];
             liftUndo.Clear();
             liftUndoBy.Clear();
+            for (int i = uprightUndo.Count - 1; i >= 0; i--)
+                if (uprightUndo[i] != null) uprightUndo[i].localRotation = uprightUndoRot[i];
+            uprightUndo.Clear();
+            uprightUndoRot.Clear();
         }
 
         /// <summary>
@@ -1820,6 +1826,12 @@ namespace BesiegeVR
                 Camera camera = r != null ? VrPanes.CameraFor(r.gameObject.layer) : null;
                 if (camera == null) continue;
                 Vector3 toward = camera.transform.forward * Lift;
+                // Upright, about its own pivot: a tip turns with its tile on the arc, and set-on-
+                // ground's and reset rotation's labels, risen on their own, read at a slant.
+                uprightUndo.Add(t);
+                uprightUndoRot.Add(t.localRotation);
+                Vector3 e = (Quaternion.Inverse(camera.transform.rotation) * t.rotation).eulerAngles;
+                t.rotation = camera.transform.rotation * Quaternion.Euler(e.x, e.y, 0f);
                 // A tip moved for drawing already (a drop-down's own) goes back with that move.
                 // Any other is put back by the same step in AfterDraw, whatever the game did to it
                 // meanwhile: put back only if untouched, a tip the game eases (set-on-ground's)

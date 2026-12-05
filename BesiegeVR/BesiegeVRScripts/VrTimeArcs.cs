@@ -23,7 +23,8 @@ namespace BesiegeVR
         const float Max = 2f;                 // the time scale at the arc's right end (200 %)
         const float Step = 0.25f;             // snapping points
         const float Snap = 0.04f;             // how near a snapping point catches
-        const float KnobDegreesPerUnit = 120f; // the wrist turned this far moves the scale by 100 %
+        const float LabelPixels = 48f;        // the fan's time scale text, tall
+        const float KnobDegreesPerUnit = 90f;  // the wrist turned this far moves the scale by 100 %: 180 degrees for all of it
         static readonly Color Red = new Color(0.86f, 0.16f, 0.27f, 1f);   // Besiege's red
         static readonly Color Fill = new Color(0.92f, 0.92f, 0.92f, 0.95f);
         static readonly Color Tick = new Color(1f, 1f, 1f, 0.35f);
@@ -148,14 +149,15 @@ namespace BesiegeVR
             wTime = tallest * 0.55f;
             wProgress = tallest * 0.35f;
             rTime = innerRow - tallest * 0.5f - 22f - wTime * 0.5f;
-            rProgress = rTime - wTime * 0.5f - 16f - wProgress * 0.5f;
+            // The time scale's value just under its arc, then the progress arc.
+            rProgress = rTime - wTime * 0.5f - LabelPixels - 18f - wProgress * 0.5f;
             // As long as the bar's longest row, so the arcs read as part of the fan.
             span = Mathf.Clamp(widest / Mathf.Max(1f, rTime) * Mathf.Rad2Deg, 40f, 110f);
             if (rProgress - wProgress < tallest) return;
             float half = span * 0.5f * Mathf.Deg2Rad;
             float outer = rTime + wTime * 0.5f;
             float lowEnds = centre.y - (rProgress - wProgress * 0.5f) * Mathf.Cos(half) + wProgress * 0.5f;
-            float lowText = centre.y - (rProgress - wProgress * 0.5f - 12f) + 56f;
+            float lowText = centre.y - (rTime - wTime * 0.5f - 6f) + LabelPixels + 8f;
             ScreenRect = Rect.MinMaxRect(centre.x - outer * Mathf.Sin(half) - wTime, centre.y - outer - 8f,
                                          centre.x + outer * Mathf.Sin(half) + wTime, Mathf.Max(lowEnds, lowText));
 
@@ -171,7 +173,7 @@ namespace BesiegeVR
             Pose(root.transform, camera, centre, depth + 0.3f);
             band.R.sharedMaterial = backing != null ? backing : Flat();
             over.R.sharedMaterial = Flat();
-            if (label == null) label = NewLabel(root.transform, menu, TextAnchor.UpperCenter, 34f);
+            if (label == null) label = NewLabel(root.transform, menu, TextAnchor.UpperCenter, LabelPixels);
 
             float scale = Scale();
             bool time = timeShown && scale >= 0f;
@@ -214,7 +216,7 @@ namespace BesiegeVR
             {
                 label.gameObject.SetActive(time);
                 label.text = time ? Percent(scale) : "";
-                label.transform.localPosition = new Vector3(0f, rProgress - wProgress * 0.5f - 12f, -0.15f / Mathf.Max(1e-6f, root.transform.lossyScale.z));
+                label.transform.localPosition = new Vector3(0f, rTime - wTime * 0.5f - 6f, -0.15f / Mathf.Max(1e-6f, root.transform.lossyScale.z));
             }
             placed = time;
             if (!logged)

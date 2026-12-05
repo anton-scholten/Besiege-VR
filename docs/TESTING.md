@@ -30,6 +30,15 @@ that way: `BESIEGEVR_CLICK_ISLAND=LevelSelect2 BESIEGEVR_AIM_AT=Surrounded`, the
 click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). Its opening title
 (`LevelTitle`) shows for about 3 s from 2 s after the click.
 
+`BESIEGEVR_TRACE_HOVER=1` logs every 2 s the block under the mouse (`AddPiece.HoveredBlock`),
+whether Besiege thinks the interface covers it (`hudOccluding`, `IsPointerOverGameObject`) and the
+mouse, and on the title what the eye is moved onto (`title view: focus …, shift …, push …`).
+`BESIEGEVR_TRACE_HOVER=buttons` adds where each tool button's collider is, in the game's pixels.
+The window shows the menus packed, not where the game has them, so click those (times the
+window's size over the game's, 1.5 for a 2560 × 1440 game in a 4K window), not what the window
+shows. A tool button, then a block, then `BESIEGEVR_AIM_AT` on that block logs Unity's mouse
+events hitting the move handles (`YZ@3D Hud Cam`).
+
 `BESIEGEVR_DUMP_TREE` lists objects under each `;`-separated name (`HUD Cam/TITLE BIT`, or
 `cameras` for every camera, `colliders` for every enabled collider with its bounds) at `BESIEGEVR_DUMP_AT` seconds (default 30), inactive ones marked
 `(off)`, each renderer with its layer, material, shader, text and place on screen. With

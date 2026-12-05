@@ -59,7 +59,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
 | | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
-| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower; a dial over the left hand shows the time scale, catching at every 25 % |
+| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial over the left hand shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
 | | Right stick click | Middle click: centre the camera on what you point at |
@@ -84,8 +84,9 @@ light outline shows where it will go), on the bottom right **corner** to make it
 smaller. The pause menu, options, the level editor and the block mapper open straight in front
 of you. Windows that only open one at a time (the title's options, mods and achievements, the
 Home menu, the options from the settings panel's `...`, the credits) have no handles: they open
-in front of you at one size, and the Home menu and options darken the world behind them and take
-the controllers until they close. Lists such as the mod list scroll by dragging in them. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
+in front of you at one size, and the Home menu, options, mods, achievements, level settings and
+loading and saving darken the world behind them and take the controllers until they close (on the
+title the planets move back behind them). Lists such as the mod list scroll by dragging in them. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
 handles. Arrange mode, where the game ignores clicks, does the same and more:
 
 | Keys | Controller | What it does |
@@ -136,9 +137,10 @@ your eyes, not the game camera, and drawn whole; `gizmoScale` in `settings.txt` 
 When the game opens a link (the Discord button, the mod's credit line), a small window says so:
 the page is in your browser on the desktop.
 
-**The title screen:** the right stick spins the planet. Point at a continent or planet and what
-it is stands under the Besiege logo. The expansions' two worlds stand near you on the left, as
-the sandboxes' statue does on the right; they and the multiverse's black hole are clicked
+**The title screen:** the right stick spins the planet, and the worlds round it turn with it;
+they also circle it slowly by themselves. Point at a continent or planet and what it is stands
+under the Besiege logo. The expansions' two worlds and the multiverse stand near you on the left,
+as the sandboxes' statue does on the right; they and the multiverse's black hole are clicked
 anywhere on what you see of them.
 
 **A world's islands** (click a continent on the title's planet) are seen level from above; turn

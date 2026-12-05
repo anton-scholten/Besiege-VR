@@ -63,11 +63,11 @@ inline bool fixedWindow(const std::string& name) {
     return name == "Mod_List" || name == "Title_OptionsMenu" || name == "OptionsMenu" ||
            name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
            name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice" ||
-           name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle";
+           name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS";
 }
 
 inline bool translucentMenu(const Pane& p) {
-    return !p.keyed && !p.softKey && p.lift == 0 && p.name != "GameView" && p.name != "Panel";
+    return !p.keyed && !p.softKey && p.lift == 0 && p.name != "GameView" && p.name != "Panel" && p.name != "VRTimeKnob";
 }
 
 // Where the mod put each part of the VR frame in its window; sent with every request.

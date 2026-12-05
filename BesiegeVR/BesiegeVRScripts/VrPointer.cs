@@ -60,7 +60,8 @@ namespace BesiegeVR
         /// <param name="keepMask">Leave the cameras' culling masks: needed where the game picks with
         /// Unity's own mouse events (OnMouseDown and friends, the title screen), which raycast with
         /// the camera's mask. The camera then draws a small view in its corner, which the compositor
-        /// paints over. Besiege's explicit picking in levels uses its own masks, so there it is 0.</param>
+        /// paints over. Besiege's explicit picking in levels uses its own masks, so there the main
+        /// camera's is 0; the cameras over it keep theirs (the handles are clicked by mouse events).</param>
         /// <param name="origins">Per camera, the ray mapped into that camera's view.</param>
         /// <remarks>With keepMask, every other camera drawing to the screen stops taking part in
         /// Unity's mouse events (eventMask 0) while the controller points into the world. They are
@@ -105,7 +106,12 @@ namespace BesiegeVR
                 {
                     h.Mask = c.cullingMask;   // the game changed it since
                 }
-                if (!keepMask) c.cullingMask = 0;
+                // The cameras over the main one keep their mask: the move, rotate and scale handles
+                // (TransformTool, a ClickBehaviour on layer 23, drawn by 3D Hud Cam) are clicked
+                // through Unity's own mouse events, which raycast with the camera's mask; at 0 no
+                // handle could be clicked. They draw little (the handles), so their corner costs
+                // nothing to speak of. The main camera's picking is Besiege's own raycasts.
+                if (!keepMask && c.CompareTag("MainCamera")) c.cullingMask = 0;
                 // The title screen's camera is orthographic, and ScreenPointToRay would then
                 // shoot straight down the camera's own axis: make it a perspective camera
                 // for picking. Clearing the flag resets the projection, so do it first.

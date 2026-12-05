@@ -792,16 +792,15 @@ struct XrHelper::Impl {
     // The islands' back arrow is a lone 81-pixel arrow, hard to find in the headset: three times
     // the size. Not saved, like `important`, so a player's own scale stays theirs.
     static constexpr float kBackArrowScale = 1.5f;
-    // The title's mod list: a long narrow window of small rows, larger than the other windows
-    // that take its scale, and standing higher (kModListRise), its top about the logo's.
-    static constexpr float kModListScale = 1.35f;
-    static constexpr float kModListRise = 0.12f;   // the islands' back arrow (81 px)
+    // The title's mod list: a long narrow window, standing higher than the other windows, its top
+    // about the logo's.
+    static constexpr float kModListRise = 0.12f;
     // An important window is made larger only as far as it stays within about 70 degrees across
     // (kImportantMaxWidth times its distance): the file browser is the whole screen wide, and twice
     // that ran out of the view on both sides. `widthPixels`: the menu's width in the window.
     static constexpr float kImportantMaxWidth = 1.4f;
     float sizeFactor(const std::string& name, const PaneState& s, float widthPixels) const {
-        float base = s.scale * s.fixedScale * (name == "Title_BackArrow" ? kBackArrowScale : name == "Mod_List" ? kModListScale : 1.0f);
+        float base = s.scale * s.fixedScale * (name == "Title_BackArrow" ? kBackArrowScale : 1.0f);
         float important = s.important;
         if (important > 1 && headValid && s.hand < 0 && !s.view && widthPixels > 0) {
             V3 d = sub(of(s.world.position), of(head.position));
@@ -814,7 +813,8 @@ struct XrHelper::Impl {
     static bool modalWindow(const std::string& name) {
         return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
-               name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List";
+               name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
+               name == "LEVEL_SETTINGS";
     }
 
     // A fixed window opening: on the title where the logo is but at head height, in a level
@@ -834,15 +834,11 @@ struct XrHelper::Impl {
             V3 d = sub(of(lp.position), h);
             float flat = std::sqrt(d.x * d.x + d.z * d.z);
             if (flat > 0.2f) {
+                // Under the logo, at the distance and size the same windows have in a level (the
+                // achievements from the Home menu): the mod moves the planets back while one is
+                // open (VrRig, titlePush), so they stand in front.
                 yaw = std::atan2(d.x, -d.z);
-                dist = flat;
                 pitch = 0;
-                // In front of the planets (the mod's focus depth is theirs), and as large to the
-                // eye as at the logo's distance, where the mod list's size was chosen.
-                if (shownFocus > 0.2f && 0.65f * shownFocus < flat) {
-                    dist = std::max(0.35f, 0.65f * shownFocus);
-                    shrink = dist / flat;
-                }
                 V3 n = rotate(lp.orientation, {0, 0, 1});
                 float nf = std::sqrt(n.x * n.x + n.z * n.z);
                 if (nf > 0.3f) {
@@ -1690,8 +1686,9 @@ struct XrHelper::Impl {
             if (knobDial(p.name)) {
                 if (!handValid[0]) continue;
                 V3 at = add(of(handPose[0].position), V3{0, 0.09f, 0});
+                V3 eye = of(head.position);
                 t.pose.position = xr(at);
-                t.pose.orientation = facing(at, of(head.position));
+                t.pose.orientation = facing(at, V3{eye.x, at.y, eye.z});   // upright, level: turned to the head only about the vertical
                 t.back = false;
                 t.noHit = true;
             }

@@ -54,6 +54,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
     VrGizmos.cs               move/rotate/scale handles sized from the headset's eye, not Camera.main
+    VrOutline.cs              the hovered block's or level object's outline drawn from each eye
     VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit,
                               expansions statue nearer, the star field round the player (VrStars),
                               hit boxes round the islands' levels
@@ -200,8 +201,20 @@ handler that was there before (Unity's).
 **World pointing aims the game's own picking.** Every world pick in Besiege is
 `ScreenPointToRay(mouse)`. `VrPointer` gives the eye cameras a small viewport at a pixel no
 menu covers, a view matrix down the controller ray (stood back by `nearClipPlane`, where
-Unity starts the ray) and culling mask 0; the plugin parks the mouse on that pixel. The
-override is released before the eyes render and re-applied after. `vr pick` proves it.
+Unity starts the ray) and, for the main camera only, culling mask 0; the plugin parks the
+mouse on that pixel. The override is released before the eyes render and re-applied after.
+`vr pick` proves it. The other cameras keep their masks: the move, turn and scale handles are
+`ClickBehaviour`s on `3D Hud Cam`'s layer, picked by Unity's mouse events, which raycast with
+each camera's mask; with every mask 0 no handle could be grabbed.
+
+**The hovered block's outline is drawn from each eye** (`VrOutline`). Besiege outlines the block
+or level object under the mouse with cakeslice's `OutlineEffect`: in LateUpdate a child camera of
+the main camera draws the outlined renderers into a buffer (leaving out any outside the main
+camera's mask, which the pointer has at 0 then), and the main camera's `OnRenderImage` traces its
+edges. Before the eyes, the effect's `LateUpdate` is run again with the masks back; for each eye
+its camera renders into a buffer of the eye's size with the eye's pose and projection, swapped in
+for the main camera's render and put back after. Without it the key mapper and the tuning tool
+showed no block under the pointer.
 
 **Menus render at full size, into a texture, and are packed.** The interface cameras keep
 the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
@@ -437,9 +450,13 @@ does nothing while the view's private `autoModeActive` is false (only while its 
 dragged), so that is set true first. Read back `TimeSlider.percentagey × 2`, not
 `delegateTimeScale`, which stays 1 while building. The time-scale arc takes the mouse (a MeshCollider
 over it keeps the click from the world); the left grip, pressed with the left ray on no menu, is a
-knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 120° for
-100 %. Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm over the left controller
-facing the head (`knobDial`), no handles, no clicks. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
+knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
+100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm
+over the left controller, upright and level, facing the head (`knobDial`), no handles, no clicks;
+opaque wherever not black (key 5) and kept out of the menu blur, which drew a blurred rectangle
+round it. The time-scale label is Besiege's font at 48 px just under the arc. Besiege's own
+progress bar (`HUD/ProgressBar`) is no menu while the fan is on: in the sandbox it floated as an
+empty strip. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
 the knob turning, for a test without controllers.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
@@ -456,18 +473,20 @@ achievements, the Home menu (`RETURN_TO_MENU`), the level's options, the credits
 question (`DestroyConfirm`), the link notice and a level's opening name and description
 (`LevelTitle`: at the horizon, not modal, hidden by its pixels when it fades) are `fixedWindow`s in the plugin: no handles,
 placed by `placeFixed` when first seen or after 30 frames unseen, at the mod list's scale. On the
-title they face the way the logo does, and stand at 0.65 of the scene's focus depth (no nearer
-than 0.35 m), shrunk to look as large as at the logo's distance (`fixedScale`), so they are in
-front of the planets; when the scene comes nearer (the expansions' worlds swing in, the mod's
-focus follows the nearest, `NearestWorldMetres`) they move in again. Elsewhere they stand
-straight ahead. The black-sample probe never hides them: the title's options window is mostly
+title they stand under the logo, facing the way it does, at the distance and size they have in a
+level (the achievements from a level's Home menu); while an important one is open the mod moves
+the title's eye 2.5 times further from the planets (`VrRig.titlePush`, eased over a fifth of a
+second), so the window stands in front of them. Elsewhere they stand straight ahead. The black-sample probe never hides them: the title's options window is mostly
 empty and measured as hidden.
 The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, the big options
-(title and level), the destroy question, the level editor's "delete the level?"
+(title and level), the title's mod list, the level editor's level settings (`LEVEL_SETTINGS`), the destroy question, the level editor's "delete the level?"
 (`CLEAR_LEVEL_WARNING`), loading and saving (`FileBrowserView`), the achievements (`JournalCanvas_`
 on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
 are shown twice as large (`important`, not saved), but never wider than 1.4 times their distance
-(about 70 degrees): the file browser is the whole screen wide and ran out of the view. One opened
+(about 70 degrees): the file browser is the whole screen wide and ran out of the view. The file
+browser (machines and levels, load and save) is measured at least 0.9 of the screen wide and 0.55
+of that high, two rows of saves (`VrPanes.TwoRows`), so all four open the same size with room
+round the cards; Besiege's ends at its last row. One opened
 over another (achievements from the Home menu) stands 0.15 m nearer. The file browser's tabs come
 again as a canvas across the top of the screen (`Tabs…Canvas…`); that copy is left out
 (`VrPanes.DuplicateTabs`), the browser shows its own. While one is open it is the only menu
@@ -493,6 +512,10 @@ internal-call overload `OpenURL(string, bool)`, which Mono binds to the same nat
 (by class and name: Unity registered no signature). `VrLinkNotice` polls the count and shows a
 uGUI window (pane `BesiegeVRLink_Notice`, modal) for 5 s or until OK. Test with a fake `xdg-open`
 first in `PATH`, or the browser opens on the desktop.
+
+**Tips on the fanned bars rise upright.** A tip turns with its tile on the arc; each is turned
+upright about its own pivot for the frame's draw and put back with its lift (`VrFanUi.UndoLifts`):
+set-on-ground's and reset rotation's labels read at a slant.
 
 **Tips Besiege puts off the screen are moved onto it for their own render.** The level editor's
 window is at the left edge and its tips open leftwards: "RESET ROTATION" started 120 px off
@@ -554,7 +577,13 @@ walks over the islands as in a level (`walked`, added to the title anchor and ev
 On the title the expansions (`Mover/MAIN/DLCS/SPACE DLC`, `WATER DLC`: spheres at their origin,
 the water world drawn metres off it) get a box round what they draw, and the multiverse's black
 hole a cube on the hole as large as the sandboxes' statue's collider (`TitleHitBoxes`). The
-expansions stand where the statue stands, mirrored to the left of the planet (`PlaceExpansions`). The black hole is three quads at different depths that
+expansions stand where the statue stands, mirrored to the left of the planet (`PlaceExpansions`),
+each a little off the column (`Placed.Scatter`, fixed), the whole group circling the planet 2° a
+second and turned with it when the player spins it: the planet is the non-kinematic
+`PlanetRotateMouse` under MAIN, found by that type (`MAIN/Planet collider` by name was null, and
+nothing turned). The title's eye moves sideways onto the world in view (`VrTitleFx.FocusPoint`: the
+nearest swung-in expansion or sandbox world, else the planet; `VrRig.titleShift`, eased), so it
+stands straight ahead under the logo. The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
 eyes' render it is turned to the head (`FaceHead`, +Z at it) and put back after (`UnfaceHead`).
 It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null.

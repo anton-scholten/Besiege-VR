@@ -407,6 +407,7 @@ namespace BesiegeVR
             public Vector3 Centre;         // its drawn middle, in its own space
             public float Slot;             // in gaps above the column's middle
             public bool Turn;              // turned with the planet here (not a child of it)
+            public Vector2 Scatter;        // off the column, in gaps: x to the side, y towards the eye
         }
         readonly List<Placed> placed = new List<Placed>();
         bool placedReady;
@@ -416,6 +417,8 @@ namespace BesiegeVR
         Quaternion statueHomeRot;
         Transform statueTurned;
         const float ColumnGap = 1.9f;      // title units between the column's middles
+        const float OrbitDegreesPerSecond = 2f;   // the column circles the planet, slowly
+        float orbit;                       // degrees it has circled
 
         /// <summary>
         /// On the left of the planet, where the sandboxes' statue stands mirrored, a column: the
@@ -433,8 +436,8 @@ namespace BesiegeVR
             Transform main = statue.parent;
             if (main == null) return;
             if (!placedReady && !SetUpColumn(main, statue)) return;
-            Quaternion turn = planet != null ? planet.localRotation * Quaternion.Inverse(planetRest) : Quaternion.identity;
-            Vector3 pivot = planet != null ? planet.localPosition : Vector3.zero;
+            Quaternion turn = planet != null ? InMain(main, planet) * Quaternion.Inverse(planetRest) : Quaternion.identity;
+            Vector3 pivot = planet != null ? main.InverseTransformPoint(planet.position) : Vector3.zero;
             Quaternion turnWorld = main.rotation * turn * Quaternion.Inverse(main.rotation);
 
             // The statue, where Nudge put it this frame, turned about the planet.
@@ -446,22 +449,46 @@ namespace BesiegeVR
 
             Vector3 right = main.InverseTransformDirection(title.transform.right);
             Vector3 up = main.InverseTransformDirection(title.transform.up).normalized;
+            Vector3 toward = -main.InverseTransformDirection(title.transform.forward).normalized;
             Vector3 middle = sc - 2f * Vector3.Project(sc, right);
+            orbit = Mathf.Repeat(orbit + OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+            // About the planet's own up as the title shows it, so the column keeps level.
+            Quaternion circle = Quaternion.AngleAxis(-orbit, up);
+            Quaternion circleWorld = main.rotation * circle * Quaternion.Inverse(main.rotation);
             foreach (Placed q in placed)
             {
                 if (q.T == null) continue;
                 q.T.localPosition = q.Home;
                 q.T.localRotation = q.HomeRot;
-                Vector3 at = middle + up * (q.Slot * ColumnGap);
-                Vector3 want = main.TransformPoint(pivot + turn * (at - pivot));
-                if (q.Turn) q.T.rotation = turnWorld * q.T.rotation;
+                Vector3 at = middle + (up * q.Slot + Vector3.Cross(up, toward).normalized * q.Scatter.x + toward * q.Scatter.y) * ColumnGap;
+                Vector3 want = main.TransformPoint(pivot + turn * (circle * (at - pivot)));
+                if (q.Turn) q.T.rotation = turnWorld * circleWorld * q.T.rotation;
+                else q.T.rotation = circleWorld * q.T.rotation;
                 q.T.position += want - q.T.TransformPoint(q.Centre);
             }
         }
 
+        /// <summary>What turns when the player turns the planet: the PlanetRotateMouse under MAIN
+        /// with a Rigidbody that is not kinematic (a drag or the right stick spins it).</summary>
+        static Transform FindPlanet(Transform main)
+        {
+            foreach (PlanetRotateMouse p in main.GetComponentsInChildren<PlanetRotateMouse>(true))
+            {
+                Rigidbody rb = p.GetComponent<Rigidbody>();
+                if (rb != null && !rb.isKinematic) return p.transform;
+            }
+            return null;
+        }
+
+        /// <summary>A rotation in MAIN's space, whatever lies between.</summary>
+        static Quaternion InMain(Transform main, Transform t)
+        {
+            return Quaternion.Inverse(main.rotation) * t.rotation;
+        }
+
         bool SetUpColumn(Transform main, Transform statue)
         {
-            Transform p = main.Find("Planet collider");
+            Transform p = FindPlanet(main);
             Transform space = main.Find("DLCS/SPACE DLC"), water = main.Find("DLCS/WATER DLC");
             Transform hole = FindBlackHole();
             if (space == null || water == null) return false;
@@ -471,7 +498,8 @@ namespace BesiegeVR
             statueHomeRot = statue.localRotation;
             statueTurned = statue;
             planet = p;
-            planetRest = p != null ? p.localRotation : Quaternion.identity;
+            planetRest = p != null ? InMain(main, p) : Quaternion.identity;
+            VrLog.Info("title: the column turns with " + (p != null ? p.name : "nothing"));
             placed.Clear();
             Add(space, 0f, true);
             Add(water, -1f, true);
@@ -507,6 +535,11 @@ namespace BesiegeVR
             q.Centre = t.InverseTransformPoint(b.center);
             q.Slot = slot;
             q.Turn = turn;
+            // A little off a straight column, the same way every time: they look placed by hand.
+            int k = placed.Count;
+            float[] side = { 0.35f, -0.3f, 0.45f, 0.45f };
+            float near = k == 1 ? 0.4f : k == 0 ? -0.25f : 0.1f;
+            q.Scatter = new Vector2(side[Mathf.Min(k, 3)], near);
             placed.Add(q);
             return q;
         }
@@ -603,6 +636,71 @@ namespace BesiegeVR
                 VrLog.Info("title: nearest world " + nearMetres.ToString("F2") + " m (" + worldRenderers.Length + " renderers)");
             }
             return nearMetres;
+        }
+
+        float nextFocus;
+        bool haveFocus;
+        Vector3 focusPoint;
+
+        /// <summary>
+        /// The middle of the world the title shows: an expansion's or the sandboxes' world when one
+        /// has swung in (the one nearest the eye, whole), else the main planet. False when neither is
+        /// in view. Looked up four times a second.
+        /// </summary>
+        public string FocusName = "";   // what FocusPoint found, for BESIEGEVR_TRACE_HOVER
+        public bool FocusPoint(Camera title, out Vector3 point)
+        {
+            point = focusPoint;
+            if (Time.unscaledTime < nextFocus) return haveFocus;
+            nextFocus = Time.unscaledTime + 0.25f;
+            haveFocus = false;
+            if (title == null) return false;
+            Vector3 eye = VrRig.TitleEye != Vector3.zero ? VrRig.TitleEye : title.transform.position;
+            Vector3 forward = title.transform.forward;
+            Transform worlds = nudged[2];
+            if (worlds != null && worlds.gameObject.activeInHierarchy)
+            {
+                if (worldRenderers == null) worldRenderers = worlds.GetComponentsInChildren<Renderer>(true);
+                Renderer nearest = null;
+                float best = float.MaxValue;
+                foreach (Renderer r in worldRenderers)
+                {
+                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    Vector3 to = r.bounds.center - eye;
+                    if (Vector3.Dot(to.normalized, forward) < 0.6f) continue;
+                    float d = r.bounds.SqrDistance(eye);
+                    if (d < best)
+                    {
+                        best = d;
+                        nearest = r;
+                    }
+                }
+                if (nearest != null)
+                {
+                    Transform top = nearest.transform;
+                    while (top.parent != null && top.parent != worlds) top = top.parent;
+                    Bounds b;
+                    if (DrawnBounds(top, out b))
+                    {
+                        focusPoint = b.center;
+                        FocusName = top.name;
+                        haveFocus = true;
+                    }
+                }
+            }
+            if (!haveFocus && planet != null)
+            {
+                Collider c = planet.GetComponent<Collider>();
+                Vector3 centre = c != null ? c.bounds.center : planet.position;
+                if (Vector3.Dot((centre - eye).normalized, forward) > 0.6f)
+                {
+                    focusPoint = centre;
+                    FocusName = planet.name;
+                    haveFocus = true;
+                }
+            }
+            point = focusPoint;
+            return haveFocus;
         }
 
         void AddCredit()

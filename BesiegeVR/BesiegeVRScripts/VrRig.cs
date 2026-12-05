@@ -32,6 +32,44 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrCloseButtons closeButtons = new VrCloseButtons();
+        // BESIEGEVR_TRACE_HOVER: every 2 s, the block Besiege has under the mouse, whether it
+        // thinks a menu covers the mouse (AddPiece.hudOccluding), and the mouse: for the hover
+        // highlight in build mode.
+        static readonly System.Reflection.FieldInfo hudOccluding = typeof(AddPiece).GetField("hudOccluding",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        string traceHover;
+        float nextHoverTrace;
+
+        void TraceHover()
+        {
+            if (traceHover == null) traceHover = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") ?? "";
+            if (traceHover.Length == 0 || Time.unscaledTime < nextHoverTrace) return;
+            nextHoverTrace = Time.unscaledTime + 2f;
+            AddPiece ap = Object.FindObjectOfType<AddPiece>();
+            if (ap == null) return;
+            BlockBehaviour b = ap.HoveredBlock;
+            VrLog.Info("hover: block " + (b != null ? b.name : "none") + ", hud occluding " + (hudOccluding != null ? hudOccluding.GetValue(ap) : "?")
+                       + ", over uGUI " + (UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+                       + ", mouse " + Input.mousePosition);
+            // BESIEGEVR_TRACE_HOVER=buttons: where each tool button's collider is on the screen, in
+            // the game's pixels (the window shows the packed menus, not where the game has them).
+            if (traceHover.Contains("buttons"))
+            {
+                GameObject top = GameObject.Find("HUD/TopBar");
+                if (top == null) return;
+                System.Text.StringBuilder sb = new System.Text.StringBuilder("tool buttons:");
+                foreach (Collider c in top.GetComponentsInChildren<Collider>())
+                {
+                    if (!c.enabled) continue;
+                    Camera cam = VrPanes.CameraFor(c.gameObject.layer);
+                    if (cam == null) continue;
+                    Vector3 p = cam.WorldToScreenPoint(c.bounds.center);
+                    sb.Append(" " + c.name + "@" + Mathf.RoundToInt(p.x) + "," + Mathf.RoundToInt(Screen.height - p.y));
+                }
+                VrLog.Info(sb.ToString());
+            }
+        }
+
         string testKnob;   // BESIEGEVR_TEST_KNOB: degrees a second the time knob turns, held, for a test
         readonly VrLinkNotice linkNotice = new VrLinkNotice();
         readonly VrFanUi fanUi = new VrFanUi();
@@ -605,6 +643,7 @@ namespace BesiegeVR
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
                 closeButtons.Update();
+                TraceHover();
                 if (testKnob == null) testKnob = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_KNOB") ?? "";
                 float knobAt;
                 if (testKnob.Length > 0 && float.TryParse(testKnob, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out knobAt))
@@ -865,6 +904,7 @@ namespace BesiegeVR
         }
 
         readonly VrGizmos gizmos = new VrGizmos();
+        readonly VrOutline outline = new VrOutline();
 
         void RenderEyes()
         {
@@ -949,12 +989,13 @@ namespace BesiegeVR
                 titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
             }
             if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
+            outline.BeginEyes();
             for (int e = 0; e < 2; e++)
             {
                 Rect r = e == 0 ? layout.LeftEye : layout.RightEye;
                 Vector3 local = unturn * (Link.EyePos[e] - originPosition);
                 Quaternion turn = unturn * Link.EyeRot[e];
-                RenderEye(EyeTexture(e, (int)r.width, (int)r.height), local, turn, Link.EyeTan[e]);
+                RenderEye(e, EyeTexture(e, (int)r.width, (int)r.height), local, turn, Link.EyeTan[e]);
                 eyeRects[e] = r;
             }
             hands.Hide();
@@ -1737,6 +1778,8 @@ namespace BesiegeVR
             float height = 2f * Mathf.Max(0.01f, c.orthographicSize);
             float size = planets ? VrSettings.TitleSize : VrSettings.MenuSize;
             float distance = planets ? VrSettings.TitleDistance : VrSettings.MenuDistance;
+            if (planets) StepTitleView();
+            if (planets && !Leveled(t)) distance *= titlePush;
             scale = height / Mathf.Max(0.1f, size);
             float back = distance * scale - titleDepth;   // negative: in front of the camera
             rotation = t.rotation;
@@ -1752,14 +1795,47 @@ namespace BesiegeVR
                 rotation = Quaternion.Euler(0f, t.eulerAngles.y + islandYaw, 0f);
                 position = target - turn * t.forward * (distance * scale) + Vector3.up * (VrSettings.TitleLower * scale);
             }
-            // The planets a little lower than straight ahead: the player looks down on them.
-            else if (planets) position += t.up * (VrSettings.TitleLower * scale);
+            // The planets a little lower than straight ahead: the player looks down on them; and
+            // the world in view (the planet, or an expansion's or the sandboxes' world swung in)
+            // straight ahead, under the logo: Besiege frames them off to one side.
+            else if (planets)
+            {
+                position += t.up * (VrSettings.TitleLower * scale);
+                position += t.right * titleShift;
+            }
             extraFar = Mathf.Max(0f, back);
             if (planets)
             {
                 TitleEye = position;
                 TitleScale = scale;
                 TitleFar = c.farClipPlane + extraFar;
+            }
+        }
+
+        // While an important window is open on the title (options, mods, achievements) the planets
+        // stand this many times further off, so the window is in front of them; eased over a
+        // fifth of a second. `titleShift`: title units the eye is moved right to stand before the
+        // world in view (VrTitleFx.FocusPoint), eased too.
+        const float TitlePushed = 2.5f;
+        float titlePush = 1f, titleShift;
+        int titleStepFrame = -1;
+        float nextTitleTrace;
+
+        void StepTitleView()
+        {
+            if (titleStepFrame == Time.frameCount) return;
+            titleStepFrame = Time.frameCount;
+            float dt = Mathf.Min(0.1f, Time.unscaledDeltaTime);
+            titlePush = Mathf.MoveTowards(titlePush, VrPanes.ModalOpen ? TitlePushed : 1f, dt * (TitlePushed - 1f) * 5f);
+            float want = 0f;
+            Vector3 focus = Vector3.zero;
+            if (titleCamera != null && titleFx.FocusPoint(titleCamera, out focus))
+                want = Vector3.Dot(focus - titleCamera.transform.position, titleCamera.transform.right);
+            titleShift = Mathf.Lerp(titleShift, want, 1f - Mathf.Exp(-dt * 4f));
+            if (traceHover != null && traceHover.Length > 0 && Time.unscaledTime >= nextTitleTrace)
+            {
+                nextTitleTrace = Time.unscaledTime + 2f;
+                VrLog.Info("title view: focus " + titleFx.FocusName + ", shift " + titleShift + " of " + want + ", push " + titlePush + ", focus off the eye's axis " + (titleCamera != null ? Vector3.Dot(focus - TitleEye, titleCamera.transform.right).ToString("F3") : "?"));
             }
         }
 
@@ -1991,7 +2067,7 @@ namespace BesiegeVR
             RenderTexture.active = before;
         }
 
-        void RenderEye(RenderTexture target, Vector3 local, Quaternion turn, float[] tan)
+        void RenderEye(int eye, RenderTexture target, Vector3 local, Quaternion turn, float[] tan)
         {
             savedPosition.Clear();
             savedRotation.Clear();
@@ -2034,7 +2110,10 @@ namespace BesiegeVR
                 // were cut away wherever a block stood in front of them.
                 CameraClearFlags clear = c.clearFlags;
                 if (c.name == "3D Hud Cam" && clear == CameraClearFlags.Nothing) c.clearFlags = CameraClearFlags.Depth;
+                // The hovered block's outline, from this eye (VrOutline).
+                outline.Before(c, eye, target);
                 c.Render();
+                outline.After();
                 c.clearFlags = clear;
                 if (ortho)
                 {
@@ -2077,6 +2156,7 @@ namespace BesiegeVR
 
         void ReleaseTextures()
         {
+            outline.Dispose();
             haveEyes = false;
             haveUi = false;
             for (int e = 0; e < 2; e++)
