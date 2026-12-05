@@ -55,13 +55,14 @@ struct Pane {
 // A whole menu shown translucent, as Besiege draws its menus over the game; not the game's whole
 // window (screen mode), nor a panel the mod did not split into menus.
 // Windows that open one at a time and close again (the title's mods, achievements and options;
-// the Home menu and the big options in a level): no handles, placed afresh in front of the
+// the Home menu, the big options, load and save, and "delete the level?" in a level): no handles, placed afresh in front of the
 // player each time they open, and never taken for empty by their pixels (sparse text on black
 // sampled as all black, and the title's options never showed).
 inline bool fixedWindow(const std::string& name) {
     return name == "Mod_List" || name == "Title_OptionsMenu" || name == "OptionsMenu" ||
-           name == "JournalCanvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
-           name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice";
+           name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
+           name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice" ||
+           name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle";
 }
 
 inline bool translucentMenu(const Pane& p) {

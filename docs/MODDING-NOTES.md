@@ -171,6 +171,23 @@ crashed: Unity 5.4's allocator only tracks five 4 GB address windows (Besiege-Mo
 `GLIBC_TUNABLES=glibc.malloc.mmap_max=0:glibc.malloc.arena_max=1`, so everything glibc hands out
 comes from the brk heap. Started without that script (plain `%command%`), the crash comes back.
 
+## SteamVR crashed twice: the game started it, with our environment
+
+December 2026, G2 on SteamVR 2.19.6. The game came up while SteamVR (started by hand) was
+running; its server vanished without a log line a second after the plugin's first instance
+connected (`xrCreateInstance` failed, -2), and SteamVR's client inside the game started a new
+`vrserver`, `vrmonitor`, `vrcompositor` and `vrwebhelper` as the game's children (their output is
+in `vr.log`). They inherited `run_besiegevr.sh`'s `LD_PRELOAD=libdoorstop.so`, `DOORSTOP_*` and
+`GLIBC_TUNABLES`. When that session ended (state 8), another server came up, found no headset
+(Oasis: `Failed to open MRUSBHost.dll`, the old one still held it) and quit at once; the plugin
+saw a `vrserver` and created an instance against it, and the client started yet another, which
+crashed as it quit (`/tmp/dumps/crash_*_2.dmp`, the game's variables in its environment). The
+first silent death is SteamVR's; the crashing servers were ours to start.
+
+The plugin now takes the launch script's variables out of the game's environment in
+`bvr_start` (`scrubLaunchEnvironment`), and trusts a `vrserver` only once the same pid has run
+5 s, and never the one its last session ran against.
+
 ## Menus late and jumping on hover: the readback, not the game
 
 Measured in the level editor on SteamVR (TITAN Xp, 4K window), the first plugin build still
@@ -274,3 +291,54 @@ darkening is drawn into the eyes by the mod instead.
 - **Test hooks used.** `BESIEGEVR_CLICK_UI="Buttons/Destroy"` opens the destroy question in the
   level editor; `BESIEGEVR_CLICK_ISLAND=LevelSelect` (or 2-4) opens a world's islands;
   `BESIEGEVR_DUMP_TREE` now prints each RectTransform's rect and anchors and each Graphic's alpha.
+
+## Second round of December 2026: what was measured
+
+- **Test launches need Steam's app id.** Started by hand through `run_besiegevr.sh` without
+  `SteamAppId=346010 SteamGameId=346010`, Besiege logged "Steam is not initialized" and the level
+  editor never came up (a NullReferenceException in `BesiegeEntryPoint.InvokeEntryPointHandler`).
+  Not the plugin's environment scrub: the same with `BESIEGEVR_KEEP_ENV`.
+- **Quads from behind.** Monado did not draw a quad layer seen from its back at all; the menu back
+  is a quad turned round, tested with `BESIEGEVR_TEST_BACKS` (the back image, unturned) because
+  the simulated head does not move.
+- **Island picking.** Aimed at a level's collider (`BESIEGEVR_AIM_AT`), the ray and Unity's mouse
+  events agreed (`Trial Rise`); the levels' Title_*_TT names are not their object names (Trial
+  Rise showed "Marksman's Pass"). Aimed at a figure on an island with no collider of its own, the
+  new hit box took the event (`300 Men`).
+- **The file browser is the whole screen wide** (3351 × 499 px on opening, its pages filled in
+  after). On the monitor during VR it looks small and top-left: that is the packed window, not
+  Besiege's layout. Twice its size ran out of the view; important windows are capped at 1.4 times
+  their distance across.
+- **The achievements from a level's Home menu** are `Canvas_Achievement_UI_List`; the Home menu's
+  book (`OpenAchievementsList`, `DisableObjOnClick`) closes the Home menu as it opens them.
+- **Level settings** are `LEVEL_SETTINGS`, a HUD child measured with a 48 px margin; their rule
+  rows are not raised on hover (the last rule rose with a highlight of the wrong size).
+- **Hooks used.** `BESIEGEVR_CLICK_UI="Open Button"` opens the file browser in the level editor,
+  `"+HUD/CLEAR LEVEL WARNING"` the delete question, `"+HUD/RETURN TO MENU;BOOK"` the achievements
+  from the Home menu, `"+HUD/LEVEL SETTINGS"` the level settings. `BESIEGEVR_AIM_AT` logs the
+  pointer pixel; the Monado window has to be moved off that pixel before parking the mouse on it.
+
+## Third round of December 2026
+
+- **The logo leaned.** Title_TITLE_BIT's saved orientation had a 7 degree yaw: it faced the head as
+  it was when first placed. Fixed windows and `Title_*` panes in space now face the LOCAL origin
+  (the recentre point) every frame.
+- **The right stick did nothing in a level in table mode.** `ComputeAnchor` keeps its own heading
+  there (`tableYaw`), so turning `MouseOrbit.x` showed nothing; the stick turns `tableYaw`.
+- **The expansions take the mouse on a sphere at their origin**, `Mover/MAIN/DLCS/SPACE DLC` and
+  `WATER DLC`; the water world is drawn metres off it. Each gets a trigger box round its meshes.
+  They come `titleExpansionsCloser` metres nearer (`Nudge` on `Mover/MAIN/DLCS`).
+- **The black hole** ("black hole 3", not found by `GameObject.Find`: found by its `LookAtCamera`)
+  is three quads at -0.17, -0.38 and -0.63 m that LookAtCamera turns to its own camera; from the
+  headset's side they were three planes. For the eyes' render it faces the head (+Z at it), put
+  back after. Its SphereCollider is much smaller than the swirl: a trigger box round the quads.
+- **Islands' boxes** take the island collider, everything drawn on it, and the top quarter of the
+  pillar (down to a quarter of the way from the island's bottom to the lowest mesh). Boxes of
+  neighbouring levels overlap where their bounds do; the nearer one wins.
+- **Lit handles read orange**: (0.80, 0.18, 0.13) at 0.95, written as bytes (sRGB off). Now
+  Besiege's red (0.86, 0.16, 0.27), opaque.
+- **LevelTitle** (a level's name and description as it opens) is a fixed window at the horizon,
+  straight ahead of the play space; not modal, and still hidden by the black-sample probe when it
+  fades.
+- **Render resolution** in the VR MOD tab is `eyeScale` as a percentage (30-100); eye textures are
+  remade at the new size the next frame. The fan toggle is gone; `fanUi` in settings.txt is ignored.

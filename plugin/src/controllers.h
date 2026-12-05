@@ -43,6 +43,7 @@ struct PaneTarget {
     bool unseen = false;          // hit only: drawn as part of something else (handles painted into their menu)
     int eyeOnly = 0;              // 1 left, 2 right: one eye's half of a stereo pair (a model preview)
     bool modal = false;           // a window that takes all input while open (the Home menu), or part of one
+    bool back = false;            // seen from behind: turned round to face the head (see xr_core, seenFromBehind)
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`

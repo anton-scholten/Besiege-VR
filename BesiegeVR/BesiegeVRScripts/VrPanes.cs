@@ -101,7 +101,8 @@ namespace BesiegeVR
             if (name == HomeMenu) return HomeMargin;
             if (name == "OptionsMenu") return 96f;
             if (name == "Mod List") return 40f;
-            if (name == "DestroyConfirm") return 40f;
+            if (name == "DestroyConfirm" || name == ClearLevel) return 40f;
+            if (name == "LEVEL SETTINGS") return 48f;
             return 0f;
         }
 
@@ -110,7 +111,25 @@ namespace BesiegeVR
         /// darkened behind them; the plugin's modalWindow() names the same.</summary>
         static bool IsModal(string name)
         {
-            return name == HomeMenu || name == "OptionsMenu" || name == "DestroyConfirm";
+            return name == HomeMenu || name == "OptionsMenu" || name == "DestroyConfirm" || name == ClearLevel ||
+                   name == FileBrowser || IsAchievements(name);
+        }
+
+        /// <summary>The level editor's "delete the level?" question (a HUD child).</summary>
+        const string ClearLevel = "CLEAR LEVEL WARNING";
+        /// <summary>Load and save, machines and levels: a HUD child made when it opens.</summary>
+        const string FileBrowser = "FileBrowserView";
+        /// <summary>The achievements list (canvas_child): JournalCanvas_ on the title, Canvas_
+        /// from a level's Home menu.</summary>
+        static bool IsAchievements(string name)
+        {
+            return name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List";
+        }
+        /// <summary>The file browser's tabs again, large, as a canvas of their own across the top
+        /// of the screen; the browser shows the same tabs in its own corner.</summary>
+        static bool DuplicateTabs(string name)
+        {
+            return name.StartsWith("Tabs") && name.Contains("Canvas");
         }
 
         static Rect Pad(Rect r, float m)
@@ -142,6 +161,7 @@ namespace BesiegeVR
                         continue;
                     }
                     Rect r;
+                    if (DuplicateTabs(child.name)) continue;
                     if (child.name == HomeMenu) HideBack(child.Find("BG"));
                     if (IsModal(child.name)) ModalOpen = true;
                     if (VrSettings.FanUi && IsFanMenu(child.name) && VrFanUi.FanRects.TryGetValue(child.name, out r))
@@ -158,6 +178,25 @@ namespace BesiegeVR
                 {
                     foreach (Transform child in title.transform)
                     {
+                        if (child.name == "TOOLTIPS" && child.gameObject.activeInHierarchy)
+                        {
+                            // What an island or planet under the pointer is ("IPSILON TOOLTIP":
+                            // its name, conquered or locked). Besiege shows it beside the planet;
+                            // as Title_<name>_TT the plugin stands it under the logo, as the
+                            // islands' level tips (placeByLogo). Shown ones have their renderers on.
+                            foreach (Transform tip in child)
+                            {
+                                Rect tr;
+                                if (!tip.gameObject.activeInHierarchy || !MeshRect(tip, clip, out tr)) continue;
+                                VrPane tp = Add("Title_" + tip.name + "_TT", Pad(tr, 8f), clip, tip);
+                                if (tp != null)
+                                {
+                                    tp.SeeThrough = true;
+                                    tp.SoftKey = true;
+                                }
+                            }
+                            continue;
+                        }
                         if (System.Array.IndexOf(TitleHudSkip, child.name) >= 0) continue;
                         Rect r;
                         if (!child.gameObject.activeInHierarchy || !MeshRect(child, clip, out r)) continue;
@@ -228,8 +267,10 @@ namespace BesiegeVR
                 foreach (Transform child in canvas.transform)
                 {
                     Rect r;
-                    if (child.gameObject.activeInHierarchy && UiRect(canvas, child, clip, out r))
-                        Add(canvas.name + "_" + child.name, r, clip);
+                    string name = canvas.name + "_" + child.name;
+                    if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out r)) continue;
+                    Add(name, r, clip);
+                    if (IsModal(name)) ModalOpen = true;
                 }
             }
             return panes;
@@ -338,9 +379,11 @@ namespace BesiegeVR
         {
             // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
             return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" ||
+                   name == ClearLevel || name == "CLEAR_LEVEL_WARNING" || name == FileBrowser ||
+                   name == "LEVEL SETTINGS" || name == "LEVEL_SETTINGS" ||
                    name == VrLinkNotice.Pane ||
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
-                   name == "JournalCanvas_Achievement_UI_List";   // the title's achievements
+                   IsAchievements(name);   // the achievements, from the title or the Home menu
         }
 
         static bool IsFanMenu(string name)

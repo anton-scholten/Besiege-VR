@@ -49,7 +49,10 @@ namespace BesiegeVR
             }
             KeepTextCam(title, ortho);
             MoveOrbit(title);
-            stars.Update(title);
+            // A world's islands (LevelSelect*) keep their own sky: the star field round the player
+            // floated over their sea.
+            bool islands = VrRig.Leveled(title.transform);
+            stars.Update(islands ? null : title);
             if (Time.unscaledTime < nextScan) return;
             nextScan = Time.unscaledTime + ScanInterval;
             StandInTexts(title);
@@ -59,15 +62,185 @@ namespace BesiegeVR
             foreach (SoundRipple r in Object.FindObjectsOfType<SoundRipple>())
                 Hide(r.GetComponent<Renderer>());
             if (Time.unscaledTime >= nextBackdropScan) HideBackdrop();
+            if (islands) LevelHitBoxes();
+            else TitleHitBoxes();
         }
+
+        // --- the title's expansions and multiverse, pickable where they are drawn ---
+
+        static readonly string[] boxedTitle = { "Mover/MAIN/DLCS/SPACE DLC", "Mover/MAIN/DLCS/WATER DLC", "black hole" };
+
+        /// <summary>
+        /// The two expansions (Mover/MAIN/DLCS: SPACE DLC, WATER DLC) take the mouse on a sphere
+        /// at their origin, but the water planet is drawn metres off it, and the multiverse's black
+        /// hole is a sphere much smaller than its swirl. Each gets a trigger box round what it
+        /// draws (BoxAround), a child of its Rigidbody, so Unity's mouse events still reach it.
+        /// </summary>
+        void TitleHitBoxes()
+        {
+            foreach (string path in boxedTitle)
+            {
+                GameObject g = path == "black hole" ? null : GameObject.Find(path);
+                if (path == "black hole")
+                {
+                    Transform bh = FindBlackHole();
+                    if (bh != null) g = bh.gameObject;
+                }
+                if (g == null || boxedRoots.Contains(g.transform)) continue;
+                boxedRoots.Add(g.transform);
+                GameObject box = BoxAround(g.transform, null);
+                if (box != null) VrLog.Info("title: hit box round " + path + " " + box.GetComponent<BoxCollider>().bounds);
+            }
+        }
+        readonly List<Transform> boxedRoots = new List<Transform>();
+
+        /// <summary>A trigger box round a hierarchy's drawn meshes (not its sky glows, icons or
+        /// padlocks), parented to it. `below`: leave out renderers under this height.</summary>
+        GameObject BoxAround(Transform root, Bounds? start)
+        {
+            bool any = start.HasValue;
+            Bounds b = any ? start.Value : new Bounds();
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>())
+            {
+                if (!(r is MeshRenderer) || !r.enabled) continue;
+                string n = r.gameObject.name;
+                if (n.StartsWith("Bg GlowPlanet") || n.StartsWith("NotidIcon") || n.StartsWith("padlock") || n.StartsWith("BesiegeVR")) continue;
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            if (!any) return null;
+            GameObject box = new GameObject("BesiegeVR_HitBox");
+            box.layer = root.gameObject.layer;
+            box.transform.SetParent(root, false);
+            box.transform.position = b.center;
+            box.transform.rotation = Quaternion.identity;
+            Vector3 ls = box.transform.lossyScale;
+            BoxCollider bc = box.AddComponent<BoxCollider>();
+            bc.isTrigger = true;
+            bc.size = new Vector3(b.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), b.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
+                                  b.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+            hitBoxes.Add(box);
+            return box;
+        }
+
+        // --- the black hole, a few quads one behind the other, turned to the headset ---
+
+        Transform blackHole;
+        Quaternion blackHoleKept;
+        bool blackHoleTurned;
+
+        /// <summary>
+        /// The multiverse's black hole is quads at different depths that LookAtCamera keeps facing
+        /// its camera; from the headset's side they came apart into three layers. For the eyes'
+        /// render it faces the head instead (+Z at it, as LookAt does), and is put back after.
+        /// </summary>
+        /// <summary>"black hole 3" by name was not found (GameObject.Find gave null): the
+        /// LookAtCamera whose object is named "black hole...".</summary>
+        static Transform FindBlackHole()
+        {
+            foreach (LookAtCamera l in Object.FindObjectsOfType<LookAtCamera>())
+                if (l.gameObject.name.StartsWith("black hole")) return l.transform;
+            return null;
+        }
+
+        public void FaceHead(Camera title, Vector3 head)
+        {
+            if (title == null) return;
+            if (blackHole == null)
+            {
+                blackHole = FindBlackHole();
+                if (blackHole == null) return;
+            }
+            Vector3 toHead = head - blackHole.position;
+            if (toHead.sqrMagnitude < 1e-6f) return;
+            blackHoleKept = blackHole.rotation;
+            blackHoleTurned = true;
+            // LookAtCamera points +Z at its own camera (Camera.main at its Start, not always the
+            // title camera): the same here, at the head.
+            blackHole.rotation = Quaternion.LookRotation(toHead, title.transform.up);
+        }
+
+        public void UnfaceHead()
+        {
+            if (!blackHoleTurned) return;
+            blackHoleTurned = false;
+            if (blackHole != null) blackHole.rotation = blackHoleKept;
+        }
+
+        // --- the islands' levels, pickable by what stands on them ---
+
+        readonly List<GameObject> hitBoxes = new List<GameObject>();
+        readonly List<LoadALevel> boxed = new List<LoadALevel>();
+
+        /// <summary>
+        /// A level on a world's islands takes the mouse only on its island's flat top (the
+        /// "Green" MeshCollider under its Rigidbody); the castle, flags and figures on it have
+        /// none. Besiege looks down on them, so the top is under everything drawn. From the
+        /// headset's level view, rays through the buildings passed over that top and picked the
+        /// island behind. Each level gets a trigger box round its island's top, the upper quarter
+        /// of its rock pillar and what stands on it, a child
+        /// of its Rigidbody, so Unity's mouse events go to the level as before. Removed with the rest.
+        /// </summary>
+        void LevelHitBoxes()
+        {
+            foreach (LoadALevel level in Object.FindObjectsOfType<LoadALevel>())
+            {
+                if (boxed.Contains(level)) continue;
+                boxed.Add(level);
+                Rigidbody body = level.GetComponent<Rigidbody>();
+                if (body == null) continue;
+                Collider top = null;
+                foreach (Collider c in level.GetComponentsInChildren<Collider>())
+                    if (!c.isTrigger && (top == null || c.bounds.size.sqrMagnitude > top.bounds.size.sqrMagnitude)) top = c;
+                if (top == null) continue;
+                // The island's top, the upper quarter of the rock pillar it stands on (as wide as
+                // the pillar), and everything on it.
+                Bounds island = top.bounds;
+                Bounds b = island;
+                float lowest = island.min.y;
+                foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
+                    if ((r is MeshRenderer || r is SkinnedMeshRenderer) && r.enabled) lowest = Mathf.Min(lowest, r.bounds.min.y);
+                float bottom = island.min.y - 0.25f * (island.min.y - lowest);
+                foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
+                {
+                    if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer) || !r.enabled) continue;
+                    Bounds rb = r.bounds;
+                    if (rb.max.y < bottom) continue;
+                    // Cut at the pillar's upper quarter: the rock below is not the level's.
+                    float y0 = Mathf.Max(rb.min.y, bottom);
+                    b.Encapsulate(new Vector3(rb.min.x, y0, rb.min.z));
+                    b.Encapsulate(new Vector3(rb.max.x, rb.max.y, rb.max.z));
+                }
+                GameObject box = new GameObject("BesiegeVR_LevelHitBox");
+                box.layer = top.gameObject.layer;
+                box.transform.SetParent(level.transform, false);
+                box.transform.position = b.center;
+                box.transform.rotation = Quaternion.identity;
+                Vector3 ls = box.transform.lossyScale;
+                BoxCollider bc = box.AddComponent<BoxCollider>();
+                bc.isTrigger = true;
+                bc.size = new Vector3(b.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), b.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
+                                      b.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+                hitBoxes.Add(box);
+            }
+            if (hitBoxes.Count > 0 && !boxesLogged)
+            {
+                boxesLogged = true;
+                VrLog.Info("islands: " + hitBoxes.Count + " levels given hit boxes round their buildings (queriesHitTriggers "
+                           + Physics.queriesHitTriggers + ")");
+            }
+        }
+        bool boxesLogged;
 
         float nextBackdropScan;
 
         /// <summary>
         /// Besiege's sky is flat: a starfield picture and large additive glows ("Bg GlowPlanet",
-        /// the haze behind the planet) on quads behind the planets. In the headset they are a
+        /// the haze behind the planet) on quads behind the planets, and a smoke of additive particles
+        /// (MAIN/Smoke, material MenuSmoke) 9 m behind the main planet. In the headset they are a
         /// wall with a cloud painted on it, in front of the stars round the player (VrStars), so
-        /// they are switched off while the title shows in VR, back on with the rest.
+        /// they are switched off while the title shows in VR, back on with the rest. The islands'
+        /// own smoke (SMOKE, CloudParticleVolume) stays.
         /// </summary>
         void HideBackdrop()
         {
@@ -79,13 +252,18 @@ namespace BesiegeVR
                 string n = r.gameObject.name;
                 Material m = r.sharedMaterial;
                 string tex = m != null && m.mainTexture != null ? m.mainTexture.name : "";
-                if (tex.StartsWith("Starfield") || n.StartsWith("STARS BG") || n.StartsWith("Bg GlowPlanet"))
+                string mat = m != null ? m.name : "";
+                if (tex.StartsWith("Starfield") || n.StartsWith("STARS BG") || n.StartsWith("Bg GlowPlanet") ||
+                    mat.StartsWith("MenuSmoke"))
                     Hide(r);
             }
             if (hidden.Count > before && !backdropLogged)
             {
                 backdropLogged = true;
-                VrLog.Info("title: flat sky hidden (" + (hidden.Count - before) + " renderers)");
+                string names = "";
+                for (int i = before; i < hidden.Count; i++)
+                    if (hidden[i] != null) names += (names.Length > 0 ? ", " : "") + hidden[i].gameObject.name;
+                VrLog.Info("title: flat sky hidden (" + (hidden.Count - before) + " renderers: " + names + ")");
             }
         }
         bool backdropLogged;
@@ -116,14 +294,22 @@ namespace BesiegeVR
             }
             worldRenderers = null;
             nearMetres = 0f;
+            foreach (GameObject box in hitBoxes)
+                if (box != null) Object.Destroy(box);
+            hitBoxes.Clear();
+            boxed.Clear();
+            boxedRoots.Clear();
+            UnfaceHead();
+            blackHole = null;
+            boxesLogged = false;
         }
 
         // Title objects brought towards the player: the ring orbiting the planet (the moon, the
         // level editor, the other worlds) and the statue that opens the sandboxes and expansions.
         // Offsets in metres towards the camera, and a share of the way to the middle sideways.
-        static readonly string[] nudgePaths = { "Mover/MAIN/Orbit", "Mover/MAIN/SANDBOXES", "Mover/SANDBOXES" };
-        readonly Transform[] nudged = new Transform[3];
-        readonly Vector3[] nudgeHome = new Vector3[3], nudgeSet = new Vector3[3];
+        static readonly string[] nudgePaths = { "Mover/MAIN/Orbit", "Mover/MAIN/SANDBOXES", "Mover/SANDBOXES", "Mover/MAIN/DLCS" };
+        readonly Transform[] nudged = new Transform[4];
+        readonly Vector3[] nudgeHome = new Vector3[4], nudgeSet = new Vector3[4];
 
         void MoveOrbit(Camera title)
         {
@@ -132,6 +318,7 @@ namespace BesiegeVR
             Nudge(0, title, VrSettings.TitleOrbitCloser * perMetre, 0f);
             Nudge(1, title, VrSettings.TitleExpansionsCloser * perMetre, 0.35f);
             Nudge(2, title, VrSettings.TitleSandboxesCloser * perMetre, 0f);   // the expansions' worlds
+            Nudge(3, title, VrSettings.TitleExpansionsCloser * perMetre, 0f);  // the two expansions (DLCS)
         }
 
         // In the parent's space: Mover, above them, moves (to the sandboxes and back), and

@@ -9,8 +9,18 @@ for its own models (off by default). From a shell, in the
 game folder:
 
 ```sh
-BESIEGEVR_RUNTIME=/usr/share/openxr/1/openxr_monado.json ./run_besiegevr.sh ./Besiege.x86_64
+SteamAppId=346010 SteamGameId=346010 BESIEGEVR_RUNTIME=/usr/share/openxr/1/openxr_monado.json ./run_besiegevr.sh ./Besiege.x86_64
 ```
+
+Started from a shell, not Steam, Besiege needs `SteamAppId` and `SteamGameId`: without them it
+logs "Steam is not initialized" and the level editor never loads.
+
+`BESIEGEVR_AIM_AT=<object>` aims the world pointer from the head at that object (its collider's
+centre, else its position) with no controller, and every 2 s logs the pointer pixel, the ray's hit
+through each eye camera and what Unity's own mouse events hit (`SendMouseEvents.m_LastHit`). The
+game picks with the real mouse: move it onto the logged pixel (XTest), with the Monado window
+moved off that pixel first. `BESIEGEVR_TEST_BACKS` shows every menu's back image without turning
+the quad, so the back can be seen with Monado's still head.
 
 `BESIEGEVR_DUMP_TREE` lists objects under each `;`-separated name (`HUD Cam/TITLE BIT`, or
 `cameras` for every camera) at `BESIEGEVR_DUMP_AT` seconds (default 30), inactive ones marked

@@ -181,6 +181,27 @@ void main() {
 }
 )";
 
+// A menu's back (seen from behind): its own picture shrunk to a few dozen pixels and drawn back
+// over it, softened by 13 taps, darkened, alpha kept (soft at the edges), so the back reads as a
+// dark, blurred card of the menu's shape rather than its text mirrored.
+const char* kBackFragmentShader = R"(#version 130
+uniform sampler2D small;
+uniform vec2 size;     // the menu's image, pixels
+uniform vec2 texel;    // one texel of the small copy, in texture coordinates
+out vec4 color;
+void main() {
+    vec2 uv = gl_FragCoord.xy / size;
+    vec4 c = texture(small, uv) * 0.16;
+    for (int i = 0; i < 6; i++) {
+        float a = float(i) * 1.0472;
+        vec2 d = vec2(cos(a), sin(a));
+        c += texture(small, uv + d * texel * 0.8) * 0.08;
+        c += texture(small, uv + vec2(d.y, -d.x) * texel * 1.6) * 0.06;
+    }
+    color = vec4(c.rgb * 0.35, c.a);
+}
+)";
+
 GLuint compileShader(GLenum type, const char* source) {
     GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -495,6 +516,8 @@ struct UnityGlBackend::Impl {
             }
             if (keyProgram) glDeleteProgram(keyProgram);
             if (blurProgram) glDeleteProgram(blurProgram);
+            if (backProgram) glDeleteProgram(backProgram);
+            glDeleteTextures(3, backTex);
             glDeleteTextures(2, halfTex);
             glDeleteTextures(2, quarterTex);
             glDeleteTextures(1, &probeTex);
@@ -534,6 +557,72 @@ struct UnityGlBackend::Impl {
         sizeAt = glGetUniformLocation(blurProgram, "size");
         texelAt = glGetUniformLocation(blurProgram, "texel");
         glUseProgram(0);
+    }
+
+    GLuint backProgram = 0;
+    GLint backSizeAt = -1, backTexelAt = -1, backCornerAt = -1;
+    GLuint backTex[3] = {0, 0, 0};  // 512, 128 and 32 pixels square: the picture shrunk in steps
+
+    void makeBackGl() {
+        GLuint vs = compileShader(GL_VERTEX_SHADER, kBlurVertexShader);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, kBackFragmentShader);
+        if (!vs || !fs) return;
+        backProgram = glCreateProgram();
+        glAttachShader(backProgram, vs);
+        glAttachShader(backProgram, fs);
+        glBindFragDataLocation(backProgram, 0, "color");
+        glLinkProgram(backProgram);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(backProgram, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            fprintf(stderr, "[vr] back shader did not link\n");
+            glDeleteProgram(backProgram);
+            backProgram = 0;
+            return;
+        }
+        glUseProgram(backProgram);
+        glUniform1i(glGetUniformLocation(backProgram, "small"), 0);
+        backCornerAt = glGetUniformLocation(backProgram, "corner");
+        backSizeAt = glGetUniformLocation(backProgram, "size");
+        backTexelAt = glGetUniformLocation(backProgram, "texel");
+        glUseProgram(0);
+        sizeTexture(backTex[0], 512, 512);
+        sizeTexture(backTex[1], 128, 128);
+        sizeTexture(backTex[2], 32, 32);
+    }
+
+    void backSide(GLuint image, int w, int h) {
+        if (!backProgram || w < 8 || h < 8) return;
+        auto shrink = [&](GLuint from, int fw, int fh, GLuint to, int tw, int th) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, from, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+            glBlitFramebuffer(0, 0, fw, fh, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        };
+        glDisable(GL_SCISSOR_TEST);
+        shrink(image, w, h, backTex[0], 512, 512);
+        shrink(backTex[0], 512, 512, backTex[1], 128, 128);
+        shrink(backTex[1], 128, 128, backTex[2], 32, 32);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0);
+        glViewport(0, 0, w, h);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, backTex[2]);
+        glUseProgram(backProgram);
+        static const float whole[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        glUniform2fv(backCornerAt, 4, whole);
+        glUniform2f(backSizeAt, float(w), float(h));
+        glUniform2f(backTexelAt, 1.0f / 32.0f, 1.0f / 32.0f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glUseProgram(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
     static void sizeTexture(GLuint& tex, int w, int h) {
@@ -606,6 +695,7 @@ struct UnityGlBackend::Impl {
             return false;
         }
         makeBlurGl();
+        makeBackGl();
         glUseProgram(keyProgram);
         glUniform1i(glGetUniformLocation(keyProgram, "src"), 0);
         offsetAt = glGetUniformLocation(keyProgram, "offset");
@@ -709,7 +799,7 @@ struct UnityGlBackend::Impl {
         for (Pane& p : panelLayout.panes) {
             if (p.hidden || p.lift > 0) continue;
             auto known = looksEmpty.find(p.name);
-            p.hidden = !fixedWindow(p.name) && (known == looksEmpty.end() || known->second);
+            p.hidden = (!fixedWindow(p.name) || p.name == "LevelTitle") && (known == looksEmpty.end() || known->second);
         }
         stagedArea[1] = a;
         panelFresh = true;
@@ -958,6 +1048,8 @@ void UnityGlBackend::copyEyes(const Rect& rect, uint64_t image) {
     glBlitFramebuffer(0, 0, rect.w, rect.h, 0, 0, rect.w, rect.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
+
+void UnityGlBackend::backSide(uint64_t image, int w, int h) { impl_->backSide(GLuint(image), w, h); }
 
 void UnityGlBackend::blurBehind(int eye, uint64_t image, int w, int h, const std::vector<std::array<float, 8>>& quads) {
     impl_->blurBehind(eye, GLuint(image), w, h, quads);

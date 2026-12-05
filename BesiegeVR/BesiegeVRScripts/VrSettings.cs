@@ -84,6 +84,9 @@ namespace BesiegeVR
         public static float TitleExpansionsCloser = 0.35f;
         /// <summary>Metres the sandboxes' worlds (behind the expansions statue) come nearer.</summary>
         public static float TitleSandboxesCloser = 0.3f;
+        /// <summary>The move, turn and scale handles' size in the headset: 1 is their size on a
+        /// monitor at 41 degrees, as large to the eye at any distance (VrGizmos).</summary>
+        public static float GizmoScale = 2f;
 
         /// <summary>Look for a newer release on GitHub at start, and offer it on the title screen.</summary>
         public static bool CheckUpdates = true;
@@ -172,6 +175,7 @@ namespace BesiegeVR
             Line(sb, "titleOrbitCloser", F(TitleOrbitCloser));
             Line(sb, "titleExpansionsCloser", F(TitleExpansionsCloser));
             Line(sb, "titleSandboxesCloser", F(TitleSandboxesCloser));
+            Line(sb, "gizmoScale", F(GizmoScale));
             Line(sb, "checkUpdates", CheckUpdates ? "true" : "false");
             Line(sb, "menuOpacity", F(MenuOpacity));
             Line(sb, "menuBlur", MenuBlur ? "true" : "false");
@@ -181,7 +185,6 @@ namespace BesiegeVR
             Line(sb, "menusApart", MenusApart ? "true" : "false");
             Line(sb, "drawControllers", DrawControllers ? "true" : "false");
             Line(sb, "preview3d", Preview3D ? "true" : "false");
-            Line(sb, "fanUi", FanUi ? "true" : "false");
             Line(sb, "fanMenus", FanMenus);
             Line(sb, "buttons", Buttons ? "true" : "false");
             Line(sb, "buttonMenus", ButtonMenus);
@@ -220,6 +223,7 @@ namespace BesiegeVR
                 case "titleOrbitCloser": TitleOrbitCloser = Parse(value, TitleOrbitCloser); break;
                 case "titleExpansionsCloser": TitleExpansionsCloser = Parse(value, TitleExpansionsCloser); break;
                 case "titleSandboxesCloser": TitleSandboxesCloser = Parse(value, TitleSandboxesCloser); break;
+                case "gizmoScale": GizmoScale = Parse(value, GizmoScale); break;
                 case "checkUpdates": CheckUpdates = value.Trim().ToLower() != "false"; break;
                 case "menuOpacity": MenuOpacity = Mathf.Clamp01(Parse(value, MenuOpacity)); break;
                 case "menuBlur": MenuBlur = value.Trim().ToLowerInvariant() != "false"; break;
@@ -229,7 +233,7 @@ namespace BesiegeVR
                 case "menusApart": MenusApart = value == "true"; break;
                 case "drawControllers": DrawControllers = value == "true"; break;
                 case "preview3d": Preview3D = value != "false"; break;
-                case "fanUi": FanUi = value == "true"; break;
+                case "fanUi": break;   // always on now; `vr fan off` still turns it off until restart
                 case "fanMenus": FanMenus = value; break;
                 case "buttons": Buttons = value == "true"; break;
                 case "buttonMenus": ButtonMenus = value; break;

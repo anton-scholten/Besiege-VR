@@ -50,7 +50,8 @@ constexpr float kFrameSide = kHandleGap + kHandleLine + 0.002f;   // margin left
 constexpr float kFrameBelow = kHandleGap + kHandleLine + 0.002f;  // margin below
 // Premultiplied, with alpha: Besiege's dark see-through panels, and its red under the mouse.
 constexpr float kHandleColor[4] = {0.02f * 0.72f, 0.022f * 0.72f, 0.027f * 0.72f, 0.72f};
-constexpr float kHandleLitColor[4] = {0.80f * 0.95f, 0.18f * 0.95f, 0.13f * 0.95f, 0.95f};  // pointed at or held
+// Besiege's red (as VrLinkNotice's button), opaque: 0.80/0.18/0.13 at 0.95 read as orange.
+constexpr float kHandleLitColor[4] = {0.86f, 0.16f, 0.27f, 1.0f};  // pointed at or held
 constexpr float kHandleReach = 0.012f;     // hit area beyond the drawn line, all round
 constexpr float kStallSeconds = 0.3f;     // no new frame from the game this long: it is loading
 constexpr int kSpinner = 256;              // the loading ring's picture
@@ -91,6 +92,7 @@ struct PaneState {
     XrPosef world{{0, 0, 0, 1}, {0, 0, -1}};
     float scale = 1;
     float fixedScale = 1;  // not saved: a fixed window placed nearer than its reference distance shrinks by this
+    float important = 1;   // not saved: the important (modal) windows are shown this much larger
 };
 
 // Where a group of buttons lives (docs/DESIGN-BUTTONS.md), remembered across runs in groups.txt.
@@ -130,6 +132,7 @@ struct PaneLive {
     // again is not copied (the mod draws its menus every other frame).
     uint32_t copiedSerial = 0;
     int copiedLit = 0;  // handles drawn lit: 1 the bar, 2 the corner
+    bool copiedBack = false;  // copied as its back: darkened and blurred
     float copiedW = -1, copiedH = -1;
 };
 
@@ -706,6 +709,30 @@ struct XrHelper::Impl {
         return pose;
     }
 
+    // The head is on the menu's back side. A quad layer is drawn from its front only (Monado;
+    // SteamVR showed nothing from behind either); such a menu is turned round (half a turn about its own up) to face the head, which
+    // costs no layer. Its picture then reads the right way round and the ray maps onto it as
+    // drawn; menus show a darkened blur of themselves there (backSide), the title's text and logos
+    // and the 3D models stay as they are. Never for view-pinned menus, always in front.
+    bool seenFromBehind(const XrPosef& pose) const {
+        if (!headValid) return false;
+        V3 n = rotate(pose.orientation, {0, 0, 1});
+        return dot(sub(of(head.position), of(pose.position)), n) < 0 || testBacks();
+    }
+    static XrPosef turnedRound(XrPosef pose) {
+        if (testBacks()) return pose;
+        pose.orientation = multiply(pose.orientation, XrQuaternionf{0, 1, 0, 0});
+        return pose;
+    }
+    // Test: every menu shows its back, facing the way it does (runtimes draw only a quad's front).
+    static bool testBacks() {
+        static const bool on = getenv("BESIEGEVR_TEST_BACKS") != nullptr;
+        return on;
+    }
+    // A menu that gets the dark back when seen from behind: not the title's see-through text, not
+    // a model's picture.
+    static bool darkBack(const Pane& p) { return p.lift == 0 && !p.softKey && p.eyeOnly == 0; }
+
     // The menu's pose in LOCAL, whichever way it is pinned.
     XrPosef localPose(const PaneState& s) const {
         if (s.hand >= 0) return compose(handPose[s.hand], s.world);
@@ -755,15 +782,35 @@ struct XrHelper::Impl {
         // Snap_left is the level editor's window.
         return name == "Settings" || name == "Snap_left" || name == "OptionsMenu" || name == "RETURN_TO_MENU" || name == "PAUSE" ||
                name == "Pause" || name == "PauseMenu" || name.rfind("BlockMapper", 0) == 0 || name == "KeyMapper" ||
-               name == "MAPPER" || name == "Mapper" || name == "JournalCanvas_Achievement_UI_List";
+               name == "MAPPER" || name == "Mapper" || name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List";
     }
 
     // Of those, the ones in a level that dim the rest of the view and take every click while open.
     // The "important" windows (VrPanes.IsModal): alone in the headset while open, fixed straight
     // ahead, the world darkened behind them.
+    static constexpr float kImportantScale = 2.0f;  // the important windows, twice the mod list's size
+    // The islands' back arrow is a lone 81-pixel arrow, hard to find in the headset: three times
+    // the size. Not saved, like `important`, so a player's own scale stays theirs.
+    static constexpr float kBackArrowScale = 3.0f;
+    // An important window is made larger only as far as it stays within about 70 degrees across
+    // (kImportantMaxWidth times its distance): the file browser is the whole screen wide, and twice
+    // that ran out of the view on both sides. `widthPixels`: the menu's width in the window.
+    static constexpr float kImportantMaxWidth = 1.4f;
+    float sizeFactor(const std::string& name, const PaneState& s, float widthPixels) const {
+        float base = s.scale * s.fixedScale * (name == "Title_BackArrow" ? kBackArrowScale : 1.0f);
+        float important = s.important;
+        if (important > 1 && headValid && s.hand < 0 && !s.view && widthPixels > 0) {
+            V3 d = sub(of(s.world.position), of(head.position));
+            float dist = std::sqrt(dot(d, d));
+            float width = widthPixels * metresPerPixel() * base;
+            if (width > 0) important = std::max(1.0f, std::min(important, kImportantMaxWidth * dist / width));
+        }
+        return base * important;
+    }
     static bool modalWindow(const std::string& name) {
         return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
-               name == "BesiegeVRLink_Notice";
+               name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
+               name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List";
     }
 
     // A fixed window opening: on the title where the logo is but at head height, in a level
@@ -802,14 +849,23 @@ struct XrHelper::Impl {
         }
         // Outside the title, the important windows stand where the play space faces (as the
         // logo does on the title), not wherever the head happened to look.
-        if (!square && modalWindow(name)) {
+        // The level's name and description as a level opens (LevelTitle) likewise, at the horizon.
+        if (!square && (modalWindow(name) || name == "LevelTitle")) {
             yaw = 0;
             pitch = 0;
+            h = {0, h.y, 0};  // from the play space's middle, not where the head stood
         }
+        // One important window opened over another (achievements from the Home menu): nearer, so
+        // the two do not stand in the same place.
+        if (modalWindow(name))
+            for (const auto& lv : live)
+                if (lv.first != name && modalWindow(lv.first) && frameCount - lv.second.lastSeen < 5)
+                    dist = std::max(0.35f, dist - 0.15f);
         V3 pos = add(h, ahead(yaw, pitch, dist));
         s.view = false;
         s.hand = -1;
         s.fixedScale = shrink;
+        s.important = modalWindow(name) ? kImportantScale : 1.0f;
         s.world.position = xr(pos);
         s.world.orientation = square ? facing(pos, add(pos, logoNormal)) : facing(pos, h);
         auto mods = states.find("Mod_List");
@@ -831,8 +887,12 @@ struct XrHelper::Impl {
         s.world = logo->second.world;
         if (!tip) return;
         const float mpp = metresPerPixel() * s.scale;
+        // Below the isle's name on a world's islands; on the title (an island or planet under
+        // the pointer, VrPanes) below the whole logo, credits and all.
         auto kingdom = live.find("Title_KingdomName");
-        const float above = kingdom != live.end() ? kingdom->second.rect.h * mpp : 0.1f;
+        auto logoLive = live.find("Title_TITLE_BIT");
+        const float above = kingdom != live.end() && frameCount - kingdom->second.lastSeen < 30 ? kingdom->second.rect.h * mpp
+                            : logoLive != live.end() ? logoLive->second.rect.h * mpp : 0.1f;
         const float down = above / 2 + p.rect.h * mpp / 2 + 0.02f;
         s.world.position = xr(sub(of(s.world.position), rotate(s.world.orientation, {0, down, 0})));
     }
@@ -1275,6 +1335,12 @@ struct XrHelper::Impl {
                 }
             }
             if (p.lift == 0 && st != states.end()) placeByLogo(p, st->second);
+            // The title's menus and the fixed windows face the play space's origin (where a
+            // recentre puts the player), not wherever the head was when they were first placed:
+            // the logo, placed facing a head turned 7 degrees, stood turned for good.
+            if (p.lift == 0 && st != states.end() && !st->second.view && st->second.hand < 0 &&
+                (fixedWindow(p.name) || p.name.compare(0, 6, "Title_") == 0))
+                st->second.world.orientation = facing(of(st->second.world.position), {0, 0, 0});
             float tw = 0, th = 0;
             const int lit = (litHandles.count("@move:" + p.name) ? 1 : 0) | (litHandles.count("@size:" + p.name) ? 2 : 0);
             if (framed) {
@@ -1282,10 +1348,12 @@ struct XrHelper::Impl {
                 tw = p.rect.w * mpp;
                 th = p.rect.h * mpp;
             }
+            const bool back = darkBack(p) && st != states.end() && !st->second.view &&
+                              (st->second.hand < 0 || handValid[st->second.hand]) && seenFromBehind(localPose(st->second));
             const bool same = pane.ready && p.lift == 0 && panelLayout.uiSerial != 0 &&
                               pane.copiedSerial == panelLayout.uiSerial && pane.atlas == p.atlas && pane.rect == p.rect &&
                               pane.framed == framed && pane.copiedW == tw && pane.copiedH == th &&
-                              pane.copiedLit == lit;
+                              pane.copiedLit == lit && pane.copiedBack == back;
             if (same) {
                 pane.lastSeen = frameCount;
                 continue;
@@ -1294,13 +1362,13 @@ struct XrHelper::Impl {
             pane.copiedW = tw;
             pane.copiedH = th;
             pane.copiedLit = lit;
+            pane.copiedBack = back;
             pane.ready = fill(sc, [&](uint64_t image) {
-                if (!framed) {
+                if (!framed)
                     backend.copyPanel(p.atlas, image, sc.w, sc.h);
-                    backend.generateMips(image);
-                    return;
-                }
-                paintFramed(p, image, sc.w, sc.h, tw, th, lit);
+                else
+                    paintFramed(p, image, sc.w, sc.h, tw, th, lit);
+                if (back) backend.backSide(image, sc.w, sc.h);
                 backend.generateMips(image);
             });
             pane.framed = framed;
@@ -1407,7 +1475,7 @@ struct XrHelper::Impl {
         auto it = states.find(name);
         if (it == states.end()) return;
         PaneState& s = it->second;
-        float k = metresPerPixel() * s.scale * s.fixedScale;
+        float k = metresPerPixel() * sizeFactor(name, s, now.w);
         float dx = ((now.x + now.w * 0.5f) - (was.x + was.w * 0.5f)) * k;
         float dy = -((now.y + now.h * 0.5f) - (was.y + was.h * 0.5f)) * k;  // window rows run down
         if (s.hand >= 0) {
@@ -1494,6 +1562,9 @@ struct XrHelper::Impl {
                 for (const PaneTarget& o : out)
                     if (o.name == p.parent && !o.raised) parent = &o;
                 if (!parent || parent->rect.w <= 0 || parent->rect.h <= 0) continue;
+                // Over a menu seen from behind only its 3D model stays (its picture is drawn for
+                // the quad it is shown on, which faces the head); hovered buttons and tips go.
+                if (parent->back && parent->noHit && p.lift != 4) continue;
                 float k = parent->width / float(parent->rect.w);
                 const Rect& r = l->second.rect;
                 float lx = ((r.x + r.w * 0.5f) - (parent->rect.x + parent->rect.w * 0.5f)) * k;
@@ -1520,13 +1591,18 @@ struct XrHelper::Impl {
             PaneTarget t;
             t.name = p.name;
             t.pose = localPose(s->second);
-            t.width = l->second.rect.w * mpp * s->second.scale * s->second.fixedScale;
-            t.height = l->second.rect.h * mpp * s->second.scale * s->second.fixedScale;
+            if (!s->second.view && seenFromBehind(t.pose)) {
+                t.pose = turnedRound(t.pose);
+                t.back = true;
+                t.noHit = darkBack(p);  // its back is no menu to click
+            }
+            t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
+            t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
             t.seeThrough = p.keyed || translucentMenu(p);
             t.modal = modalWindow(p.name);
             out.push_back(t);
-            if (fixedWindow(p.name)) continue;  // no handles
+            if (fixedWindow(p.name) || t.back) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep the place given them in
             // arrange mode: handles there sat on the text.
@@ -1802,7 +1878,7 @@ struct XrHelper::Impl {
                     // View-pinned menus are submitted in VIEW space, so the runtime keeps
                     // them locked to the head without a frame of lag.
                     q.space = s.view ? view : local;
-                    q.pose = s.view ? viewPose(s) : localPose(s);
+                    q.pose = s.view ? viewPose(s) : t.back ? t.pose : localPose(s);
                     q.size = {t.width, t.height};
                     if (t.seeThrough) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     if (pane.framed) {

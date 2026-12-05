@@ -147,8 +147,18 @@ namespace BesiegeVR
         /// <summary>Picking follows a controller: only with the flat game view hidden, which it replaces.</summary>
         bool Pointing()
         {
-            return active && !GameViewShown && Link.PointerActive;
+            return active && !GameViewShown && (Link.PointerActive || AimTest() != null);
         }
+
+        // BESIEGEVR_AIM_AT: the world pointer aims from the head at the object of that name, for
+        // tests without a tracked controller (park the mouse on the pointer pixel by hand).
+        static string aimTest;
+        static string AimTest()
+        {
+            if (aimTest == null) aimTest = System.Environment.GetEnvironmentVariable("BESIEGEVR_AIM_AT") ?? "";
+            return aimTest.Length > 0 ? aimTest : null;
+        }
+        float nextAimLog;
 
         void Awake()
         {
@@ -554,7 +564,10 @@ namespace BesiegeVR
                     if (VrPanes.IsWindow(p.Name)) fanUi.Windows.Add(p.Rect);
                     // Every other Besiege mesh menu (the level editor, options, the title's corners):
                     // its button under the mouse rises too.
-                    if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name))
+                    // Not the level settings: Besiege lights its rows itself, and risen on a card the
+                    // last of its rules (a masked, scrolling list) showed the wrong row.
+                    if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name) &&
+                        p.Name != "LEVEL_SETTINGS")
                         fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
                 }
                 if (!screenMode) AddRaisedPanes();
@@ -683,6 +696,13 @@ namespace BesiegeVR
         {
             float stick = Link.Orbit;
             if (Mathf.Abs(stick) < 0.01f) return;
+            // On the table the anchor keeps its own heading (tableYaw), so the game camera's
+            // turning showed nothing: the stick turns the table instead, about what it orbits.
+            if (VrSettings.Mode == VrSettings.ModeTable)
+            {
+                if (tableYawSet) tableYaw = Mathf.Repeat(tableYaw + stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+                return;
+            }
             MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
             if (orbit == null) orbit = Object.FindObjectOfType<MouseOrbit>();
             if (orbit == null || !orbit.isActive) return;
@@ -820,6 +840,8 @@ namespace BesiegeVR
             VrLog.Info("VR stopped, game view restored");
         }
 
+        readonly VrGizmos gizmos = new VrGizmos();
+
         void RenderEyes()
         {
             pointer.Release();   // the eyes need the cameras' own masks and matrices
@@ -853,12 +875,20 @@ namespace BesiegeVR
                 TurnIslands();
                 float extra;
                 TitleAnchor(titleCamera, out anchorPosition, out anchorRotation, out scale, out extra);
+                // A world's islands: the left stick walks over them, as in a level.
+                bool islands = Leveled(titleCamera.transform);
+                if (islands)
+                {
+                    Walk(anchorRotation, scale);
+                    anchorPosition += walked;
+                }
                 foreach (Camera c in stack)
                 {
                     Vector3 p;
                     Quaternion q;
                     float sc;
                     TitleAnchor(c, out p, out q, out sc, out extra);
+                    if (islands) p += walked;
                     camAnchorPos.Add(p);
                     camAnchorRot.Add(q);
                     camScale.Add(sc);
@@ -882,6 +912,18 @@ namespace BesiegeVR
             LogStackChange();
 
             Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
+            if (titleCamera == null)
+            {
+                // The handles sized for the headset's eye, not the game camera's (VrGizmos).
+                Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
+                gizmos.Rescale(anchorPosition + anchorRotation * (head * scale),
+                               anchorRotation * (unturn * Link.EyeRot[0]) * Vector3.forward);
+            }
+            else
+            {
+                Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
+                titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
+            }
             if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
             for (int e = 0; e < 2; e++)
             {
@@ -892,6 +934,7 @@ namespace BesiegeVR
                 eyeRects[e] = r;
             }
             hands.Hide();
+            titleFx.UnfaceHead();
             renderedPoseId = Link.PoseId;
             haveEyes = true;
 
@@ -900,8 +943,19 @@ namespace BesiegeVR
             if (Pointing())
             {
                 Vector3 aimLocal = unturn * (Link.AimPos - originPosition);
+                Quaternion aimTurn = unturn * Link.AimRot;
+                GameObject aimAt = AimTest() != null ? GameObject.Find(AimTest()) : null;
+                if (aimAt != null)
+                {
+                    // From between the eyes towards the object's collider, in tracking space.
+                    aimLocal = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
+                    Collider col = aimAt.GetComponentInChildren<Collider>();
+                    Vector3 target = col != null ? col.bounds.center : aimAt.transform.position;
+                    Vector3 from = anchorPosition + anchorRotation * (aimLocal * scale);
+                    aimTurn = Quaternion.Inverse(anchorRotation) * Quaternion.LookRotation(target - from);
+                }
                 aimOrigin = anchorPosition + anchorRotation * (aimLocal * scale);
-                aimRotation = anchorRotation * (unturn * Link.AimRot);
+                aimRotation = anchorRotation * aimTurn;
                 // Each camera picks along the ray as mapped into its own view, so a button
                 // in the nearer menu layer is hit where it is seen.
                 aimOrigins.Clear();
@@ -909,9 +963,40 @@ namespace BesiegeVR
                 for (int i = 0; i < stack.Count; i++)
                 {
                     aimOrigins.Add(camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]));
-                    aimRotations.Add(camAnchorRot[i] * (unturn * Link.AimRot));
+                    aimRotations.Add(camAnchorRot[i] * aimTurn);
                 }
                 pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
+                if (aimAt != null && Time.unscaledTime >= nextAimLog)
+                {
+                    nextAimLog = Time.unscaledTime + 2f;
+                    Rect pr = layout.Pointer;
+                    Vector3 pixel = new Vector3(pr.x + pr.width * 0.5f, Screen.height - (pr.y + pr.height * 0.5f), 0f);
+                    string hits = "";
+                    foreach (Camera c in stack)
+                    {
+                        RaycastHit hit;
+                        hits += " " + c.name + ": " + (Physics.Raycast(c.ScreenPointToRay(pixel), out hit, 1000f, c.cullingMask)
+                            ? hit.collider.name + " (" + (hit.rigidbody != null ? hit.rigidbody.name : "-") + ") at " + hit.distance.ToString("F1") : "nothing");
+                    }
+                    // What Unity's own mouse events hit last (SendMouseEvents.m_LastHit, private).
+                    string unity = "?";
+                    System.Type sme = typeof(Camera).Assembly.GetType("UnityEngine.SendMouseEvents");
+                    System.Reflection.FieldInfo lastField = sme != null ? sme.GetField("m_LastHit", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) : null;
+                    System.Array last = lastField != null ? lastField.GetValue(null) as System.Array : null;
+                    if (last != null)
+                    {
+                        unity = "";
+                        foreach (object info in last)
+                        {
+                            System.Reflection.FieldInfo tf = info.GetType().GetField("target");
+                            System.Reflection.FieldInfo cf = info.GetType().GetField("camera");
+                            GameObject go = tf.GetValue(info) as GameObject;
+                            Camera cam = cf.GetValue(info) as Camera;
+                            unity += " " + (go != null ? go.name : "-") + "@" + (cam != null ? cam.name : "-");
+                        }
+                    }
+                    VrLog.Info("aim test: at " + AimTest() + ", pointer pixel " + V(pixel) + ", mouse " + V(Input.mousePosition) + ", hits" + hits + "; mouse events hit" + unity);
+                }
             }
 
             if (!loggedFirstFrame)
@@ -1657,7 +1742,7 @@ namespace BesiegeVR
 
         /// <summary>A title camera that looks down on its scene (a world's islands), not
         /// straight ahead like the title's planets.</summary>
-        static bool Leveled(Transform t)
+        public static bool Leveled(Transform t)
         {
             float pitch = Mathf.DeltaAngle(0f, t.eulerAngles.x);
             return Mathf.Abs(pitch) > 3f;
@@ -1670,8 +1755,45 @@ namespace BesiegeVR
                 islandScene = Application.loadedLevelName;
                 islandYaw = 0f;
             }
-            if (titleCamera == null || !Leveled(titleCamera.transform)) return;
+            if (titleCamera == null) return;
+            if (!Leveled(titleCamera.transform))
+            {
+                TurnPlanets();
+                return;
+            }
             islandYaw = Mathf.Repeat(islandYaw + Link.Orbit * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+        }
+
+        const float PlanetRadiansPerSecond = 1.5f;
+        readonly List<Rigidbody> planets = new List<Rigidbody>();
+        float nextPlanetScan;
+
+        /// <summary>
+        /// On the title the right stick spins the planet, as dragging it with the right mouse
+        /// button does in Besiege (PlanetRotateMouse: torque on the planet's Rigidbody about the
+        /// world's up). Its own angular drag slows it once the stick is let go.
+        /// </summary>
+        void TurnPlanets()
+        {
+            float stick = Link.Orbit;
+            if (Mathf.Abs(stick) < 0.1f) return;
+            if (Time.unscaledTime >= nextPlanetScan)
+            {
+                nextPlanetScan = Time.unscaledTime + 1f;
+                planets.Clear();
+                foreach (PlanetRotateMouse p in Object.FindObjectsOfType<PlanetRotateMouse>())
+                {
+                    Rigidbody rb = p.GetComponent<Rigidbody>();
+                    if (rb != null && !rb.isKinematic) planets.Add(rb);
+                }
+            }
+            foreach (Rigidbody rb in planets)
+            {
+                if (rb == null) continue;
+                Vector3 av = rb.angularVelocity;
+                av.y = -stick * PlanetRadiansPerSecond;   // stick right turns it as a drag to the right does
+                rb.angularVelocity = av;
+            }
         }
 
         /// <summary>Where the title's eyes are drawn from (the planets' stand-in for the head),
@@ -1879,7 +2001,14 @@ namespace BesiegeVR
                 c.fieldOfView = 2f * Mathf.Atan((tan[2] - tan[3]) * 0.5f) * Mathf.Rad2Deg;
                 c.aspect = (tan[1] - tan[0]) / Mathf.Max(tan[2] - tan[3], 1e-4f);
                 c.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], c.nearClipPlane, c.farClipPlane + extraFar);
+                // The handles' camera (move, turn, scale) clears nothing: on the monitor the main
+                // camera renders deferred, so its depth is not in the back buffer and the handles
+                // draw over the blocks. In the eye's texture that depth is there, and the handles
+                // were cut away wherever a block stood in front of them.
+                CameraClearFlags clear = c.clearFlags;
+                if (c.name == "3D Hud Cam" && clear == CameraClearFlags.Nothing) c.clearFlags = CameraClearFlags.Depth;
                 c.Render();
+                c.clearFlags = clear;
                 if (ortho)
                 {
                     c.ResetProjectionMatrix();

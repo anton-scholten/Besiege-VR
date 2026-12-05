@@ -54,6 +54,8 @@ public:
     // Blurs, in an eye image just filled by copyEyes, the areas behind the menus: each quad its
     // four corners in normalised device coordinates (x, y; bottom left, bottom right, top left,
     // top right). The picture comes from that eye's own copy, not the image.
+    // A menu's back: its picture in `image` darkened and blurred in place, alpha kept.
+    virtual void backSide(uint64_t /*image*/, int /*w*/, int /*h*/) {}
     virtual void blurBehind(int /*eye*/, uint64_t /*image*/, int /*w*/, int /*h*/, const std::vector<std::array<float, 8>>& /*quads*/) {}
 
     // Copy a window rectangle of the last taken panel into a swapchain image of

@@ -94,6 +94,7 @@ struct Controllers::Impl {
     int lastX = -1, lastY = -1;
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
     HeldKeys arrangeKeys;       // stick click: Alt+A, the mod's arrange toggle
+    HeldKeys deleteKeys{{"Delete"}, false};  // right grip pointing into the world: Besiege's delete
     int wheelHold = 0;
     Grab grab[2];
 
@@ -192,6 +193,7 @@ struct Controllers::Impl {
             grab[h] = Grab{};
         }
         arrangeKeys.set(input, false);
+        deleteKeys.set(input, false);
         setButton(middleDown, 2, false);
         pointingHand = -1;
     }
@@ -578,6 +580,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         m.pointingHand = driving;
     }
 
+    bool deleting = false;
     int x = -1, y = -1;
     if (onMenu >= 0) {
         const Hit& ht = hit[onMenu];
@@ -606,10 +609,19 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             if (t > kPressAt) m.setButton(m.triggerDown[driving], 1, true);
             else if (t < kReleaseAt) m.setButton(m.triggerDown[driving], 1, false);
             float g = m.getFloat(m.squeeze, driving);
-            if (g > kPressAt) m.setButton(m.squeezeDown[driving], 3, true);
-            else if (g < kReleaseAt) m.setButton(m.squeezeDown[driving], 3, false);
+            if (driving == kRight && world == kRight) {
+                // The right grip on the world deletes what the ray is on (Besiege's Delete key on
+                // hover; held, it goes on deleting, as the key does). Elsewhere it is a right click.
+                m.setButton(m.squeezeDown[driving], 3, false);
+                deleting = m.deleteKeys.down ? g > kReleaseAt : g > kPressAt;
+            } else if (g > kPressAt) {
+                m.setButton(m.squeezeDown[driving], 3, true);
+            } else if (g < kReleaseAt) {
+                m.setButton(m.squeezeDown[driving], 3, false);
+            }
         }
     }
+    m.deleteKeys.set(m.input, deleting);
 
     XrVector2f left = m.getStick(kLeft);
     bool holdingBar = m.barHeld(kLeft);  // the stick then sizes a group, it does not walk

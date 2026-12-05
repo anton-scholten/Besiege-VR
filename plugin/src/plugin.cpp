@@ -160,7 +160,10 @@ void runOnce(const XrOptions& options) {
 // VR whenever the runtime is there, the game flat otherwise. Without a runtime named, that
 // means while SteamVR runs: creating an OpenXR instance against SteamVR starts it, so this
 // only does that once SteamVR is up; and once the player has left (quit the app from the
-// dashboard, or SteamVR failed it), not again until SteamVR restarts.
+// dashboard, or SteamVR failed it), not again until SteamVR restarts. A server is trusted once
+// it has run 5 s: SteamVR stops and starts vrserver in quick succession (a server that finds no
+// headset quits at once), and an instance made against one on its way out failed and had
+// SteamVR's client start yet another from inside the game, which crashed as it quit.
 void vrThread() {
     markXThreadOurs();
     XrOptions options;
@@ -170,23 +173,30 @@ void vrThread() {
     const bool explicitRuntime = !named.empty() || getenv("XR_RUNTIME_JSON") != nullptr;
     if (!named.empty() && !selectRuntime(named)) return;
 
-    bool armed = true;
+    int usedPid = 0;   // the server the last session ran against
+    int seenPid = 0;   // the server seen now, and since when
+    auto seenSince = std::chrono::steady_clock::now();
     int said = 0;  // which wait was last reported: 1 for SteamVR to start, 2 for it to restart
     while (!g_quit) {
         if (!explicitRuntime) {
-            bool up = steamVrRunning();
-            if (!up) armed = true;
-            if (!up || !armed) {
-                int now = up ? 2 : 1;
+            const int pid = steamVrServerPid();
+            if (pid != seenPid) {
+                seenPid = pid;
+                seenSince = std::chrono::steady_clock::now();
+            }
+            const bool up = pid != 0;
+            const bool settled = up && std::chrono::steady_clock::now() - seenSince >= std::chrono::seconds(5);
+            if (!settled || pid == usedPid) {
+                int now = up && pid == usedPid ? 2 : 1;
                 if (said != now)
-                    fprintf(stderr, up ? "[vr] out of VR until SteamVR restarts\n"
-                                       : "[vr] waiting for SteamVR; the game plays flat until it starts\n");
+                    fprintf(stderr, now == 2 ? "[vr] out of VR until SteamVR restarts\n"
+                                             : "[vr] waiting for SteamVR; the game plays flat until it starts\n");
                 said = now;
                 sleepUnlessQuit(1000);
                 continue;
             }
-            fprintf(stderr, "[vr] SteamVR is running\n");
-            armed = false;
+            fprintf(stderr, "[vr] SteamVR is running (vrserver %d)\n", pid);
+            usedPid = pid;
             if (!selectRuntime("steamvr")) continue;
         }
         said = 0;
@@ -233,6 +243,7 @@ __attribute__((visibility("default"))) int bvr_start(const char* logPath) {
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
     fprintf(stderr, "[vr] Besiege VR native plugin, %s\n", stamp);
     installXErrorHandler();
+    if (!getenv("BESIEGEVR_KEEP_ENV")) scrubLaunchEnvironment();
     g_quit = false;
     g_thread = new std::thread(vrThread);
     return 1;

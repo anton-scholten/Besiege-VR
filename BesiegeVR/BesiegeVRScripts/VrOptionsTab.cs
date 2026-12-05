@@ -166,6 +166,22 @@ namespace BesiegeVR
             opacity.getIncrement = () => 5f;
             options.Add(opacity);
 
+            // The eyes' size against the headset's recommended one (eyeScale): lower for frame rate.
+            MainOptionsMenu.OptionsCategory.ValueOption resolution = new MainOptionsMenu.OptionsCategory.ValueOption();
+            resolution.mod = true;
+            resolution.name = "Render resolution %";
+            resolution.Min = 30f;
+            resolution.Max = 100f;
+            resolution.getFunc = () => Mathf.Round(VrSettings.EyeScale * 100f);
+            resolution.setFunc = x =>
+            {
+                VrSettings.EyeScale = Mathf.Clamp(x / 100f, 0.3f, 1f);
+                Changed();
+            };
+            resolution.getDefault = () => 100f;
+            resolution.getIncrement = () => 5f;
+            options.Add(resolution);
+
             MainOptionsMenu.OptionsCategory.StringEnumOption rate = new MainOptionsMenu.OptionsCategory.StringEnumOption();
             string[] rates = { "auto", "full", "half", "off" };
             rate.mod = true;
@@ -182,7 +198,6 @@ namespace BesiegeVR
             options.Add(rate);
 
             options.Add(Toggle("Blur behind menus", () => VrSettings.MenuBlur, v => VrSettings.MenuBlur = v, true));
-            options.Add(Toggle("Fanned toolbars", () => VrSettings.FanUi, v => VrSettings.FanUi = v, true));
             options.Add(Toggle("3D block previews", () => VrSettings.Preview3D, v => VrSettings.Preview3D = v, true));
             options.Add(Toggle("Draw controllers", () => VrSettings.DrawControllers, v => VrSettings.DrawControllers = v, false));
             options.Add(Toggle("Check for updates", () => VrSettings.CheckUpdates, v => VrSettings.CheckUpdates = v, true));

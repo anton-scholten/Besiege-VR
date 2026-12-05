@@ -58,6 +58,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | --- | --- | --- |
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
+| | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
 | | Right stick click | Middle click: centre the camera on what you point at |
@@ -100,7 +101,8 @@ handles. Arrange mode, where the game ignores clicks, does the same and more:
 The toolbars are laid out as fans in the game itself, on screen as in the headset: both stand
 on your left controller, the tools above the blocks (`Alt+O` puts them back there). Dock one
 on the other controller to split them.
-`vr fan off` brings back Besiege's flat bars.
+They are always fanned in VR (`vr fan off` in the console brings back Besiege's flat bars
+until the game restarts).
 
 Point at a block, or at an object in the level editor's list, and it turns in front of its
 button as a 3D model. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
@@ -112,16 +114,30 @@ much nearer the moons and worlds orbiting the planet come).
 
 **Options:** Besiege's options window has a **VR MOD** tab, right of Controls: how see-through
 the menus' backgrounds are (0: none behind the buttons, 100: opaque), whether the world behind
-them is blurred, the frame rate, fanned toolbars, 3D block previews, drawn controllers, and
-whether to check for updates. They are saved in `~/.config/besiege-vr/settings.txt`.
+them is blurred, the render resolution (lower it, from 100 % of what the headset asks for, if
+the frame rate is low), the frame rate, 3D block previews, drawn controllers, and whether to
+check for updates. They are saved in `~/.config/besiege-vr/settings.txt`.
 
-**Important windows** (the Home menu, the big options window, "destroy your machine?") open
-straight ahead, alone: the other menus are hidden and the world darkened until you close them.
+**Important windows** (the Home menu, the big options window, "destroy your machine?", "delete
+the level?", loading and saving, the achievements) open straight ahead, twice as large, alone: the
+other menus are hidden and the world darkened until you close them.
+
+**Behind a menu** you see its back: a dark, blurred card, not the menu mirrored. The title's logo
+and buttons read the right way round from behind too.
+
+**Move, rotate and scale handles** (the level editor's and the machine tools') are sized for
+your eyes, not the game camera, and drawn whole; `gizmoScale` in `settings.txt` sets how big.
 When the game opens a link (the Discord button, the mod's credit line), a small window says so:
 the page is in your browser on the desktop.
 
+**The title screen:** the right stick spins the planet. Point at a continent or planet and what
+it is stands under the Besiege logo. The expansions' two worlds and the multiverse's black hole
+are clicked anywhere on what you see of them.
+
 **A world's islands** (click a continent on the title's planet) are seen level from above; turn
-round them with the right stick. Their name stands where the Besiege logo stood.
+round them with the right stick and walk over them with the left. A level is picked anywhere
+on its island, the top of its rock pillar and what stands on it. Their name stands where the Besiege logo stood, and the level
+you point at (its buildings count, not only the ground) is described under it.
 
 **Updates:** at start the mod looks for a newer release on GitHub. If there is one, a window on
 the title screen offers it: **Update** installs it (the game you are playing keeps the version it

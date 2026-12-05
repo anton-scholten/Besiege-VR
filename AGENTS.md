@@ -53,8 +53,10 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrPace.cs                 holds the game to the headset's frame rate (or half)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
+    VrGizmos.cs               move/rotate/scale handles sized from the headset's eye, not Camera.main
     VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit,
-                              expansions statue nearer, the star field round the player (VrStars)
+                              expansions statue nearer, the star field round the player (VrStars),
+                              hit boxes round the islands' levels
     VrMeshUi.cs               buttons and windows in Besiege's mesh style; drag-scrolling lists (VrDragScroll)
     VrOptionsTab.cs           the "VR MOD" tab in Besiege's options window
     VrUpdate.cs               updates from GitHub releases (VrVersion is the mod's version)
@@ -268,7 +270,12 @@ stand-in, which drew both, flickering.
 instance against SteamVR *starts* SteamVR, so it looks for the process first (/proc, which
 Steam's container shows). Each headset session is a fresh backend and instance; when it
 ends the link answers 503, the mod's link fails and it switches VR off by itself. A session
-the player ended from the dashboard is not reopened until SteamVR restarts.
+the player ended from the dashboard is not reopened until SteamVR restarts, and a server is
+trusted only once the same `vrserver` pid has run 5 s: SteamVR's client, inside the game, starts a
+server of its own when an instance meets one on its way out, and that one crashed. What the game
+starts would inherit the launch script's `LD_PRELOAD`, `DOORSTOP_*` and `GLIBC_TUNABLES`, so
+`bvr_start` takes them out of the environment (`scrubLaunchEnvironment`; read once at start, the
+game keeps them).
 `BESIEGEVR_RUNTIME` (`monado`, `steamvr` or a manifest path) names a runtime instead, and
 then VR starts whenever it has a headset.
 
@@ -361,7 +368,7 @@ at full size. `panes.txt`'s second field is 0 space, 1 view, then `2 + hand + 2 
 Outside arrange mode every menu has handles, SteamVR-style: a bar below it (`@move:`,
 carry and dock) and an L round the bottom right corner (`@size:`, scale by distance from
 its centre), 6 mm thick with round ends (each a capsule of one-row scissor clears), the L's
-two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), lighter
+two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), Besiege's red
 while a ray is on one or a hand holds it (`ControllerResult::litHandle`; a pane is copied
 again when that changes). Each is hit 12 mm beyond what is drawn but never over the menu:
 the L is hit as its two arms. A carried menu stands square to the ray carrying it, facing back along it
@@ -423,9 +430,14 @@ pointing at the quad and moving the real pointer to the matching window pixel ma
 menu work with no change to the mod. The bindings in `controllers.cpp` mirror
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
 
+**Menus in space face the play space's origin.** Fixed windows and the title's `Title_*` panes
+are turned every frame to face the LOCAL origin (the recentre point), not the head where it was
+when they were first placed: the logo kept a 7 degree lean that way.
+
 **Windows that cannot be open together stand fixed in front.** The title's options, mod list and
 achievements, the Home menu (`RETURN_TO_MENU`), the level's options, the credits, the destroy
-question (`DestroyConfirm`) and the link notice are `fixedWindow`s in the plugin: no handles,
+question (`DestroyConfirm`), the link notice and a level's opening name and description
+(`LevelTitle`: at the horizon, not modal, hidden by its pixels when it fades) are `fixedWindow`s in the plugin: no handles,
 placed by `placeFixed` when first seen or after 30 frames unseen, at the mod list's scale. On the
 title they face the way the logo does, and stand at 0.65 of the scene's focus depth (no nearer
 than 0.35 m), shrunk to look as large as at the logo's distance (`fixedScale`), so they are in
@@ -434,12 +446,29 @@ focus follows the nearest, `NearestWorldMetres`) they move in again. Elsewhere t
 straight ahead. The black-sample probe never hides them: the title's options window is mostly
 empty and measured as hidden.
 The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, the big options
-(title and level), the destroy question and the link notice. While one is open it is the only menu
+(title and level), the destroy question, the level editor's "delete the level?"
+(`CLEAR_LEVEL_WARNING`), loading and saving (`FileBrowserView`), the achievements (`JournalCanvas_`
+on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
+are shown twice as large (`important`, not saved), but never wider than 1.4 times their distance
+(about 70 degrees): the file browser is the whole screen wide and ran out of the view. One opened
+over another (achievements from the Home menu) stands 0.15 m nearer. The file browser's tabs come
+again as a canvas across the top of the screen (`Tabs…Canvas…`); that copy is left out
+(`VrPanes.DuplicateTabs`), the browser shows its own. While one is open it is the only menu
 drawn (the rest could not be used and showed through), only it takes the controllers, and the mod
 darkens the eyes (`VrRig.DimEye`) while `VrPanes.ModalOpen`. Outside the title they stand where the
 play space faces (LOCAL -Z), not where the head looked. A veil quad near the head darkened the
 world first; Monado did not draw a quad much wider than the view that close. The destroy
 question's lines are named `TooltipText`: not tips (`VrPanes.InTooltip`, `FindRaised`).
+
+**Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
+too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round
+(`turnedRound`). Menus with a background show their back as a dark, blurred card: when a back
+menu's picture changes the plugin draws it into its swapchain through `Backend::backSide` (three
+blits down to 32 px, a 13-tap blur at 35 % brightness), and its raised parts and handles are not
+drawn and it takes no clicks. Soft-keyed title text (logo, corner buttons) and tips keep their
+picture, so they read the right way round from behind; a block's 3D model (lift 4) stays, placed
+on the turned quad. No extra layers; `BESIEGEVR_TEST_BACKS` shows every back image unturned, for
+a test with a still head.
 
 **"Link opened in your browser, check your desktop!"** `Application.OpenURL` is an internal call
 with no body; the loader gives it one that counts the links (`Loader.UrlsOpened`) and calls an
@@ -476,7 +505,7 @@ The credits are one window ("Credits"), not header, names and footer apart.
 
 **The title's sky is round the player** (`VrStars`, in VrTitleFx). Besiege's starfield is a picture
 behind the planets, a wall in the headset; it and the glows behind the planets (`STARS BG`,
-`Bg GlowPlanet*`) are hidden (`HideBackdrop`). A mesh of 2600 additive star quads, each at 45-100 %
+`Bg GlowPlanet*`), and the smoke behind the main planet (`MAIN/Smoke`, material `MenuSmoke`), are hidden (`HideBackdrop`). A mesh of 2600 additive star quads, each at 45-100 %
 of the radius, and a few faint tinted clouds on a sphere about the title's eye anchor
 (`VrRig.TitleEye`, 40 m at the title's scale or within the far plane) is drawn by the title camera
 on the planets' layer, with three comets (a dynamic mesh, heads on great circles with fading
@@ -488,7 +517,24 @@ looks down 28°; taken whole, the islands tilted forward. `TitleAnchor` keeps th
 camera's line through the scene at the title's distance but turns it to yaw only, about the islands
 by `islandYaw` (right stick, reset in each scene). The isle's name (`Title_KingdomName`) takes the
 logo's place and scale every frame, and a level's name and objectives (`Title_<LEVEL>_TT`) stand
-just below it (`placeByLogo`).
+just below it (`placeByLogo`). On the title the same goes for what an island or planet under the
+pointer is (`HUD Cam/TOOLTIPS/<NAME> TOOLTIP`, shown ones have renderers on), as
+`Title_<NAME> TOOLTIP_TT`, below the whole logo. The star field is not made there (it floated over
+the sea), and the back arrow (`Title_BackArrow`, 81 px) is three times the size.
+A level takes the mouse only on its island's flat top (a MeshCollider under its Rigidbody); from
+the headset's lower view, rays through its buildings passed over that and picked the island
+behind. Each `LoadALevel` gets a trigger `BoxCollider` round its island, what stands on it and
+the top quarter of its rock pillar (`LevelHitBoxes`), a child of its Rigidbody, so Unity's mouse events still go to the level
+(`queriesHitTriggers` is on); destroyed with the title effects. `BESIEGEVR_AIM_AT=<object>` aims
+the world pointer from the head at an object and logs what the ray and Unity's own mouse events
+(`SendMouseEvents.m_LastHit`) hit; park the mouse on the pointer pixel it logs. The left stick
+walks over the islands as in a level (`walked`, added to the title anchor and every held camera's).
+On the title the expansions (`Mover/MAIN/DLCS/SPACE DLC`, `WATER DLC`: spheres at their origin,
+the water world drawn metres off it) and the multiverse's black hole get the same kind of box
+round what they draw (`TitleHitBoxes`). The black hole is three quads at different depths that
+`LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
+eyes' render it is turned to the head (`FaceHead`, +Z at it) and put back after (`UnfaceHead`).
+It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null.
 
 **The mod updates itself from GitHub releases** (`VrUpdate`). At start, unless `checkUpdates` is
 off, it asks the GitHub API for the latest release; a tag above `VrVersion.Current` carrying the
@@ -507,7 +553,23 @@ name). Saved to settings.txt half a second after the last change.
 
 **The right stick orbits the camera; its click is a middle click.** Right stick sideways (flag 32,
 offset 204) turns `MouseOrbit.x` 90° a second; pressing the stick is the middle mouse button,
-which in Besiege centres the camera on what the pointer is on.
+which in Besiege centres the camera on what the pointer is on. On the title it spins the planet as
+a right-button drag does (`PlanetRotateMouse`'s Rigidbody, angular velocity about up; its own drag
+stops it); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
+heading of its own (`tableYaw`), so `MouseOrbit.x` showed nothing: there the stick turns `tableYaw`.
+
+**The right grip deletes in the world.** Pointing into the world, the right grip holds `Delete`
+(`HeldKeys deleteKeys`), Besiege's delete key for blocks and level objects, which keeps deleting
+while held; on a menu it is still a right click.
+
+**Gizmos are sized for the headset.** Besiege's move, rotate and scale handles
+(`ScaleRelativeToCamera`) scale themselves each LateUpdate by their distance from `Camera.main`'s
+plane and its field of view, and that camera is not where the eyes are: they came out far too
+large. `VrGizmos` rescales them at end of frame from the headset eye's plane (`initialScale`,
+private, times `gizmoScale`). They are drawn by `Main Camera/3D Hud Cam` (layer 23, clear
+Nothing); the main camera is deferred, so its depth never reached the back buffer on the monitor
+either, but in an eye texture it did and hid the handles inside blocks: that camera clears depth
+for its eye render.
 
 ## Testing
 
