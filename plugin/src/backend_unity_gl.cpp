@@ -146,6 +146,13 @@ void main() {
     if (key == 1) c.a = m > 2.5 / 255.0 ? icons : 0.0;   // black see-through (fanned bars, raised parts)
     if (key == 6) c.a = icons;               // a whole menu of icons
     if (key == 2) c.a = min(1.0, m * 3.0);  // premultiplied: over black, as drawn; edges soft
+    // Soft, over a grey card of its own (Krolmar's name: its picture has a translucent grey
+    // background, up to 0.26 bright): what is no brighter than that goes.
+    if (key == 7) {
+        float a = clamp((m - 0.28) * 4.0, 0.0, 1.0);
+        c.rgb *= a / max(min(1.0, m * 3.0), 1e-4);
+        c.a = a;
+    }
     if (key == 3) c.a = menu;                // a whole menu
     if (key == 4) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // hard: a 3D model's picture
     if (key == 5) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // tips and info: opaque, to be read over anything
@@ -181,24 +188,17 @@ void main() {
 }
 )";
 
-// A menu's back (seen from behind): its own picture shrunk to a few dozen pixels and drawn back
-// over it, softened by 13 taps, darkened, alpha kept (soft at the edges), so the back reads as a
-// dark, blurred card of the menu's shape rather than its text mirrored.
+// A menu's back (seen from behind): the menu's shape only, filled with Besiege's dark menu
+// background at the player's menu opacity: no icons, no text, no blur. Where the menu is
+// see-through (between the fanned bars' tiles) the back is too.
 const char* kBackFragmentShader = R"(#version 130
 uniform sampler2D small;
 uniform vec2 size;     // the menu's image, pixels
-uniform vec2 texel;    // one texel of the small copy, in texture coordinates
+uniform vec2 texel;    // x: the back's alpha (the menu opacity)
 out vec4 color;
 void main() {
-    vec2 uv = gl_FragCoord.xy / size;
-    vec4 c = texture(small, uv) * 0.16;
-    for (int i = 0; i < 6; i++) {
-        float a = float(i) * 1.0472;
-        vec2 d = vec2(cos(a), sin(a));
-        c += texture(small, uv + d * texel * 0.8) * 0.08;
-        c += texture(small, uv + vec2(d.y, -d.x) * texel * 1.6) * 0.06;
-    }
-    color = vec4(c.rgb * 0.35, c.a);
+    float a = smoothstep(0.01, 0.06, texture(small, gl_FragCoord.xy / size).a) * texel.x;
+    color = vec4(vec3(0.035, 0.035, 0.04) * a, a);
 }
 )";
 
@@ -561,7 +561,9 @@ struct UnityGlBackend::Impl {
 
     GLuint backProgram = 0;
     GLint backSizeAt = -1, backTexelAt = -1, backCornerAt = -1;
-    GLuint backTex[3] = {0, 0, 0};  // 512, 128 and 32 pixels square: the picture shrunk in steps
+    GLuint backTex[3] = {0, 0, 0};  // [0]: a copy of the menu's image to read its shape from
+    int backW = 0, backH = 0;
+    float backAlpha = 0.85f;
 
     void makeBackGl() {
         GLuint vs = compileShader(GL_VERTEX_SHADER, kBlurVertexShader);
@@ -588,9 +590,6 @@ struct UnityGlBackend::Impl {
         backSizeAt = glGetUniformLocation(backProgram, "size");
         backTexelAt = glGetUniformLocation(backProgram, "texel");
         glUseProgram(0);
-        sizeTexture(backTex[0], 512, 512);
-        sizeTexture(backTex[1], 128, 128);
-        sizeTexture(backTex[2], 32, 32);
     }
 
     void backSide(GLuint image, int w, int h) {
@@ -603,9 +602,12 @@ struct UnityGlBackend::Impl {
             glBlitFramebuffer(0, 0, fw, fh, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         };
         glDisable(GL_SCISSOR_TEST);
-        shrink(image, w, h, backTex[0], 512, 512);
-        shrink(backTex[0], 512, 512, backTex[1], 128, 128);
-        shrink(backTex[1], 128, 128, backTex[2], 32, 32);
+        if (backW != w || backH != h) {
+            sizeTexture(backTex[0], w, h);
+            backW = w;
+            backH = h;
+        }
+        shrink(image, w, h, backTex[0], w, h);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0);
         glViewport(0, 0, w, h);
@@ -613,12 +615,12 @@ struct UnityGlBackend::Impl {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, backTex[2]);
+        glBindTexture(GL_TEXTURE_2D, backTex[0]);
         glUseProgram(backProgram);
         static const float whole[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
         glUniform2fv(backCornerAt, 4, whole);
         glUniform2f(backSizeAt, float(w), float(h));
-        glUniform2f(backTexelAt, 1.0f / 32.0f, 1.0f / 32.0f);
+        glUniform2f(backTexelAt, backAlpha, 0.0f);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glUseProgram(0);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -753,6 +755,7 @@ struct UnityGlBackend::Impl {
         glUseProgram(keyProgram);
         glUniform2i(offsetAt, a.x, a.y);
         glUniform1f(floorAt, layout.menuOpacity);
+        backAlpha = std::max(0.5f, std::min(1.0f, layout.menuOpacity));
         panelLayout = layout;
         for (Pane& p : panelLayout.panes) {
             const Rect& r = p.atlas;
@@ -761,7 +764,7 @@ struct UnityGlBackend::Impl {
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
             // The time knob's dial (VRTimeKnob) is a dark disc on black: cut out, round, opaque.
-            glUniform1i(keyAt, p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) || p.name == "VRTimeKnob" ? 5 : p.keyed ? 1
+            glUniform1i(keyAt, p.softKey ? (p.name == "Title_KingdomName" ? 7 : 2) : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) || p.name == "VRTimeKnob" ? 5 : p.keyed ? 1
                                    : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }

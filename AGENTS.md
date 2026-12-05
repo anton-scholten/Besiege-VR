@@ -222,6 +222,10 @@ nothing for that render (`QuietPreCull`); at end of frame they render again into
 window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
 finds in the window (MaxRects). When they do not all fit, only the largest shrink, down to a
 common size (`cap`): one factor for all, the skin picker opening blurred every menu.
+While an important (modal) window is open only it and its raised parts are packed
+(`VrAtlas.ModalPane`, the plugin's `modalWindow` list): the plugin shows nothing else then,
+and beside four or five other menus the options window was shrunk and blurry, or with no room
+beside the kept tiles did not show at all until another menu moved.
 Each Besiege mesh menu is then drawn again with the other menus' renderers switched off and
 its rectangle copied over (`RenderMenusApart`, `vr menusapart off`): menus overlap on a
 monitor (the block bar's popup over the level editor's window), and in VR that showed as
@@ -453,10 +457,13 @@ over it keeps the click from the world); the left grip, pressed with the left ra
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
 100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm
 over the left controller, upright and level, facing the head (`knobDial`), no handles, no clicks;
-opaque wherever not black (key 5) and kept out of the menu blur, which drew a blurred rectangle
-round it. The time-scale label is Besiege's font at 48 px just under the arc. Besiege's own
+opaque wherever not black (key 5), kept out of the menu blur, which drew a blurred rectangle
+round it, and submitted with alpha (`seeThrough`), without which the disc stood in a black
+square. The time-scale label is Besiege's font at 48 px just under the arc. Besiege's own
 progress bar (`HUD/ProgressBar`) is no menu while the fan is on: in the sandbox it floated as an
-empty strip. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
+empty strip. In the level editor (`StatMaster.isMP`) Besiege shows its bar whenever the level
+simulates, goal or none; there the progress arc shows only for a level with objectives
+(`WinCondition.fullObjectiveObjectCount`) or once progress is made. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
 the knob turning, for a test without controllers.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
@@ -498,9 +505,10 @@ question's lines are named `TooltipText`: not tips (`VrPanes.InTooltip`, `FindRa
 
 **Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
 too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round
-(`turnedRound`). Menus with a background show their back as a dark, blurred card: when a back
-menu's picture changes the plugin draws it into its swapchain through `Backend::backSide` (three
-blits down to 32 px, a 13-tap blur at 35 % brightness), and its raised parts and handles are not
+(`turnedRound`). Menus with a background show their back as their shape only, filled with
+Besiege's dark menu background at the menu opacity: no icons, no text, no blur (the fanned bars'
+backs are their tiles). When a back menu's picture changes the plugin redraws it through
+`Backend::backSide` from a full-size copy of its own picture's alpha; its raised parts are not
 drawn and it takes no clicks. Soft-keyed title text (logo, corner buttons) and tips keep their
 picture, so they read the right way round from behind; a block's 3D model (lift 4) stays, placed
 on the turned quad. No extra layers; `BESIEGEVR_TEST_BACKS` shows every back image unturned, for
@@ -563,13 +571,23 @@ They have no dark card when they rise on hover (`VrRig.Backed`). On the title th
 pointer is (`HUD Cam/TOOLTIPS/<NAME> TOOLTIP`, shown ones have renderers on), as
 `Title_<NAME> TOOLTIP_TT`, below the whole logo. The star field is not made there (it floated over
 the sea), and the back arrow (`Title_BackArrow`, 81 px) is three times the size.
+The sea (`Floor`, about a kilometre across) ended well below the horizon in the level view: a copy
+twelve times as wide lies just under it (`VrTitleFx.ExtendSea`) and the eyes' far plane reaches
+its edge (`SeaReach`). Krolmar's camera carries a grey `FOG SPHERE` and a `Hidden/FogVolume`, both
+beyond the game's far plane; inside the far plane they filled the sky bright cyan, so they are
+hidden there. Krolmar's name picture has a translucent grey background (up to 0.26 bright),
+which soft keying made a card: the world's name is keyed from 0.28 (key 7).
 A level takes the mouse only on its island's flat top (a MeshCollider under its Rigidbody); from
 the headset's lower view, rays through its buildings passed over that and picked the island
-behind. Each `LoadALevel` gets trigger `BoxCollider`s (`LevelHitBoxes`): one round its island
-and the top quarter of its rock pillar, and one round each mesh standing on it, on that mesh's
-own transform. One box round everything was mostly air; on Tolbrynd a long prop and the near
-levels' towers made boxes that took the clicks meant for the far middle levels. All are under
-the level's Rigidbody, so Unity's mouse events still go to the level
+behind. Each `LoadALevel` gets one trigger `BoxCollider` (`LevelHitBoxes`): as wide as its
+island's top, from a little below that top (the rim of the rock pillar) up to the highest mesh
+standing on it (not sea or sky planes, not particles). Boxes round each mesh on it, and before
+that one round the island, its pillar and everything near it, reached over the levels behind and
+took their clicks. From the default eye 16/16, 18/19, 10/10 and 9/10 levels are reachable
+(`BESIEGEVR_TRACE_HOVER` logs it per level); the two that are not stand wholly behind a higher
+island and are not seen either. Unity's mouse events cast only to the far plane (the property),
+so while the world pointer holds the title camera its far plane reaches the eye's
+(`VrRig.TitleFar`). The box is under the level's Rigidbody, so Unity's mouse events still go to the level
 (`queriesHitTriggers` is on); destroyed with the title effects. `BESIEGEVR_AIM_AT=<object>` aims
 the world pointer from the head at an object and logs what the ray and Unity's own mouse events
 (`SendMouseEvents.m_LastHit`) hit; park the mouse on the pointer pixel it logs. The left stick

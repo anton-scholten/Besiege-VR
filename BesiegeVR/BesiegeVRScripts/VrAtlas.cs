@@ -54,9 +54,15 @@ namespace BesiegeVR
         public static void Pack(List<VrPane> panes, VrLayout layout)
         {
             order.Clear();
+            // While an important window is open the plugin shows nothing else, so nothing else is
+            // packed: beside four or five other menus it was shrunk and blurred, and with no room
+            // left beside the kept tiles it did not show until another menu moved.
+            bool modal = false;
+            foreach (VrPane p in panes) modal = modal || (p.Lift == 0 && ModalPane(p.Name));
             foreach (VrPane p in panes)
             {
                 p.Atlas = new Rect();
+                if (modal && !ModalPane(p.Name) && !(p.Lift > 0 && ModalPane(p.Parent))) continue;
                 order.Add(p);
             }
             order.Sort(TallerFirst);
@@ -97,6 +103,15 @@ namespace BesiegeVR
                 Rect r;
                 if (placed.TryGetValue(p.Name, out r)) kept[p.Name] = r;
             }
+        }
+
+        /// <summary>The plugin's modalWindow(), by pane name.</summary>
+        public static bool ModalPane(string name)
+        {
+            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
+                   name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
+                   name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
+                   name == "LEVEL_SETTINGS";
         }
 
         static int TallerFirst(VrPane a, VrPane b)

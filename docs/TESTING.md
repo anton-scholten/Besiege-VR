@@ -32,7 +32,14 @@ click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). I
 
 `BESIEGEVR_TRACE_HOVER=1` logs every 2 s the block under the mouse (`AddPiece.HoveredBlock`),
 whether Besiege thinks the interface covers it (`hudOccluding`, `IsPointerOverGameObject`) and the
-mouse, and on the title what the eye is moved onto (`title view: focus …, shift …, push …`).
+mouse, Besiege's progress bar and win condition (`progress: …`), on the title what the eye is
+moved onto (`title view: focus …, shift …, push …`), and on a world's islands each level's hit
+box and how many of 25 rays from the eye over that box reach it (`islands: <level> takes …`).
+`BESIEGEVR_DUMP_TREE=big` lists the renderers over 20 units wide (sea, sky, fog volumes).
+Monado's simulated window opens over the middle of the screen and takes the pointer there: move
+it aside (`XMoveWindow`) before clicking the game through XTest. `BESIEGEVR_CLICK_ISLAND` takes
+`LevelSelect` (Ipsilon), `LevelSelect2` (Tolbrynd), `LevelSelect3` (Valfross), `LevelSelect4`
+(Krolmar) or `LevelEditor`.
 `BESIEGEVR_TRACE_HOVER=buttons` adds where each tool button's collider is, in the game's pixels.
 The window shows the menus packed, not where the game has them, so click those (times the
 window's size over the game's, 1.5 for a 2560 × 1440 game in a 4K window), not what the window

@@ -1695,7 +1695,9 @@ struct XrHelper::Impl {
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
-            t.seeThrough = p.keyed || translucentMenu(p);
+            // The dial is cut out by its own key (5) but is no translucent menu (no blur behind):
+            // submitted without alpha it was a black square round the disc.
+            t.seeThrough = p.keyed || translucentMenu(p) || knobDial(p.name);
             t.modal = modalWindow(p.name);
             out.push_back(t);
             if (fixedWindow(p.name) || t.back || knobDial(p.name)) continue;  // no handles (none on a back either)

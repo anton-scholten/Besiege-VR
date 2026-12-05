@@ -51,6 +51,13 @@ namespace BesiegeVR
             VrLog.Info("hover: block " + (b != null ? b.name : "none") + ", hud occluding " + (hudOccluding != null ? hudOccluding.GetValue(ap) : "?")
                        + ", over uGUI " + (UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
                        + ", mouse " + Input.mousePosition);
+            DestructionBar db = Object.FindObjectOfType<DestructionBar>();
+            WinCondition wc = WinCondition.Instance;
+            if (db != null)
+                VrLog.Info("progress: bar percent " + db.percent + " full " + db.fullPercent + " active " + db.gameObject.activeInHierarchy
+                           + " isMP " + StatMaster.isMP + " simulating " + StatMaster.levelSimulating
+                           + (wc != null ? ", win: toWin " + wc.percentageToWin + " objects " + wc.objectiveObjectCount + "/" + wc.fullObjectiveObjectCount
+                              + " completion " + wc.completion : ", no WinCondition"));
             // BESIEGEVR_TRACE_HOVER=buttons: where each tool button's collider is on the screen, in
             // the game's pixels (the window shows the packed menus, not where the game has them).
             if (traceHover.Contains("buttons"))
@@ -471,6 +478,20 @@ namespace BesiegeVR
                             string path = b.name;
                             for (Transform t = b.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
                             VrLog.Info("button " + path + (b.IsInteractable() ? "" : " (not interactable)"));
+                        }
+                        continue;
+                    }
+                    if (root == "big")
+                    {
+                        // The largest renderers (sea, sky, backdrops), widest first in no order.
+                        foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+                        {
+                            if (!r.enabled || Mathf.Max(r.bounds.size.x, r.bounds.size.z) < 20f) continue;
+                            string path = r.name;
+                            for (Transform t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            Material m = r.sharedMaterial;
+                            VrLog.Info("dump: big " + r.GetType().Name + " L" + r.gameObject.layer + " " + path + " " + r.bounds
+                                       + " mat " + (m != null ? m.name + " / " + (m.shader != null ? m.shader.name : "?") : "none"));
                         }
                         continue;
                     }
@@ -1794,6 +1815,8 @@ namespace BesiegeVR
                 Quaternion turn = Quaternion.Euler(0f, islandYaw, 0f);
                 rotation = Quaternion.Euler(0f, t.eulerAngles.y + islandYaw, 0f);
                 position = target - turn * t.forward * (distance * scale) + Vector3.up * (VrSettings.TitleLower * scale);
+                // The sea copied out to the horizon (VrTitleFx.ExtendSea) is that far off.
+                back = Mathf.Max(back, VrTitleFx.SeaReach - c.farClipPlane);
             }
             // The planets a little lower than straight ahead: the player looks down on them; and
             // the world in view (the planet, or an expansion's or the sandboxes' world swung in)

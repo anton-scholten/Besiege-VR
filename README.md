@@ -129,7 +129,7 @@ check for updates. They are saved in `~/.config/besiege-vr/settings.txt`.
 the level?", loading and saving, the achievements) open straight ahead, twice as large, alone: the
 other menus are hidden and the world darkened until you close them.
 
-**Behind a menu** you see its back: a dark, blurred card, not the menu mirrored. The title's logo
+**Behind a menu** you see its back: its dark background in its shape, without icons or text, not the menu mirrored. The title's logo
 and buttons read the right way round from behind too.
 
 **Move, rotate and scale handles** (the level editor's and the machine tools') are sized for
@@ -144,7 +144,7 @@ as the sandboxes' statue does on the right; they and the multiverse's black hole
 anywhere on what you see of them.
 
 **A world's islands** (click a continent on the title's planet) are seen level from above; turn
-round them with the right stick and walk over them with the left. A level is picked anywhere
+round them with the right stick and walk over them with the left; the sea runs to the horizon. A level is picked anywhere
 on its island, the top of its rock pillar and what stands on it. Their name stands just above the horizon with the back arrow beside
 it, and the level you point at (its island, the top of its rock pillar and what stands on it)
 is described under it.

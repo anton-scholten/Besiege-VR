@@ -62,7 +62,11 @@ namespace BesiegeVR
             foreach (SoundRipple r in Object.FindObjectsOfType<SoundRipple>())
                 Hide(r.GetComponent<Renderer>());
             if (Time.unscaledTime >= nextBackdropScan) HideBackdrop();
-            if (islands) LevelHitBoxes();
+            if (islands)
+            {
+                LevelHitBoxes();
+                ExtendSea();
+            }
             else TitleHitBoxes();
         }
 
@@ -224,9 +228,12 @@ namespace BesiegeVR
         /// "Green" MeshCollider under its Rigidbody); the castle, flags and figures on it have
         /// none. Besiege looks down on them, so the top is under everything drawn. From the
         /// headset's level view, rays through the buildings passed over that top and picked the
-        /// island behind. Each level gets a trigger box round its island's top, the upper quarter
-        /// of its rock pillar and what stands on it, a child
-        /// of its Rigidbody, so Unity's mouse events go to the level as before. Removed with the rest.
+        /// island behind. Each level gets one trigger box, a child of its Rigidbody, so Unity's
+        /// mouse events go to the level as before: as wide as its island's top, from a little
+        /// below that top (the rim of the rock pillar) up to the highest of what stands on it.
+        /// Boxes round each mesh on it, and before that one box round the island, its pillar and
+        /// everything near it, reached over the levels behind (a long prop, a neighbour's tower)
+        /// and took their clicks. Removed with the rest.
         /// </summary>
         void LevelHitBoxes()
         {
@@ -240,63 +247,74 @@ namespace BesiegeVR
                 foreach (Collider c in level.GetComponentsInChildren<Collider>())
                     if (!c.isTrigger && (top == null || c.bounds.size.sqrMagnitude > top.bounds.size.sqrMagnitude)) top = c;
                 if (top == null) continue;
-                // The island's top and the upper quarter of the rock pillar it stands on, as one
-                // box as wide as the island; then a box of its own round each mesh standing on it,
-                // turned with it. One box round everything was mostly air: a neighbour's tower or
-                // a long prop made it reach over the levels behind (Tolbrynd's far middle).
                 Bounds island = top.bounds;
-                float lowest = island.min.y;
-                foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
-                    if ((r is MeshRenderer || r is SkinnedMeshRenderer) && r.enabled) lowest = Mathf.Min(lowest, r.bounds.min.y);
-                float bottom = island.min.y - 0.25f * (island.min.y - lowest);
-                Bounds pillar = island;
-                pillar.Encapsulate(new Vector3(island.center.x, bottom, island.center.z));
-                GameObject box = new GameObject("BesiegeVR_LevelHitBox");
-                box.layer = top.gameObject.layer;
-                box.transform.SetParent(level.transform, false);
-                box.transform.position = pillar.center;
-                box.transform.rotation = Quaternion.identity;
-                Vector3 ls = box.transform.lossyScale;
-                BoxCollider bc = box.AddComponent<BoxCollider>();
-                bc.isTrigger = true;
-                bc.size = new Vector3(pillar.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), pillar.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
-                                      pillar.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
-                hitBoxes.Add(box);
-                float wide = 2f * Mathf.Max(island.size.x, island.size.z);
+                float reach = Mathf.Max(island.size.x, island.size.z);
+                // The highest thing standing on the island: meshes whose middle is over its top,
+                // not wider than it (sky and sea planes), not particles (glows, smoke).
+                float highest = island.max.y;
                 foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
                 {
                     if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer) || !r.enabled) continue;
                     Bounds rb = r.bounds;
-                    if (rb.min.y < island.min.y || rb.max.y < island.min.y) continue;   // the pillar, or under it
-                    if (Mathf.Max(rb.size.x, rb.size.z) > wide) continue;               // a sky or sea plane
-                    if (Mathf.Max(rb.size.x, rb.size.z) > 0.5f * wide)
-                        VrLog.Info("islands: wide part on " + level.name + ": " + r.name + " " + rb.size);
+                    if (rb.max.y <= island.max.y) continue;
+                    if (Mathf.Max(rb.size.x, rb.size.z) > reach * 1.2f) continue;
+                    Vector3 at = rb.center;
+                    if (Mathf.Abs(at.x - island.center.x) > island.extents.x || Mathf.Abs(at.z - island.center.z) > island.extents.z) continue;
                     Material m = r.sharedMaterial;
-                    if (m != null && m.shader != null && m.shader.name.StartsWith("Particles")) continue;   // glows
-                    Mesh mesh = null;
-                    if (r is SkinnedMeshRenderer) mesh = ((SkinnedMeshRenderer)r).sharedMesh;
-                    else
-                    {
-                        MeshFilter f = r.GetComponent<MeshFilter>();
-                        if (f != null) mesh = f.sharedMesh;
-                    }
-                    if (mesh == null) continue;
-                    // Under the level itself, posed as the mesh: a mesh below a Rigidbody of its own
-                    // would send the click to that body's object, not to the level.
-                    GameObject part = new GameObject("BesiegeVR_LevelHitBox " + r.name);
-                    part.layer = top.gameObject.layer;
-                    part.transform.SetParent(level.transform, false);
-                    part.transform.position = r.transform.TransformPoint(mesh.bounds.center);
-                    part.transform.rotation = r.transform.rotation;
-                    Vector3 world = Vector3.Scale(mesh.bounds.size, r.transform.lossyScale);
-                    Vector3 own = part.transform.lossyScale;
-                    BoxCollider pc = part.AddComponent<BoxCollider>();
-                    pc.isTrigger = true;
-                    pc.size = new Vector3(Mathf.Abs(world.x / Mathf.Max(1e-4f, Mathf.Abs(own.x))),
-                                          Mathf.Abs(world.y / Mathf.Max(1e-4f, Mathf.Abs(own.y))),
-                                          Mathf.Abs(world.z / Mathf.Max(1e-4f, Mathf.Abs(own.z))));
-                    hitBoxes.Add(part);
+                    if (m != null && m.shader != null && m.shader.name.StartsWith("Particles")) continue;
+                    highest = Mathf.Max(highest, rb.max.y);
                 }
+                float bottom = island.min.y - 0.1f * reach;
+                Bounds box = new Bounds(island.center, Vector3.zero);
+                box.SetMinMax(new Vector3(island.min.x, bottom, island.min.z), new Vector3(island.max.x, highest, island.max.z));
+                GameObject go = new GameObject("BesiegeVR_LevelHitBox");
+                go.layer = top.gameObject.layer;
+                go.transform.SetParent(level.transform, false);
+                go.transform.position = box.center;
+                go.transform.rotation = Quaternion.identity;
+                Vector3 ls = go.transform.lossyScale;
+                BoxCollider bc = go.AddComponent<BoxCollider>();
+                bc.isTrigger = true;
+                bc.size = new Vector3(box.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), box.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
+                                      box.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+                hitBoxes.Add(go);
+                if (traceBoxes) VrLog.Info("islands: box for " + level.name + " " + box.center + " size " + box.size + " (top " + island.size + ")");
+            }
+            if (traceBoxes && boxesLogged && !picksTested && VrRig.TitleEye != Vector3.zero)
+            {
+                // From the eye at each level's middle, a little over its island's top: whose box
+                // takes the ray (another level's only where that one stands in front).
+                picksTested = true;
+                int right = 0, wrong = 0;
+                foreach (LoadALevel level in boxed)
+                {
+                    if (level == null) continue;
+                    BoxCollider own = null;
+                    foreach (BoxCollider bc in level.GetComponentsInChildren<BoxCollider>())
+                        if (bc.name == "BesiegeVR_LevelHitBox") own = bc;
+                    if (own == null) continue;
+                    Bounds ob = own.bounds;
+                    Vector3 eye = VrRig.TitleEye;
+                    // A 5 x 5 grid over the box, as seen: the share of it whose ray reaches it.
+                    int mine = 0, all = 0;
+                    string blocker = "";
+                    for (int i = 0; i < 5; i++)
+                        for (int j = 0; j < 5; j++)
+                        {
+                            Vector3 aim = new Vector3(ob.center.x + ob.extents.x * (i - 2) * 0.4f,
+                                                      ob.min.y + ob.size.y * (0.1f + 0.2f * j), ob.center.z);
+                            RaycastHit hit;
+                            all++;
+                            if (!Physics.Raycast(eye, (aim - eye).normalized, out hit, 10000f)) continue;
+                            LoadALevel got = hit.collider.GetComponentInParent<LoadALevel>();
+                            if (got == level) mine++;
+                            else if (blocker.Length == 0) blocker = got != null ? got.name : hit.collider.name;
+                        }
+                    if (mine > 0) right++;
+                    else wrong++;
+                    VrLog.Info("islands: " + level.name + " takes " + mine + " of " + all + " rays" + (blocker.Length > 0 ? ", others to " + blocker : ""));
+                }
+                VrLog.Info("islands: picks from the eye: " + right + " right, " + wrong + " not");
             }
             if (hitBoxes.Count > 0 && !boxesLogged)
             {
@@ -305,7 +323,66 @@ namespace BesiegeVR
                            + Physics.queriesHitTriggers + ")");
             }
         }
-        bool boxesLogged;
+        bool boxesLogged, picksTested;
+
+        // --- the islands' sea, out to the horizon ---
+
+        GameObject sea;
+        Renderer seaFor;
+        const float SeaGrow = 12f;   // the copy is this many times the game's sea, about 12 km across
+        /// <summary>Title units the eyes' far plane must reach on a world's islands for the sea.</summary>
+        public static float SeaReach;
+
+        /// <summary>
+        /// A world's islands stand in a sea (the "Floor" plane, Water material, about a kilometre
+        /// across). Besiege looks down on it; from the headset's level view its edge was a line
+        /// well below the horizon with bare sky under it. A copy, SeaGrow times as wide, lies just
+        /// under it, so the sea runs to the horizon; the eyes' far plane is pushed out to reach it
+        /// (SeaReach, VrRig.TitleAnchor). Destroyed with the rest.
+        /// </summary>
+        void ExtendSea()
+        {
+            if (sea != null && seaFor != null) return;
+            SeaReach = 0f;
+            // Krolmar's camera carries a grey sphere 1.2 km round it (FOG SPHERE) and a fog volume
+            // 900 m across (Hidden/FogVolume), both mostly beyond the game's far plane; with the
+            // far plane out at the sea's edge the fog filled the sky bright cyan behind the name.
+            foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+            {
+                if (!r.enabled) continue;
+                Material fm = r.sharedMaterial;
+                if (r.name == "FOG SPHERE" || (fm != null && fm.shader != null && fm.shader.name == "Hidden/FogVolume")) Hide(r);
+            }
+            Renderer best = null;
+            foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+            {
+                if (!(r is MeshRenderer) || !r.enabled || r.gameObject.name.StartsWith("BesiegeVR")) continue;
+                Material m = r.sharedMaterial;
+                // Ipsilon's and Tolbrynd's sea is "Water 1"; Valfross's and Krolmar's have their
+                // own materials, but every one is the scene's "Floor".
+                if (m == null || !(m.name.StartsWith("Water") || r.name == "Floor")) continue;
+                if (Mathf.Min(r.bounds.size.x, r.bounds.size.z) < 200f) continue;
+                if (best == null || r.bounds.size.x > best.bounds.size.x) best = r;
+            }
+            if (best == null) return;
+            MeshFilter f = best.GetComponent<MeshFilter>();
+            if (f == null || f.sharedMesh == null) return;
+            sea = new GameObject("BesiegeVR Sea");
+            sea.layer = best.gameObject.layer;
+            sea.transform.position = best.transform.position - Vector3.up * (0.02f * best.bounds.size.x / 1000f + 0.05f);
+            sea.transform.rotation = best.transform.rotation;
+            Vector3 ls = best.transform.lossyScale;
+            sea.transform.localScale = new Vector3(ls.x * SeaGrow, ls.y, ls.z * SeaGrow);
+            sea.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
+            MeshRenderer mr = sea.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = best.sharedMaterials;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            seaFor = best;
+            SeaReach = 0.5f * SeaGrow * Mathf.Max(best.bounds.size.x, best.bounds.size.z);
+            VrLog.Info("islands: sea " + best.name + " " + best.bounds.size + " copied " + SeaGrow + " times as wide");
+        }
+        static readonly bool traceBoxes = (System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") ?? "").Length > 0;
 
         float nextBackdropScan;
 
@@ -372,11 +449,16 @@ namespace BesiegeVR
             foreach (GameObject box in hitBoxes)
                 if (box != null) Object.Destroy(box);
             hitBoxes.Clear();
+            if (sea != null) Object.Destroy(sea);
+            sea = null;
+            seaFor = null;
+            SeaReach = 0f;
             boxed.Clear();
             boxedRoots.Clear();
             UnfaceHead();
             blackHole = null;
             boxesLogged = false;
+            picksTested = false;
             RestoreColumn();
         }
 

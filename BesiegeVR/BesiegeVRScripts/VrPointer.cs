@@ -24,6 +24,7 @@ namespace BesiegeVR
             public Camera Camera;
             public int Mask;
             public bool Ortho;
+            public float Far;
         }
 
         const float FieldOfView = 20f;
@@ -100,6 +101,7 @@ namespace BesiegeVR
                     h.Camera = c;
                     h.Mask = c.cullingMask;
                     h.Ortho = c.orthographic;
+                    h.Far = c.farClipPlane;
                     held.Add(h);
                 }
                 else if (c.cullingMask != 0)
@@ -116,6 +118,10 @@ namespace BesiegeVR
                 // shoot straight down the camera's own axis: make it a perspective camera
                 // for picking. Clearing the flag resets the projection, so do it first.
                 if (c.orthographic) c.orthographic = false;
+                // Unity's mouse events cast only as far as the far plane (the property). On the
+                // title the player stands well behind the game's camera (VrRig.TitleAnchor), and
+                // the far levels of a world's islands were out of the ray's reach.
+                if (keepMask && VrRig.TitleFar > c.farClipPlane) c.farClipPlane = VrRig.TitleFar;
                 c.worldToCameraMatrix = view;
                 c.projectionMatrix = Matrix4x4.Perspective(FieldOfView, 1f, Near, c.farClipPlane);
             }
@@ -132,6 +138,7 @@ namespace BesiegeVR
                 if (h.Camera.cullingMask == 0) h.Camera.cullingMask = h.Mask;
                 h.Camera.ResetWorldToCameraMatrix();
                 h.Camera.ResetProjectionMatrix();
+                h.Camera.farClipPlane = h.Far;
                 if (h.Ortho) h.Camera.orthographic = true;
             }
             held.Clear();

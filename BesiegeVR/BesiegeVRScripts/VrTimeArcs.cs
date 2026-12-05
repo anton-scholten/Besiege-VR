@@ -199,7 +199,7 @@ namespace BesiegeVR
             if (progress >= 0f)
             {
                 AddArc(band, rProgress - wProgress * 0.5f, rProgress + wProgress * 0.5f, a0, a0 - span, bandColour, true);
-                if (progress > 0.001f)
+                if (progress > 0.005f)
                     AddArc(over, rProgress - wProgress * 0.3f, rProgress + wProgress * 0.3f, a0, a0 - span * Mathf.Clamp01(progress), Fill, true);
             }
             band.End();
@@ -263,6 +263,14 @@ namespace BesiegeVR
             if (bar == null || !bar.gameObject.activeInHierarchy) return -1f;
             bool shown = barVisible == null || (bool)barVisible.GetValue(bar);
             if (!shown) return -1f;
+            // The level editor (and multiplayer) shows Besiege's bar whenever it simulates, goal or
+            // none; there the arc shows only for a level with objectives or once progress is made.
+            if (StatMaster.isMP)
+            {
+                WinCondition win = WinCondition.Instance;
+                bool goal = win != null && win.fullObjectiveObjectCount > 0;
+                if (!goal && bar.percent < 0.5f) return -1f;
+            }
             BarToHide = bar.transform;
             float p = barSmooth != null ? (float)barSmooth.GetValue(bar) : 0f;
             return Mathf.Clamp01(p / 100f);
