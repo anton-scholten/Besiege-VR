@@ -38,6 +38,14 @@ The plugin's stats line in `~/.config/besiege-vr/vr.log`, every 5 s, is the main
 On Monado (60 Hz, the simulated headset) the level showed 40-47 game fps, a pose age of 2-3
 frames and 12-18 % of frames replaced unshown. No log from the G2 at 90 Hz has been kept.
 
+The mod's `vr stats` (with `BESIEGEVR_STATS_EVERY`) adds a `stats frames:` line: the shortest and
+longest frame, frames over 1.5 times the target, garbage collections and the heap. With
+`BESIEGEVR_PROFILE=1` every frame over 1.5 times the target is logged as `spike:` with the mod's
+sections over 1 ms in it and whether a collection ran (the first 200), and each section in the
+stats shows the kilobytes it allocated a frame (`fan.apply=2.80/13k`). Sections timed from camera
+callbacks (`fan.prerender`) count whatever the game allocated since the last mark, so their
+kilobytes mean little.
+
 ## Likely causes, most likely first
 
 ### 1. The game runs a little below the headset's rate
@@ -67,7 +75,10 @@ unshown") and leave gaps.
 - *Fix to try:* the same as 1, pacing from the plugin. Or set `targetFrameRate` a little above
   the headset's rate and let the plugin's newest-frame choice absorb the extra frames.
 
-### 3. Periodic work in the mod (hitches at 2-4 Hz)
+### 3. Periodic work in the mod (hitches at 2-4 Hz) (fixed)
+
+The scene searches below now run only when a window opens or closes, in a new scene, or every
+few seconds at most (AGENTS.md, "No periodic searches of the scene").
 
 Several scans run on a timer instead of every frame, and they are expensive (`FindObjectsOfType`,
 `GameObject.Find`, `GetComponentsInChildren`):
@@ -87,7 +98,17 @@ A 5-15 ms spike two to four times a second would look exactly like the report.
 - *Fix to try:* cache results, invalidate on scene change or when an object is destroyed, and
   spread the remaining scans so no two run in the same frame.
 
-### 4. Garbage collection pauses
+### 4. Garbage collection pauses (measured, mostly fixed)
+
+Measured on Monado in Cottage: the mod allocated about 0.4 MB a frame, the collector ran six or
+seven times in 5 s, and each run stopped the game for 10-15 ms (`spike: ..., garbage collected`).
+Most of it was Unity's `name` (a new string from native memory on every read; the fan read
+hundreds a frame, and `Find` walked the whole block bar by name twice a frame for the search field
+and skin picker), `foreach` over a `Transform` (an enumerator object per loop),
+`GetComponentsInChildren` arrays, and log strings formatted before the check that drops them.
+Names are now kept (`VrName`), the block bar's lookups kept (`FindKept`), child loops use
+`GetChild`, and the hot `GetComponentsInChildren` calls fill kept lists. After: one or two
+collections in 5 s.
 
 Unity 5.4's Mono uses the Boehm collector: stop-the-world and not generational. The mod
 allocates every frame: the pane report string (`n=...` for every menu), `GetComponentsInChildren`
@@ -133,6 +154,22 @@ the GPU, the render thread stalls and Unity's next frame starts late.
 - *Fix to try:* read the samples back through a PBO a frame later (the menu path already maps a
   PBO), never with a synchronous `glReadPixels` on the current frame.
 
+### 8. The mod's frame takes most of the frame, and sometimes stretches
+
+The spike log shows a second kind of long frame, the commoner one on Monado: no collection, but
+every section of the mod two to three times its usual length at once (fan placement 10 ms instead
+of 4, eyes 7 instead of 3), the frame 30-45 ms. The CPU held 4.1 GHz and was three quarters idle,
+so it is not the clock. Most likely the main thread waits on Unity's render thread in calls that
+sync with it, while the GPU is busy with the eyes, the interface renders and Monado's compositor.
+On a normal frame the mod takes 10-13 ms of a 17-19 ms frame (fan placement ~3, eyes ~3, the
+interface ~2.2 a frame at uirate 2, menu search ~1), which is more than a 90 Hz frame on its own:
+on the G2 the game cannot reach 90 and runs between 45 and 90 (cause 1).
+
+- *Test:* on the G2, `BESIEGEVR_PROFILE=1` and the `spike:` lines; whether the stretched frames
+  follow the interface frames (uirate 2) or the eyes.
+- *Fix to try:* less per-frame work (the fan's placement cached per part, the interface drawn
+  less often), and `vr framerate half` while the game cannot hold the headset's rate.
+
 ## What to do first
 
 1. Play a level on the G2 with the stutter showing, then copy `~/.config/besiege-vr/vr.log` and
@@ -151,3 +188,7 @@ the GPU, the render thread stalls and Unity's next frame starts late.
 - `VrPace` holds the game to the headset's rate and halves it below 60 %.
 - The eyes are never rendered above the headset's recommended size, and the player can lower it
   ("Render resolution").
+- Scene searches no longer run on timers; the mod's garbage cut from ~0.4 MB to well under
+  0.1 MB a frame (collections from six or seven in 5 s to one or two).
+- Fan placement cut from 4.2 to about 2.7 ms a frame, the interface render from 5.6 to 4.4 ms
+  (the whole-interface picture is skipped when every menu is drawn apart).

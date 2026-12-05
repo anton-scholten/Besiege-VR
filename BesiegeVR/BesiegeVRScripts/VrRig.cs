@@ -95,6 +95,10 @@ namespace BesiegeVR
         readonly System.Diagnostics.Stopwatch timer = new System.Diagnostics.Stopwatch();
         double eyesMs, uiMs, detectMs, frameSeconds;
         int statFrames, uiRenders;
+        // Frame pacing for the stutter (docs/STUTTER.md): shortest and longest frame, frames over
+        // 1.5 times the target, and garbage collections, since the last stats.
+        float frameMin = float.MaxValue, frameMax;
+        int frameLong, gcAtStats = -1;
         readonly Dictionary<string, int> paneFrames = new Dictionary<string, int>();
         readonly List<string> paneNames = new List<string>();
         uint renderedPoseId;
@@ -631,6 +635,7 @@ namespace BesiegeVR
 
         void Frame()
         {
+            VrProf.EndFrame(Time.unscaledDeltaTime, pace.Target > 0 ? 1.5f / pace.Target : 0f);
             HandleKeys();
             bool world = HasWorldCamera();
             Camera title = world || !VrSettings.Title3D ? null : FindTitleCamera();
@@ -685,6 +690,10 @@ namespace BesiegeVR
                 detectMs += timer.Elapsed.TotalMilliseconds;
                 frameSeconds += Time.unscaledDeltaTime;
                 statFrames++;
+                float dt = Time.unscaledDeltaTime;
+                if (dt < frameMin) frameMin = dt;
+                if (dt > frameMax) frameMax = dt;
+                if (pace.Target > 0 && dt > 1.5f / pace.Target) frameLong++;
                 foreach (VrPane p in panes)
                 {
                     int seen;
@@ -1218,13 +1227,6 @@ namespace BesiegeVR
                 uiStack.Add(c);
             }
             uiStack.Sort(CompareDepth);
-            foreach (Camera c in uiStack)
-            {
-                c.targetTexture = uiTexture;
-                c.Render();
-                c.targetTexture = null;
-            }
-            VrProf.Mark("ui.whole");
             raisedDrawn.Clear();
             fanUi.FindRaised();
             VrProf.Mark("ui.findraised");
@@ -1232,7 +1234,32 @@ namespace BesiegeVR
             VrProf.Mark("ui.apart");
             RenderRaised();
             VrProf.Mark("ui.raised");
+            // The whole interface in one picture, only when some menu is painted from it: with
+            // every menu drawn apart (the level's two bars) it was a third of the cost for nothing.
+            if (WholeNeeded())
+                foreach (Camera c in uiStack)
+                {
+                    c.targetTexture = uiTexture;
+                    c.Render();
+                    c.targetTexture = null;
+                }
+            VrProf.Mark("ui.whole");
             haveUi = true;
+        }
+
+        /// <summary>Whether Composite will paint any menu from the shared picture (uiTexture):
+        /// the same choice it makes, after the menus were drawn apart.</summary>
+        bool WholeNeeded()
+        {
+            foreach (VrPane p in panes)
+            {
+                if (p.Atlas.width <= 0f || p.OwnPicture || preview.Texture(p.Name) != null) continue;
+                RenderTexture own;
+                if (raisedDrawn.Contains(p.Name) && raisedTextures.TryGetValue(p.Name, out own) && own != null) continue;
+                if (p.Root == null && uguiDrawn) continue;
+                return true;
+            }
+            return false;
         }
 
         // --- raised in VR: hovered buttons, popups and tips of the fanned bars ----------------
@@ -1336,7 +1363,7 @@ namespace BesiegeVR
                 foreach (Camera c in uiStack)
                 {
                     // Cleared above; a clearing camera (the panel's own black) would wipe the backing.
-                    if (!Experiment("keepclear") && (c.clearFlags == CameraClearFlags.SolidColor || c.clearFlags == CameraClearFlags.Skybox)) continue;
+                    if ((c.clearFlags == CameraClearFlags.SolidColor || c.clearFlags == CameraClearFlags.Skybox)) continue;
                     c.targetTexture = apartTexture;
                     c.Render();
                     c.targetTexture = null;
@@ -1391,22 +1418,12 @@ namespace BesiegeVR
         // editor's tips and icons were see-through where Besiege draws nothing behind them.
         bool Backed(VrFanUi.Raised r)
         {
-            if (Experiment("nobacking")) return false;
             // The bars' and the settings' tips have a bubble of their own, turned with the fan: a
             // card behind it showed as a second, unturned rectangle.
             // A world's name and its levels' names float over the islands with nothing behind
             // them: the name's title has a collider, rose on hover and stood on a dark card.
             if (r.Parent == "Title_KingdomName" || r.Parent.StartsWith("Title_") && r.Parent.EndsWith("_TT")) return false;
             return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
-        }
-
-        static string experiments;
-
-        // BESIEGEVR_EXPERIMENT: switches for bisecting a regression without rebuilding.
-        public static bool Experiment(string name)
-        {
-            if (experiments == null) experiments = " " + (System.Environment.GetEnvironmentVariable("BESIEGEVR_EXPERIMENT") ?? "") + " ";
-            return experiments.Contains(" " + name + " ");
         }
 
         const int BackingCorner = 16;    // pixels of the window
@@ -1564,9 +1581,8 @@ namespace BesiegeVR
             strayParents.Clear();
             GameObject hud = GameObject.Find("HUD");
             if (hud != null) strayParents.Add(hud.transform);
-            if (!Experiment("nostrays"))
-                foreach (Transform menu in apartMenus)
-                    if (menu != null && menu.parent != null && !strayParents.Contains(menu.parent)) strayParents.Add(menu.parent);
+            foreach (Transform menu in apartMenus)
+                if (menu != null && menu.parent != null && !strayParents.Contains(menu.parent)) strayParents.Add(menu.parent);
             foreach (Transform parent in strayParents)
                 foreach (Transform child in parent)
                     if (!apartMenus.Contains(child))
@@ -1790,6 +1806,15 @@ namespace BesiegeVR
                        + (VrSettings.HideEffects ? "hidden" : "shown") + ", screen interface "
                        + (VrSettings.ScreenInterface ? "on" : "off") + ", held to " + pace.Target + " fps ("
                        + VrSettings.FrameRate + ")");
+            int gc = System.GC.CollectionCount(0);
+            VrLog.Info("stats frames: " + (frameMin == float.MaxValue ? 0f : frameMin * 1000f).ToString("F1") + "-"
+                       + (frameMax * 1000f).ToString("F1") + " ms, " + frameLong + " over 1.5 x target, "
+                       + (gcAtStats < 0 ? 0 : gc - gcAtStats) + " collections, heap "
+                       + (System.GC.GetTotalMemory(false) / (1024 * 1024)) + " MB");
+            gcAtStats = gc;
+            frameMin = float.MaxValue;
+            frameMax = 0f;
+            frameLong = 0;
             if (VrProf.On) VrLog.Info("stats sections (ms a frame):" + VrProf.Take(n));
             string seen = "";
             foreach (string name in paneNames) seen += " " + name + "=" + paneFrames[name];

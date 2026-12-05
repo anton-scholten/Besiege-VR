@@ -48,7 +48,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrNative.cs               the plugin's calls (P/Invoke) and the render event
     VrSettings.cs             settings.txt in the config folder
     VrCommands.cs             `vr` console command and `vr dump`
-    VrPanes.cs                finds Besiege's menus on screen, one rectangle each
+    VrPanes.cs                finds Besiege's menus on screen, one rectangle each; VrName: kept object names
     VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
     VrPace.cs                 holds the game to the headset's frame rate (or half)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
@@ -65,7 +65,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrCloseButtons.cs         the mod list's, options' and achievements' close buttons twice as large
     VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
     VrConfetti.cs             confetti round the player when the win screen comes up
-    VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time by section, with the stats
+    VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time and garbage by section, spike frames
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor and Application.OpenURL,
                               starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -81,7 +81,7 @@ plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/input.h, input_x11.*    injecting that input: XTest into the game's window
   src/link.*                  what /frame, /model and /debug/freeze answer; the layout and events
   src/xr_math.h               pose arithmetic for placing menus
-  src/group.h                 button groups: row layout, ray-cylinder hit, slot -> window pixel
+  src/group.h                 button groups: row layout, slot -> window pixel
   src/x11_errors.*            X error handler, chained to Unity's, for our threads only
   src/fetch.cpp               HTTPS GET for the updater through the system's libcurl (bvr_fetch_*)
   third_party/openxr/         OpenXR 1.1.63 headers (render model extensions)
@@ -231,7 +231,8 @@ call returns at once; with it, Unity logged "RenderTexture.Create failed" twice 
 **Menus render at full size, into a texture, and are packed.** The interface cameras keep
 the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
 nothing for that render (`QuietPreCull`); at end of frame they render again into a
-window-sized texture, and the compositor paints each menu from it into space `VrAtlas`
+window-sized texture (only when some menu is still painted from it: `WholeNeeded`; with every
+menu drawn apart it is skipped), and the compositor paints each menu from it into space `VrAtlas`
 finds in the window (MaxRects). When they do not all fit, only the largest shrink, down to a
 common size (`cap`): one factor for all, the skin picker opening blurred every menu.
 While an important (modal) window is open only it and its raised parts are packed
@@ -441,8 +442,8 @@ reports each button of `TopBar` and `BottomBar` (`buttonMenus`) as a pane with a
 ones too (blocks sit inside their category tab), measured by the collider (tooltips grew the drawn area),
 found by type name strings (the loader blacklists `Type.Name`), rescanned twice a second. The
 plugin composes a group into one texture and shows it as one layer, a fan of upright buttons
-on half-circles with a see-through background (cylinder layers looked like a bracelet; the
-code is kept, switched off), because runtimes cap layers per frame
+on half-circles with a see-through background (cylinder layers looked like a bracelet and
+were removed), because runtimes cap layers per frame
 (`maxLayerCount`, logged; lowest-ranked layers are dropped past it). Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
@@ -690,6 +691,15 @@ every half second. They run when a window opens or closes (`VrRig.menusChanged`,
 the 1.5 s after a click. Canvases (a native type, cheap) are searched once, in `VrPanes`, and
 `VrPanel` takes that list. Type-name walks over a button's behaviours are cached per instance
 (`VrPanes.HasButtonBehaviour`, `VrFanUi.TypeOf`).
+
+**No garbage in per-frame paths.** Unity 5.4's Mono collects stop-the-world, 10-15 ms a time
+(the `spike:` log): at 0.4 MB a frame of the mod's garbage that was a hitch more than once a
+second. Unity's `name` makes a new string on every read: read it through `VrName.Of` (kept per
+instance, forgotten every 4 s and in each new scene). Loop over a transform's children with
+`GetChild`, not `foreach` (an enumerator object each time); fill kept lists with
+`GetComponentsInChildren(bool, List)`; build log strings only once they will be logged. The block
+bar's search field and skin picker are kept once found (`VrFanUi.FindKept`), not looked up by
+name through every block twice a frame. `BESIEGEVR_PROFILE` shows each section's kilobytes.
 
 **Controllers bind through every common profile.** `controllers.cpp` suggests the same actions for
 Index, Touch, Vive, WMR, the simple controller and, behind their extensions when the runtime offers

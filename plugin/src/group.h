@@ -1,5 +1,5 @@
 // Buttons of one group composed into one texture (docs/DESIGN-BUTTONS.md): the layout of the
-// slots, which slot a point of the texture is in, and where a ray meets a cylinder layer.
+// slots, and which slot a point of the texture is in.
 // Plain arithmetic, header-only, so it can be checked on its own.
 #pragma once
 
@@ -112,29 +112,6 @@ inline void slotWindowPixel(const PaneSlot& s, float px, float py, int& x, int& 
     y = s.rect.y + int(fy * float(s.rect.h));
     x = std::min(std::max(x, s.rect.x), s.rect.x + std::max(s.rect.w - 1, 0));
     y = std::min(std::max(y, s.rect.y), s.rect.y + std::max(s.rect.h - 1, 0));
-}
-
-// Where a ray (origin, direction, in the cylinder layer's own frame: axis +Y through the origin,
-// the visible arc centred on -Z) meets the inside of the arc. XR_KHR_composition_layer_cylinder
-// shows the inner face only, so the one hit that counts is where the ray leaves the circle.
-// `angle`: central angle of the arc, `height`: its extent along Y. On a hit: t along the ray,
-// phi the angle from -Z (positive towards +X), y the height. The arc length is radius * phi.
-inline bool rayCylinder(V3 o, V3 d, float radius, float angle, float height, float& t, float& phi, float& y) {
-    float a = d.x * d.x + d.z * d.z;
-    if (a < 1e-8f) return false;  // along the axis
-    float b = 2 * (o.x * d.x + o.z * d.z);
-    float c = o.x * o.x + o.z * o.z - radius * radius;
-    float disc = b * b - 4 * a * c;
-    if (disc < 0) return false;
-    float root = std::sqrt(disc);
-    float t2 = (-b + root) / (2 * a);  // leaving the circle
-    if (t2 <= 0) return false;
-    V3 p = add(o, mul(d, t2));
-    phi = std::atan2(p.x, -p.z);
-    y = p.y;
-    if (std::fabs(phi) > angle / 2 || std::fabs(y) > height / 2) return false;
-    t = t2;
-    return true;
 }
 
 }  // namespace bvr

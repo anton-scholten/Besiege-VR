@@ -183,7 +183,6 @@ struct XrHelper::Impl {
         int texH = 0;            // the picture painted now: its height (width kGhostW) and shape
         bool texFan = false;
     } ghost;
-    bool haveCylinder = false;  // XR_KHR_composition_layer_cylinder enabled
     uint32_t maxLayers = 0;     // the runtime's limit per frame (0: unknown)
     bool layerLimitLogged = false;
     bool previewLogged = false;  // the first frame showing a model preview's two halves
@@ -306,10 +305,6 @@ struct XrHelper::Impl {
         haveRenderModels = opt.runtimeModels;
         for (size_t i = 0; i < modelExtCount; i++) haveRenderModels = haveRenderModels && runtimeHas(modelExts[i]);
         if (haveRenderModels) extensions.insert(extensions.end(), modelExts, modelExts + modelExtCount);
-        // Groups of buttons as arcs: a cylinder layer where the runtime has them, else flat quads.
-        haveCylinder = runtimeHas(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
-        if (haveCylinder) extensions.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
-        fprintf(stderr, "[vr] cylinder layers %s\n", haveCylinder ? "available" : "not offered: button arcs are drawn flat");
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
         // The separate helper's name, kept: SteamVR keys its bindings and settings by it.
         strncpy(ci.applicationInfo.applicationName, "Besiege VR helper", XR_MAX_APPLICATION_NAME_SIZE - 1);
@@ -1037,13 +1032,6 @@ struct XrHelper::Impl {
 
     XrPosef groupPose(const GroupState& g) const { return g.hand >= 0 ? compose(handPose[g.hand], g.world) : g.world; }
 
-    // The pose a cylinder layer takes for a group at `middle`: its centre, a radius behind it.
-    static XrPosef cylinderPose(const XrPosef& middle, float radius) {
-        XrPosef c = middle;
-        c.position = xr(add(of(middle.position), rotate(middle.orientation, {0, 0, radius})));
-        return c;
-    }
-
     // Upright, facing the head (turned about the vertical only).
     XrQuaternionf facingHeadLevel(V3 from) const { return facing(from, {head.position.x, from.y, head.position.z}); }
 
@@ -1294,7 +1282,7 @@ struct XrHelper::Impl {
         const XrPosef toEye = inverse(eye);
         const float l = std::tan(view.fov[0]), r = std::tan(view.fov[1]), u = std::tan(view.fov[2]), d = std::tan(view.fov[3]);
         for (const PaneTarget& t : all) {
-            if (t.raised || t.handle || t.cylinder || t.eyeOnly || !translucent.count(t.name)) continue;
+            if (t.raised || t.handle || t.eyeOnly || !translucent.count(t.name)) continue;
             if (modalUp && !t.modal) continue;  // hidden behind the modal window
             const float cx[4] = {-1, 1, -1, 1}, cy[4] = {-1, -1, 1, 1};
             std::array<float, 8> q{};
@@ -1786,17 +1774,10 @@ struct XrHelper::Impl {
             t.texW = gl.texW;
             t.texH = gl.texH;
             t.slots = gl.slots;
-            XrPosef middle = groupPose(g);
             // Fans are flat panels with a see-through background (layoutFan); cylinder layers bent
-            // the toolbar around the player like a bracelet. Kept for a later "curved" choice.
-            if (false && g.arc && haveCylinder) {
-                t.cylinder = true;
-                t.radius = g.radius;
-                t.angle = std::min(t.width / g.radius, 6.2f);
-                t.pose = cylinderPose(middle, g.radius);
-            } else {
-                t.pose = middle;
-            }
+            // the toolbar around the player like a bracelet, and were removed.
+            XrPosef middle = groupPose(g);
+            t.pose = middle;
             out.push_back(t);
             if (arrange) {  // its grab bar, above it
                 PaneTarget bar;
@@ -1882,8 +1863,6 @@ struct XrHelper::Impl {
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         std::vector<XrCompositionLayerQuad> quads;
         quads.reserve(panes.size() + 8);  // layers point into these: they must never reallocate
-        std::vector<XrCompositionLayerCylinderKHR> cylinders;
-        cylinders.reserve(panes.size() + 1);
         auto addQuad = [&](const XrCompositionLayerQuad& q, int rank, uint64_t seen) {
             quads.push_back(q);
             layers.push_back({(XrCompositionLayerBaseHeader*)&quads.back(), rank, seen});
@@ -1964,19 +1943,7 @@ struct XrHelper::Impl {
                         if (pass == 1) continue;
                         const GroupLive& gl = groups.at(t.name);
                         XrRect2Di whole{{0, 0}, {gl.swapchain.w, gl.swapchain.h}};
-                        if (t.cylinder) {
-                            XrCompositionLayerCylinderKHR c{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-                            c.space = local;
-                            c.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                            c.subImage.swapchain = gl.swapchain.handle;
-                            c.subImage.imageRect = whole;
-                            c.pose = t.pose;
-                            c.radius = t.radius;
-                            c.centralAngle = t.angle;
-                            c.aspectRatio = t.width / std::max(t.height, 1e-4f);
-                            cylinders.push_back(c);
-                            layers.push_back({(XrCompositionLayerBaseHeader*)&cylinders.back(), kRankGroup, gl.lastSeen});
-                        } else {
+                        {
                             XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                             q.space = local;
                             q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;

@@ -58,9 +58,13 @@ name, e.g. `BARREN EXPANSE`, `CREDITS`, or build index) 20 s after the start and
 title has loaded (a slow start was still in `INITIALISER` at 20 s, and the switch did nothing), and `BESIEGEVR_STATS_EVERY=15`
 logs `vr stats` every 15 s; with `BESIEGEVR_PROFILE=1` as well, the mod's main-thread time by
 section (ms a frame: `detect`, `fan.apply` and its `fa.*` parts, `eyes`, `ui.*`, `titlefx`...).
-Measured under Monado on the test machine (Cottage with a machine loaded, December 2026): fan.apply 4 ms,
-eyes 2.7 ms, an interface render 5.5 ms every second frame, menus 1.3 ms; on the islands menus
-0.4 ms.
+Each section also shows the kilobytes it allocated a frame (`/13k`), and every frame over 1.5
+times the target is logged as `spike:` with its sections and whether a garbage collection ran
+in it; `stats frames:` gives the shortest and longest frame, the long ones, collections and the
+heap ([STUTTER.md](STUTTER.md)).
+Measured under Monado on the test machine (Cottage with a machine loaded, December 2026): fan.apply
+2.7 ms, eyes 2.7 ms, an interface render 4.4 ms every second frame, menus 1.1 ms, one or two
+collections in 5 s; on the islands menus 0.4 ms.
 
 Clicking through Besiege's own buttons, so the game's own paths run (the level editor loads
 asynchronously only that way): `BESIEGEVR_CLICK_ISLAND` presses a title island or start
@@ -77,9 +81,7 @@ inactive child instead (it stays wherever it was put: the settings fold-out came
 that way; click its button instead).
 `BESIEGEVR_DUMP_TREE` also takes `type:Name`, every object carrying a component of that type.
 For 40 s after such a click
-the mod logs slow frames and every change of the loading flags. `BESIEGEVR_EXPERIMENT` takes
-space-separated switches for bisecting a regression without rebuilding: `nostrays`, `nobacking`,
-`nomenuhover`, `nomenutips`, `keepclear` (each turns one piece of the menu drawing off).
+the mod logs slow frames and every change of the loading flags.
 
 To see the level editor in the simulated headset: pin `TopBar`, `BottomBar` and `Snap_left` in
 front of the head in `panes.txt` (back it up), start with `BESIEGEVR_CLICK_ISLAND=LevelEditor`,

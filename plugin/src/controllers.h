@@ -25,15 +25,11 @@ namespace bvr {
 //
 // A group of buttons (docs/DESIGN-BUTTONS.md) is one target with `slots`: a hit on its texture
 // is turned into the window pixel of the button under it, and a hit between buttons is a miss.
-// A cylinder target is an arc of `radius` and `angle`, `pose` the cylinder's centre with the arc
-// centred on its -Z; `width` is then the arc length. Seen from inside only, like the layer.
 struct PaneTarget {
     std::string name;
     XrPosef pose{{0, 0, 0, 1}, {0, 0, 0}};
     float width = 0, height = 0;  // metres
     Rect rect;                    // its pixels in the game window
-    bool cylinder = false;
-    float radius = 0, angle = 0;  // cylinder only, metres and radians
     int texW = 0, texH = 0;       // groups: the texture the slots are in, pixels
     std::vector<PaneSlot> slots;  // groups: one per button
     bool handle = false;          // a group's grab bar: only grabbed, never clicked through

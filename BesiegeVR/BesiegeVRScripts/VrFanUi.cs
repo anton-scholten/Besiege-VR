@@ -182,7 +182,7 @@ namespace BesiegeVR
                         if (menu != null) NoteColliders(menu, true);
                     }
             }
-            foreach (Transform t in drawnAway) NoteColliders(t, true);
+            foreach (Transform t in drawnAway) { NoteColliders(t, true); }
             explicitList.Clear();
             foreach (BoxCollider bc in explicitTargetsKeys()) explicitList.Add(bc);
             foreach (BoxCollider bc in explicitList)
@@ -251,12 +251,13 @@ namespace BesiegeVR
         /// <summary>Tooltips anywhere in a button (a sub-button's, as set-on-ground's), outermost only.</summary>
         static void Tooltips(Transform t, List<Transform> into)
         {
-            foreach (Transform child in t)
+            for (int ci1 = 0; ci1 < t.childCount; ci1++)
             {
+                Transform child = t.GetChild(ci1);
                 if (!child.gameObject.activeInHierarchy) continue;
                 // A tip is drawn only. Settings' tooltip switch ("TooltipButton", with a collider)
                 // is a button: raised as a tip it stood out as a bare red square, its icon left behind.
-                if (child.name.Contains("Tooltip") && child.GetComponent<Collider>() == null) into.Add(child);
+                if (VrName.Of(child).Contains("Tooltip") && child.GetComponent<Collider>() == null) into.Add(child);
                 else Tooltips(child, into);
             }
         }
@@ -299,8 +300,9 @@ namespace BesiegeVR
                         buttons.Add(t);   // the fold-out's own buttons stay inside it
                         return;
                     }
-            foreach (Transform child in t)
+            for (int ci2 = 0; ci2 < t.childCount; ci2++)
             {
+                Transform child = t.GetChild(ci2);
                 if (!child.gameObject.activeInHierarchy || IsFoldOut(child)) continue;
                 if (VrPanes.IsButton(child)) buttons.Add(child);
                 else Outermost(child, buttons);
@@ -309,22 +311,26 @@ namespace BesiegeVR
 
         static bool FoldOut(Transform t)
         {
-            foreach (Transform child in t)
+            for (int ci23 = 0; ci23 < t.childCount; ci23++)
+            {
+                Transform child = t.GetChild(ci23);
                 if (IsFoldOut(child)) return true;
+            }
             return false;
         }
 
         static bool IsFoldOut(Transform t)
         {
-            return t.name.ToLower().Contains("fold out");
+            return VrName.FoldOut(t);
         }
 
         // Nested ones too. The selected block has its collider switched off by the game, so
         // blocks go by type.
         void AllButtons(Transform t, List<Transform> buttons)
         {
-            foreach (Transform child in t)
+            for (int ci3 = 0; ci3 < t.childCount; ci3++)
             {
+                Transform child = t.GetChild(ci3);
                 if (!child.gameObject.activeInHierarchy) continue;
                 if (VrPanes.IsButton(child) || IsBlock(child)) buttons.Add(child);
                 AllButtons(child, buttons);
@@ -701,8 +707,11 @@ namespace BesiegeVR
             rect = new Rect();
             Collider c = VrPanes.ButtonCollider(button);
             if (c == null)
-                foreach (Transform child in button)
+                for (int ci24 = 0; ci24 < button.childCount; ci24++)
+                {
+                    Transform child = button.GetChild(ci24);
                     if (c == null && child.gameObject.activeInHierarchy && VrPanes.IsButton(child)) c = VrPanes.ButtonCollider(child);
+                }
             if (c == null) c = button.GetComponent<BoxCollider>();
             BoxCollider box = c as BoxCollider;
             if (box == null) return false;
@@ -760,7 +769,7 @@ namespace BesiegeVR
         static bool InTooltip(Transform t, Transform root)
         {
             for (; t != null && t != root; t = t.parent)
-                if (t.name.Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
+                if (VrName.Of(t).Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
             return false;
         }
 
@@ -901,6 +910,15 @@ namespace BesiegeVR
         /// as ever. Only a plain backing that runs through the button from off the screen is
         /// cut to the opened panel's length.
         /// </summary>
+        // MirrorUp's lists, kept between calls: arrays made fresh for every tool each frame were
+        // a large part of the fan's garbage.
+        readonly List<BoxCollider> mirrorBoxes = new List<BoxCollider>();
+        readonly List<Renderer> mirrorParts = new List<Renderer>();
+        readonly List<Transform> mirrorTransforms = new List<Transform>();
+        readonly List<Transform> mirrorTips = new List<Transform>();
+        readonly List<float> mirrorTargets = new List<float>(), mirrorHeights = new List<float>(), mirrorTipMoves = new List<float>();
+        readonly List<bool> mirrorFlip = new List<bool>();
+
         void MirrorUp(Moved m)
         {
             Transform button = m.T;
@@ -909,7 +927,8 @@ namespace BesiegeVR
             float e = c.height * 0.03f;
             // Its clickable parts (Global/Pivot/Linked, snapping, X/Y/Z) are clicked where drawn:
             // their colliders mirrored likewise, from where they are now.
-            foreach (BoxCollider bc in button.GetComponentsInChildren<BoxCollider>(false))
+            button.GetComponentsInChildren<BoxCollider>(false, mirrorBoxes);
+            foreach (BoxCollider bc in mirrorBoxes)
             {
                 if (InTooltip(bc.transform, button)) continue;
                 Vector3 local = button.InverseTransformPoint(bc.transform.TransformPoint(GameCentre(bc)));
@@ -917,19 +936,32 @@ namespace BesiegeVR
                 local.y = 2f * c.center.y - local.y;
                 explicitTargets[bc] = button.TransformPoint(local);
             }
-            Renderer[] parts = button.GetComponentsInChildren<Renderer>(false);
-            float[] targets = new float[parts.Length];
-            float[] heights = new float[parts.Length];
-            bool[] flip = new bool[parts.Length];
-            for (int i = 0; i < parts.Length; i++)
+            button.GetComponentsInChildren<Renderer>(false, mirrorParts);
+            List<Renderer> parts = mirrorParts;
+            int count = parts.Count;
+            while (mirrorTargets.Count < count)
+            {
+                mirrorTargets.Add(0f);
+                mirrorHeights.Add(0f);
+                mirrorFlip.Add(false);
+            }
+            List<float> targets = mirrorTargets, heights = mirrorHeights;
+            List<bool> flip = mirrorFlip;
+            for (int i = 0; i < count; i++)
+            {
+                targets[i] = 0f;
+                heights[i] = 0f;
+                flip[i] = false;
+            }
+            for (int i = 0; i < count; i++)
             {
                 Rect d;
-                if (!parts[i].enabled || parts[i].name == BackingName || InTooltip(parts[i].transform, button) || !LocalRect(parts[i], button, out d)) continue;
+                if (!parts[i].enabled || VrName.Of(parts[i]) == BackingName || InTooltip(parts[i].transform, button) || !LocalRect(parts[i], button, out d)) continue;
                 // A plain backing from the button down through its panel (the tools' options
                 // backing, the symmetry panel's): kept out from behind the button. Not a blurred
                 // one (symmetry's advanced backing), which is left to be hidden below.
-                bool backing = d.yMax > c.center.y && d.yMin < c.yMin - e && parts[i].name.Contains("BG")
-                    && !(parts[i].transform.parent != null && parts[i].transform.parent.name == "Advanced" && HasBlur(parts[i].transform));
+                bool backing = d.yMax > c.center.y && d.yMin < c.yMin - e && VrName.Of(parts[i]).Contains("BG")
+                    && !(parts[i].transform.parent != null && VrName.Of(parts[i].transform.parent) == "Advanced" && HasBlur(parts[i].transform));
                 if (!backing && d.center.y >= c.center.y - e)
                 {
                     // Whatever stays and still hangs below the button (symmetry's blurred
@@ -949,18 +981,21 @@ namespace BesiegeVR
                 else targets[i] = 2f * c.center.y - d.center.y;
             }
             // A drop-down part's own tip (symmetry's "set pivot") goes with it, as it is.
-            List<Transform> tipParts = new List<Transform>();
-            List<float> tipMoves = new List<float>();
-            foreach (Transform t in button.GetComponentsInChildren<Transform>(false))
+            List<Transform> tipParts = mirrorTips;
+            List<float> tipMoves = mirrorTipMoves;
+            tipParts.Clear();
+            tipMoves.Clear();
+            button.GetComponentsInChildren<Transform>(false, mirrorTransforms);
+            foreach (Transform t in mirrorTransforms)
             {
-                if (!t.name.Contains("Tooltip") || t.parent == button || InTooltip(t.parent, button)) continue;
+                if (!VrName.Of(t).Contains("Tooltip") || t.parent == button || InTooltip(t.parent, button)) continue;
                 Rect o;
                 if (!OwnerRect(t.parent, button, out o) || o.center.y >= c.center.y - e) continue;
                 tipParts.Add(t);
                 tipMoves.Add(2f * (c.center.y - o.center.y));
             }
             // Parents come first in the list; a child is measured after its parent has moved.
-            for (int i = 0; i < parts.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 Rect d;
                 if (!flip[i] || !LocalRect(parts[i], button, out d)) continue;
@@ -983,7 +1018,7 @@ namespace BesiegeVR
         static bool HasBlur(Transform t)
         {
             foreach (Transform u in t.GetComponentsInChildren<Transform>(true))
-                if (u.name.Contains("BLUR")) return true;
+                if (VrName.Of(u).Contains("BLUR")) return true;
             return false;
         }
 
@@ -1014,8 +1049,9 @@ namespace BesiegeVR
         {
             Rect c;
             if (!ColliderLocal(m.T, out c)) return;
-            foreach (Transform child in m.T)
+            for (int ci7 = 0; ci7 < m.T.childCount; ci7++)
             {
+                Transform child = m.T.GetChild(ci7);
                 if (!child.gameObject.activeInHierarchy) continue;
                 Transform cap = child.Find("BG Top");
                 Rect capRect;
@@ -1032,14 +1068,16 @@ namespace BesiegeVR
                     capR.enabled = false;
                     drawHidden.Add(capR);
                 }
-                foreach (Transform group in child)
+                for (int ci8 = 0; ci8 < child.childCount; ci8++)
                 {
+                    Transform group = child.GetChild(ci8);
                     Transform bg = group.Find("BG");
                     Rect b;
-                    if (bg == null || group == cap || group.name != "Advanced" || !LocalRect(bg.GetComponent<Renderer>(), m.T, out b)) continue;
+                    if (bg == null || group == cap || VrName.Of(group) != "Advanced" || !LocalRect(bg.GetComponent<Renderer>(), m.T, out b)) continue;
                     RowAlign ra = null;
-                    foreach (Transform part in group)
+                    for (int ci9 = 0; ci9 < group.childCount; ci9++)
                     {
+                        Transform part = group.GetChild(ci9);
                         if (part == bg || !part.gameObject.activeInHierarchy) continue;
                         Renderer pr = part.GetComponentInChildren<Renderer>();
                         Rect d;
@@ -1112,8 +1150,9 @@ namespace BesiegeVR
             if (Mathf.Abs(wasX - camera.WorldToScreenPoint(m.T.position).x) < 1f) return;
             Rect c;
             ColliderLocal(m.T, out c);
-            foreach (Transform fold in m.T)
+            for (int ci10 = 0; ci10 < m.T.childCount; ci10++)
             {
+                Transform fold = m.T.GetChild(ci10);
                 if (!IsFoldOut(fold) || !fold.gameObject.activeInHierarchy) continue;
                 // Closing, the game slides the panel up past the button (behind the bar on a
                 // monitor): not drawn once its top leaves the button's.
@@ -1124,8 +1163,9 @@ namespace BesiegeVR
                     HideAll(fold);
                     continue;
                 }
-                foreach (Transform part in fold)
+                for (int ci11 = 0; ci11 < fold.childCount; ci11++)
                 {
+                    Transform part = fold.GetChild(ci11);
                     Rect d;
                     if (!part.gameObject.activeInHierarchy || !AnyRect(part, out d)) continue;
                     if (Mathf.Abs(d.center.x - wasX) > m.W) continue;
@@ -1166,13 +1206,49 @@ namespace BesiegeVR
         readonly List<Vector3> turnedPos = new List<Vector3>();
         readonly List<Quaternion> turnedRot = new List<Quaternion>();
 
+        // What BeforeRender looks at, gathered once a frame: it runs before every camera's render
+        // (the game's, each eye, each menu drawn apart), and walking every block each time cost
+        // most of a millisecond a frame. `fanLayers`: every layer any of it is on, so a camera
+        // that draws none of them (the world's) is passed over at once.
+        readonly List<Moved> turnCandidates = new List<Moved>();
+        int candidatesFrame = -1, fanLayers;
+
+        void GatherForRender()
+        {
+            if (candidatesFrame == Time.frameCount) return;
+            candidatesFrame = Time.frameCount;
+            turnCandidates.Clear();
+            int layers = 0;
+            foreach (Moved m in moved)
+            {
+                if (m.T == null) continue;
+                layers |= 1 << m.T.gameObject.layer;
+                if (m.TurnAtDraw && Mathf.Abs(m.Angle) > 0.01f && m.T.gameObject.activeInHierarchy) turnCandidates.Add(m);
+            }
+            foreach (RowAlign ra in rowAligns)
+                if (ra.Bg != null) layers |= 1 << ra.Bg.gameObject.layer;
+            foreach (Transform t in blockTips)
+            {
+                Renderer tr = t != null ? t.GetComponentInChildren<Renderer>() : null;
+                if (tr != null) layers |= 1 << tr.gameObject.layer;
+            }
+            foreach (Rigid r in rigid)
+            {
+                Renderer rr = r.T != null ? r.T.GetComponentInChildren<Renderer>() : null;
+                if (rr != null) layers |= 1 << rr.gameObject.layer;
+            }
+            if (skinHolder != null) layers |= 1 << skinHolder.gameObject.layer;
+            fanLayers = layers;
+        }
+
         public void BeforeRender(Camera camera)
         {
             if (rendering) return;
             turnedAtDraw.Clear();
-            foreach (Moved m in moved)
-                if (m.TurnAtDraw && m.T != null && m.T.gameObject.activeInHierarchy && Mathf.Abs(m.Angle) > 0.01f
-                    && (camera.cullingMask & (1 << m.T.gameObject.layer)) != 0)
+            GatherForRender();
+            if ((camera.cullingMask & fanLayers) == 0) return;
+            foreach (Moved m in turnCandidates)
+                if (m.T != null && (camera.cullingMask & (1 << m.T.gameObject.layer)) != 0)
                     turnedAtDraw.Add(m);
             if (rigid.Count + stretch.Count + turnedAtDraw.Count + rowAligns.Count + blockTips.Count == 0 && skinHolder == null) return;
             bool any = turnedAtDraw.Count > 0;
@@ -1215,7 +1291,7 @@ namespace BesiegeVR
                 if (!LocalRect(s.R, frame, out b) || b.height <= 0f) continue;
                 float far = b.yMin;
                 foreach (Rigid r in rigid)
-                    if (r.Owner == s.Owner && r.T != null && !r.T.name.StartsWith("Mask"))
+                    if (r.Owner == s.Owner && r.T != null && !VrName.Of(r.T).StartsWith("Mask"))
                         foreach (Renderer pr in r.T.GetComponentsInChildren<Renderer>(false))
                             if (pr.enabled && LocalRect(pr, frame, out d)) far = Mathf.Min(far, d.yMin);
                 // From the button's bottom (not over the button, where it showed as a square) to
@@ -1229,9 +1305,9 @@ namespace BesiegeVR
             foreach (RowAlign ra in rowAligns)
             {
                 ra.Was.Clear();
-                foreach (Transform p in ra.Parts) ra.Was.Add(p != null ? p.position : Vector3.zero);
+                foreach (Transform p in ra.Parts) { ra.Was.Add(p != null ? p.position : Vector3.zero); }
                 ra.WasRot.Clear();
-                foreach (Transform p in ra.Parts) ra.WasRot.Add(p != null ? p.rotation : Quaternion.identity);
+                foreach (Transform p in ra.Parts) { ra.WasRot.Add(p != null ? p.rotation : Quaternion.identity); }
                 Rect b;
                 if (ra.Owner.T == null || !LocalRect(ra.Bg, ra.Owner.T, out b)) continue;
                 for (int i = 0; i < ra.Parts.Count; i++)
@@ -1270,10 +1346,13 @@ namespace BesiegeVR
             {
                 drawnRectsFrame = Time.frameCount;
                 drawnRects.Clear();
-                foreach (Transform t in blockTips) NoteDrawn(t);
+                foreach (Transform t in blockTips) { NoteDrawn(t); }
                 foreach (Moved m in turnedAtDraw)
-                    foreach (Transform f in m.T)
+                    for (int ci25 = 0; ci25 < m.T.childCount; ci25++)
+                    {
+                        Transform f = m.T.GetChild(ci25);
                         if (IsFoldOut(f)) NoteDrawn(f);
+                    }
                 foreach (RowAlign ra in rowAligns) NoteDrawn(ra.Bg != null ? ra.Bg.transform.parent : null);
             }
         }
@@ -1290,7 +1369,7 @@ namespace BesiegeVR
                     if (m.T != null) NoteColliders(m.T, false);
                 foreach (Rigid r in rigid) NoteColliders(r.T, false);
                 foreach (RowAlign ra in rowAligns)
-                    foreach (Transform p in ra.Parts) NoteColliders(p, false);
+                    foreach (Transform p in ra.Parts) { NoteColliders(p, false); }
             }
             for (int i = 0; i < turnedAtDraw.Count && i < turnedPos.Count; i++)
                 if (turnedAtDraw[i].T != null)
@@ -1345,7 +1424,7 @@ namespace BesiegeVR
         /// </summary>
         void PlaceSearchField(Transform menu, List<Moved> tabs)
         {
-            Transform field = Find(menu, "SearchField");
+            Transform field = FindKept(menu, "SearchField");
             if (field == null || !field.gameObject.activeInHierarchy) return;
             Transform background = field.Find("Background");
             Moved search = null;
@@ -1360,8 +1439,9 @@ namespace BesiegeVR
             Vector2 target = new Vector2(blockCentre.x, blockCentre.y - blockInner + 16f + d.height * 0.5f);
             Vector2 move = target - d.center;
             float perPixel = PerPixel(camera, field.position);
-            foreach (Transform child in field)
+            for (int ci13 = 0; ci13 < field.childCount; ci13++)
             {
+                Transform child = field.GetChild(ci13);
                 if (!child.gameObject.activeInHierarchy || IsBlock(child)) continue;
                 Draw(child);
                 child.position += camera.transform.right * move.x * perPixel - camera.transform.up * move.y * perPixel;
@@ -1396,7 +1476,7 @@ namespace BesiegeVR
         void PlaceSkinPicker(Transform menu, List<List<Moved>> rows)
         {
             skinHolder = null;
-            Transform holder = Find(menu, "SkinUIHolder");
+            Transform holder = FindKept(menu, "SkinUIHolder");
             if (holder == null || !holder.gameObject.activeInHierarchy) return;
             Transform overlay = Find(holder, "OverlayButton");
             if (overlay == null || !overlay.gameObject.activeInHierarchy) return;
@@ -1416,6 +1496,9 @@ namespace BesiegeVR
             skinSel = sel;
         }
 
+        // The picker's renderers, found once a placing: it walked them four times.
+        readonly List<Renderer> skinParts = new List<Renderer>();
+
         void PlaceSkinPickerNow(Camera camera)
         {
             skinMapped = false;
@@ -1426,8 +1509,16 @@ namespace BesiegeVR
             if (!ColliderLocal(sel.T, out sc)) return;
             skinHolderPos = holder.position;
             skinHolderRot = holder.rotation;
-            Rect holderRect;
-            AnyRect(holder, out holderRect);
+            holder.GetComponentsInChildren<Renderer>(false, skinParts);
+            Rect holderRect = new Rect();
+            bool anyPart = false;
+            foreach (Renderer r in skinParts)
+            {
+                Rect d;
+                if (!r.enabled || !RendRect(r, out d)) continue;
+                holderRect = anyPart ? Rect.MinMaxRect(Mathf.Min(holderRect.xMin, d.xMin), Mathf.Min(holderRect.yMin, d.yMin), Mathf.Max(holderRect.xMax, d.xMax), Mathf.Max(holderRect.yMax, d.yMax)) : d;
+                anyPart = true;
+            }
             Vector3 selCentre = sel.T.TransformPoint(new Vector3(sc.center.x, sc.center.y, 0f));
             // The game's centre: the collider itself may still be where it was drawn last frame.
             Vector3 overlayCentre = skinOverlay.transform.TransformPoint(GameCentre(skinOverlay));
@@ -1439,7 +1530,7 @@ namespace BesiegeVR
             holder.position = at + Vector3.Project(was - at, camera.transform.forward);
             // As near the camera as its parts allow (the blocks' 3D models reach far forward).
             float nearest = float.MaxValue;
-            foreach (Renderer r in holder.GetComponentsInChildren<Renderer>(false))
+            foreach (Renderer r in skinParts)
                 if (r.enabled) nearest = Mathf.Min(nearest, camera.WorldToScreenPoint(r.bounds.min).z, camera.WorldToScreenPoint(r.bounds.max).z);
             float lift = nearest == float.MaxValue ? PanelLift : Mathf.Clamp(nearest - camera.nearClipPlane - 0.5f, 0f, PanelLift);
             holder.position -= camera.transform.forward * lift;
@@ -1452,7 +1543,7 @@ namespace BesiegeVR
             skinNowRot = holder.rotation;
             skinWasRect = holderRect;
             float e = sc.height * 0.02f;
-            foreach (Renderer rend in holder.GetComponentsInChildren<Renderer>(false))
+            foreach (Renderer rend in skinParts)
             {
                 Rect d;
                 if (!rend.enabled || !LocalRect(rend, sel.T, out d) || d.height <= 0f) continue;
@@ -1477,7 +1568,7 @@ namespace BesiegeVR
             // drawn, without the parts shrunk away, for raising it in VR.
             skinOpen = false;
             bool any = false;
-            foreach (Renderer rend in holder.GetComponentsInChildren<Renderer>(false))
+            foreach (Renderer rend in skinParts)
             {
                 Rect d, q;
                 if (!rend.enabled || skinOff.Contains(rend) || VrPanes.Transparent(rend) || !RendRect(rend, out q)) continue;
@@ -1511,7 +1602,7 @@ namespace BesiegeVR
                 colliderTargets[own] = t.TransformPoint(colliderCentre[own]) + Vector3.up * 100000f;
                 targetList.Add(own);
             }
-            foreach (Transform child in t) AwayExcept(child, keep);
+            for (int ci36 = 0; ci36 < t.childCount; ci36++) { Transform child = t.GetChild(ci36); AwayExcept(child, keep); }
         }
 
         void UnplaceSkinPicker(bool note)
@@ -1554,7 +1645,7 @@ namespace BesiegeVR
         void HideBackground(Transform menu, List<Transform> buttons)
         {
             buttonSet.Clear();
-            foreach (Transform b in buttons) buttonSet.Add(b);
+            foreach (Transform b in buttons) { buttonSet.Add(b); }
             Rect screen = new Rect(0f, 0f, Screen.width, Screen.height);
             menu.GetComponentsInChildren<Renderer>(false, menuRenderers);
             foreach (Renderer r in menuRenderers)
@@ -1565,7 +1656,7 @@ namespace BesiegeVR
                     // Measured once per renderer, for the log only: every block's icon measured
                     // every frame cost the fan most of a millisecond.
                     Rect b;
-                    if (buttonStripChecked.Add(r.GetInstanceID()) && RendRect(r, out b)) NoteEdgeStrip(r, b, "in a button");
+                    if (buttonStripChecked.Add(r.GetInstanceID()) && RendRect(r, out b)) NoteEdgeStrip(r, b, "in a button", false, b);
                     continue;
                 }
                 Rect d;
@@ -1582,11 +1673,11 @@ namespace BesiegeVR
                 }
                 if (InsideFoldOut(r.transform, menu))
                 {
-                    NoteEdgeStrip(r, own, "in a fold-out");
+                    NoteEdgeStrip(r, own, "in a fold-out", false, own);
                     continue;
                 }
                 // The bar groups' stencil masks draw too: thin lines at the screen's edge.
-                if (r.name.StartsWith("Mask"))
+                if (VrName.Of(r).StartsWith("Mask"))
                 {
                     r.enabled = false;
                     hidden.Add(r);
@@ -1599,7 +1690,7 @@ namespace BesiegeVR
                 if (corner) strip = true;
                 if (!strip)
                 {
-                    NoteEdgeStrip(r, own, measured ? "measured " + d : "not measured");
+                    NoteEdgeStrip(r, own, measured ? "measured " : "not measured", measured, d);
                     continue;
                 }
                 r.enabled = false;
@@ -1610,7 +1701,7 @@ namespace BesiegeVR
         // Once per renderer: a wide, low piece along the screen's top or bottom edge that is left
         // drawn (a dark band along a bar in VR), with why, for finding what it is.
         readonly HashSet<int> edgeNoted = new HashSet<int>();
-        void NoteEdgeStrip(Renderer r, Rect own, string why)
+        void NoteEdgeStrip(Renderer r, Rect own, string why, bool withRect, Rect rect)
         {
             // What shows of it: a tall piece mostly off the screen is a band along its edge.
             own = Rect.MinMaxRect(Mathf.Max(own.xMin, 0f), Mathf.Max(own.yMin, 0f),
@@ -1620,7 +1711,7 @@ namespace BesiegeVR
             if (!edgeNoted.Add(r.GetInstanceID())) return;
             string path = r.name;
             for (Transform t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-            VrLog.Info("edge strip left drawn: " + path + " " + own + " (" + why + ")");
+            VrLog.Info("edge strip left drawn: " + path + " " + own + " (" + why + (withRect ? rect.ToString() : "") + ")");
         }
 
         static bool InsideFoldOut(Transform t, Transform menu)
@@ -1686,10 +1777,11 @@ namespace BesiegeVR
         {
             Rect c;
             if (!ColliderLocal(m.T, out c)) return null;
-            foreach (Transform child in m.T)
+            for (int ci14 = 0; ci14 < m.T.childCount; ci14++)
             {
-                if (!child.gameObject.activeInHierarchy || child.name == BackingName) continue;
-                string n = child.name;
+                Transform child = m.T.GetChild(ci14);
+                if (!child.gameObject.activeInHierarchy || VrName.Of(child) == BackingName) continue;
+                string n = VrName.Of(child);
                 if (n.Contains("Icon") || n.Contains("Shadow") || n.Contains("Tooltip")) continue;
                 Renderer r = child.GetComponent<Renderer>();
                 Rect d;
@@ -1735,10 +1827,11 @@ namespace BesiegeVR
             // deeper (symmetry's blurred backing), and behind that the backing fell past the
             // camera's far plane.
             float far = float.MinValue;
-            foreach (Transform t in button)
+            for (int ci15 = 0; ci15 < button.childCount; ci15++)
             {
+                Transform t = button.GetChild(ci15);
                 Renderer r = t.GetComponent<Renderer>();
-                if (r != null && t.gameObject != backing && r.enabled && t.gameObject.activeInHierarchy && !t.name.Contains("Tooltip"))
+                if (r != null && t.gameObject != backing && r.enabled && t.gameObject.activeInHierarchy && !VrName.Of(t).Contains("Tooltip"))
                     far = Mathf.Max(far, camera.WorldToScreenPoint(r.bounds.center).z);
             }
             if (far == float.MinValue) far = camera.WorldToScreenPoint(button.position).z;
@@ -1845,8 +1938,11 @@ namespace BesiegeVR
             blockTips.Clear();
             GameObject root = GameObject.Find("_PERSISTENT/BLOCKS/Tooltips (runtime)");
             if (root != null)
-                foreach (Transform t in root.transform)
+                for (int ci26 = 0; ci26 < root.transform.childCount; ci26++)
+                {
+                    Transform t = root.transform.GetChild(ci26);
                     if (t.gameObject.activeInHierarchy) blockTips.Add(t);
+                }
             // Each once: a tip inside a nested button is found from every button around it, and
             // lifted once for each it went behind the HUD camera and was not drawn at all.
             liftedTips.Clear();
@@ -2139,8 +2235,9 @@ namespace BesiegeVR
                 foreach (Transform tip in tipList)
                     if (settingsT != null && tip.IsChildOf(settingsT)) continue;   // settings' own: below
                     else if (tipSeen.Add(tip) && Open(tip, 30f, 30f, out r)) AddRaised(menu, 3, "tip", tip, r);
-                foreach (Transform child in m.T)
+                for (int ci19 = 0; ci19 < m.T.childCount; ci19++)
                 {
+                    Transform child = m.T.GetChild(ci19);
                     if (!child.gameObject.activeInHierarchy) continue;
                     // Symmetry's options (not while slid away) and a tool's options.
                     Transform cap = child.Find("BG Top");
@@ -2173,17 +2270,21 @@ namespace BesiegeVR
                 }
             }
             // The other menus' tips (the level editor's list): each a window of its own, in front.
-            for (int i = 0; i < hoverMenus.Count && !VrRig.Experiment("nomenutips"); i++)
+            for (int i = 0; i < hoverMenus.Count; i++)
             {
                 // The destroy question's lines are named TooltipText: its text, not tips.
                 if (hoverMenus[i] == null || hoverMenuNames[i] == "DestroyConfirm") continue;
                 tipList.Clear();
                 Tooltips(hoverMenus[i], tipList);
                 foreach (Transform tip in tipList)
+                {
                     if (tipSeen.Add(tip) && Open(tip, 30f, 30f, out r)) AddRaised(hoverMenuNames[i], 3, "tip", tip, r);
+                }
             }
             foreach (Transform t in blockTips)
+            {
                 if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 3, "tip", t, r);
+            }
             if (skinHolder != null && skinOpen && skinOpenFrame == Time.frameCount)
                 AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
 
@@ -2195,7 +2296,7 @@ namespace BesiegeVR
             {
                 int before = RaisedParts.Count;
                 if (!MouseOnWindow()) FindHover(mouse);
-                if (RaisedParts.Count == before && !VrRig.Experiment("nomenuhover")) FindMenuHover(mouse);
+                if (RaisedParts.Count == before) FindMenuHover(mouse);
             }
             // Besiege parks some tips far off the screen rather than hiding them (one at
             // y = -3918): listed, each took room in the window's packing and moved the rest.
@@ -2299,7 +2400,9 @@ namespace BesiegeVR
             foreach (Raised up in RaisedParts)
                 if (up != h)
                     foreach (Transform k in up.Keep)
+                    {
                         if (k.IsChildOf(button)) h.Skip.Add(k);
+                    }
             bool any = false;
             Rect icon = new Rect();
             foreach (Renderer rend in button.GetComponentsInChildren<Renderer>(false))
@@ -2307,7 +2410,9 @@ namespace BesiegeVR
                 Rect d;
                 bool skipped = false;
                 foreach (Transform s in h.Skip)
+                {
                     if (rend.transform.IsChildOf(s)) skipped = true;
+                }
                 if (skipped || !rend.enabled || VrPanes.Transparent(rend) || !RendRect(rend, out d)) continue;
                 icon = any ? Rect.MinMaxRect(Mathf.Min(icon.xMin, d.xMin), Mathf.Min(icon.yMin, d.yMin), Mathf.Max(icon.xMax, d.xMax), Mathf.Max(icon.yMax, d.yMax)) : d;
                 any = true;
@@ -2395,13 +2500,44 @@ namespace BesiegeVR
 
         static Transform Find(Transform t, string name)
         {
-            if (t.name == name) return t;
-            foreach (Transform child in t)
+            if (VrName.Of(t) == name) return t;
+            for (int i = 0; i < t.childCount; i++)
             {
-                Transform f = Find(child, name);
+                Transform f = Find(t.GetChild(i), name);
                 if (f != null) return f;
             }
             return null;
+        }
+
+        // Found objects kept by name under a menu: the block bar holds every block, and walking it
+        // twice a frame for the search field and the skin picker cost most of a millisecond. A
+        // found one is kept while it lives under that menu; nothing found is looked for again
+        // after a quarter of a second.
+        class Kept
+        {
+            public Transform Menu, Found;
+            public float RetryAt;
+            public bool Had;
+        }
+        readonly Dictionary<string, Kept> kept = new Dictionary<string, Kept>();
+
+        Transform FindKept(Transform menu, string name)
+        {
+            Kept k;
+            if (!kept.TryGetValue(name, out k))
+            {
+                k = new Kept();
+                kept[name] = k;
+            }
+            if (k.Menu == menu && k.Found != null && k.Found.IsChildOf(menu)) return k.Found;
+            float now = Time.unscaledTime;
+            // Gone (destroyed, or moved out): looked for again at once, it may have been remade.
+            if (k.Menu == menu && !k.Had && now < k.RetryAt) return null;
+            k.Menu = menu;
+            k.Found = Find(menu, name);
+            k.Had = k.Found != null;
+            k.RetryAt = now + 0.25f;
+            return k.Found;
         }
     }
 }

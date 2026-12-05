@@ -243,13 +243,7 @@ struct Controllers::Impl {
             const PaneTarget& p = panes[i];
             if (p.noHit) continue;
             float t = 0, lx = 0, ly = 0;
-            if (p.cylinder) {
-                V3 o = rotate(conjugate(p.pose.orientation), sub(origin, of(p.pose.position)));
-                V3 d = rotate(conjugate(p.pose.orientation), dir);
-                float phi = 0;
-                if (!rayCylinder(o, d, p.radius, p.angle, p.height, t, phi, ly)) continue;
-                lx = phi * p.radius;
-            } else {
+            {
                 V3 centre = of(p.pose.position);
                 V3 normal = rotate(p.pose.orientation, {0, 0, 1});
                 float facingRay = dot(dir, normal);
@@ -285,16 +279,7 @@ struct Controllers::Impl {
 
 XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift) {
     XrPosef out = p.pose;
-    if (p.cylinder && p.radius > 1e-4f) {
-        float phi = lx / p.radius;
-        float r = p.radius - lift;  // inside the arc: towards the viewer
-        V3 local{r * std::sin(phi), ly, -r * std::cos(phi)};
-        XrQuaternionf turn{0, std::sin(-phi / 2), 0, std::cos(-phi / 2)};  // +Z towards the axis
-        out.position = xr(add(of(p.pose.position), rotate(p.pose.orientation, local)));
-        out.orientation = multiply(p.pose.orientation, turn);
-    } else {
-        out.position = xr(add(of(p.pose.position), rotate(p.pose.orientation, {lx, ly, lift})));
-    }
+    out.position = xr(add(of(p.pose.position), rotate(p.pose.orientation, {lx, ly, lift})));
     return out;
 }
 

@@ -211,29 +211,31 @@ namespace BesiegeVR
             Transform mapperRoot = MapperRoot(hud);
             if (hud != null)
             {
-                foreach (Transform child in hud.transform)
+                for (int ci1 = 0; ci1 < hud.transform.childCount; ci1++)
                 {
+                    Transform child = hud.transform.GetChild(ci1);
                     if (!child.gameObject.activeInHierarchy || child == mapperRoot) continue;
                     if (winRoot != null && (child == winRoot || winRoot.IsChildOf(child))) continue;
-                    if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(child.name)) && IsButtonMenu(child.name))
+                    string name = VrName.Of(child);
+                    if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(name)) && IsButtonMenu(name))
                     {
                         AddButtons(child, clip);
                         continue;
                     }
                     Rect r;
-                    if (DuplicateTabs(child.name)) continue;
+                    if (DuplicateTabs(name)) continue;
                     // The level's progress is an arc under the fanned tools (VrTimeArcs); Besiege's
                     // own bar, left active in the sandbox with nothing to show, floated as an empty
                     // dark strip with handles.
-                    if (VrSettings.FanUi && child.name == "ProgressBar") continue;
-                    if (child.name == HomeMenu) HideBack(child.Find("BG"));
-                    if (IsModal(child.name)) ModalOpen = true;
-                    if (VrSettings.FanUi && IsFanMenu(child.name) && VrFanUi.FanRects.TryGetValue(child.name, out r))
-                        Add(child.name, r, clip, child);
+                    if (VrSettings.FanUi && name == "ProgressBar") continue;
+                    if (name == HomeMenu) HideBack(child.Find("BG"));
+                    if (IsModal(name)) ModalOpen = true;
+                    if (VrSettings.FanUi && IsFanMenu(name) && VrFanUi.FanRects.TryGetValue(name, out r))
+                        Add(name, r, clip, child);
                     else if (MeshRect(child, clip, out r))
                     {
-                        if (child.name == FileBrowser) r = TwoRows(r);
-                        Add(child.name, Pad(r, Margin(child.name)), clip, child);
+                        if (name == FileBrowser) r = TwoRows(r);
+                        Add(name, Pad(r, Margin(name)), clip, child);
                     }
                 }
             }
@@ -244,16 +246,18 @@ namespace BesiegeVR
                 GameObject title = GameObject.Find(TitleHudRoot);
                 if (title != null)
                 {
-                    foreach (Transform child in title.transform)
+                    for (int ci2 = 0; ci2 < title.transform.childCount; ci2++)
                     {
+                        Transform child = title.transform.GetChild(ci2);
                         if (child.name == "TOOLTIPS" && child.gameObject.activeInHierarchy)
                         {
                             // What an island or planet under the pointer is ("IPSILON TOOLTIP":
                             // its name, conquered or locked). Besiege shows it beside the planet;
                             // as Title_<name>_TT the plugin stands it under the logo, as the
                             // islands' level tips (placeByLogo). Shown ones have their renderers on.
-                            foreach (Transform tip in child)
+                            for (int ci3 = 0; ci3 < child.childCount; ci3++)
                             {
+                                Transform tip = child.GetChild(ci3);
                                 Rect tr;
                                 if (!tip.gameObject.activeInHierarchy || !MeshRect(tip, clip, out tr)) continue;
                                 VrPane tp = Add("Title_" + tip.name + "_TT", Pad(tr, 8f), clip, tip);
@@ -324,8 +328,9 @@ namespace BesiegeVR
                 if (canvas.GetComponentInChildren<CreditsNewController>() != null)
                 {
                     Bounds2 all = new Bounds2();
-                    foreach (Transform child in canvas.transform)
+                    for (int ci4 = 0; ci4 < canvas.transform.childCount; ci4++)
                     {
+                        Transform child = canvas.transform.GetChild(ci4);
                         Rect cr;
                         if (!child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out cr)) continue;
                         all.Add(new Vector2(cr.xMin, cr.yMin));
@@ -335,8 +340,9 @@ namespace BesiegeVR
                     if (all.ToRect(out credits)) Add(CreditsPane, credits, clip);
                     continue;
                 }
-                foreach (Transform child in canvas.transform)
+                for (int ci5 = 0; ci5 < canvas.transform.childCount; ci5++)
                 {
+                    Transform child = canvas.transform.GetChild(ci5);
                     Rect r;
                     string name = canvas.name + "_" + child.name;
                     if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out r)) continue;
@@ -355,9 +361,9 @@ namespace BesiegeVR
         /// </summary>
         public static bool InTooltip(Transform t, Transform root)
         {
-            if (root != null && root.name == "DestroyConfirm") return false;   // its text is named TooltipText
+            if (root != null && VrName.Of(root) == "DestroyConfirm") return false;   // its text is named TooltipText
             for (; t != null && t != root; t = t.parent)
-                if (t.name.Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
+                if (VrName.Of(t).Contains("Tooltip") && t.GetComponent<Collider>() == null) return true;   // not "TooltipButton"
             return false;
         }
 
@@ -366,6 +372,9 @@ namespace BesiegeVR
         // Buttons grown by ScaleOnMouseOver this measure: the grown transform and rest / now.
         static readonly List<Transform> grown = new List<Transform>();
         static readonly List<float> shrinkBy = new List<float>();
+        // MeshRect's lists, kept: arrays made for every menu each frame were garbage.
+        static readonly List<ScaleOnMouseOver> scalers = new List<ScaleOnMouseOver>();
+        static readonly List<Renderer> measured = new List<Renderer>();
 
         public static bool MeshRect(Transform root, Rect clip, out Rect rect)
         {
@@ -377,7 +386,9 @@ namespace BesiegeVR
             grown.Clear();
             shrinkBy.Clear();
             if (restScale != null)
-                foreach (ScaleOnMouseOver s in root.GetComponentsInChildren<ScaleOnMouseOver>(false))
+            {
+                root.GetComponentsInChildren<ScaleOnMouseOver>(false, scalers);
+                foreach (ScaleOnMouseOver s in scalers)
                 {
                     if (s.objToScale == null) continue;
                     Vector3 rest = (Vector3)restScale.GetValue(s);
@@ -386,6 +397,7 @@ namespace BesiegeVR
                     grown.Add(s.objToScale);
                     shrinkBy.Add(Mathf.Abs(rest.x) / now);
                 }
+            }
             bool any = MeasureMeshes(root, clip, out rect);
             grown.Clear();
             shrinkBy.Clear();
@@ -414,10 +426,11 @@ namespace BesiegeVR
             // Scrolled lists draw through a stencil mask (the mod list's rows): whatever draws
             // with a stencil shader shows only inside the masks, so it counts only there.
             // Counted whole, the rows scrolled out of the list grew the menu as it scrolled.
-            Renderer[] all = root.GetComponentsInChildren<Renderer>(false);
+            root.GetComponentsInChildren<Renderer>(false, measured);
+            List<Renderer> all = measured;
             Bounds2 masks = new Bounds2();
             foreach (Renderer r in all)
-                if (r.enabled && r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Stencil/Mask"))
+                if (r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil/Mask"))
                 {
                     Bounds2 m = new Bounds2();
                     AddRenderer(r, ref m);
@@ -432,11 +445,11 @@ namespace BesiegeVR
                 if (!r.enabled || Transparent(r) || InTooltip(r.transform, root)) continue;
                 // The level's opening title stamps dust (a particle system 14 m in front of it):
                 // counted in, its card stood three times the height of its text.
-                if (r is ParticleSystemRenderer && root.name == "LevelTitle") continue;
+                if (r is ParticleSystemRenderer && VrName.Of(root) == "LevelTitle") continue;
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
                 if (one.Area(clip) >= backdrop) continue;
-                if (r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Stencil")) one.Clip(masks);
+                if (r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil")) one.Clip(masks);
                 // An empty text mesh (LevelTitle's r_title_3 with no text) is a point far off the
                 // screen; clipped, it stretched the title's rectangle to the top of the screen.
                 Rect area;
@@ -524,8 +537,9 @@ namespace BesiegeVR
         // and stopping at the outermost button hid them all.
         static void Collect(Transform t, List<Transform> buttons)
         {
-            foreach (Transform child in t)
+            for (int ci7 = 0; ci7 < t.childCount; ci7++)
             {
+                Transform child = t.GetChild(ci7);
                 if (!child.gameObject.activeSelf) continue;
                 if (IsButton(child)) buttons.Add(child);
                 Collect(child, buttons);
@@ -566,8 +580,9 @@ namespace BesiegeVR
         {
             Collider c = t.GetComponent<Collider>();
             if (c != null && c.enabled) return c;
-            foreach (Transform child in t)
+            for (int ci8 = 0; ci8 < t.childCount; ci8++)
             {
+                Transform child = t.GetChild(ci8);
                 if (!child.gameObject.activeSelf) continue;
                 c = child.GetComponent<Collider>();
                 if (c != null && c.enabled) return c;
@@ -676,10 +691,16 @@ namespace BesiegeVR
         {
             Material m = r.sharedMaterial;
             if (m == null) return false;
-            if (m.HasProperty("_Color") && m.color.a < 0.02f) return true;
-            if (m.HasProperty("_TintColor") && m.GetColor("_TintColor").a < 0.02f) return true;
+            if (colorId == 0)
+            {
+                colorId = Shader.PropertyToID("_Color");
+                tintId = Shader.PropertyToID("_TintColor");
+            }
+            if (m.HasProperty(colorId) && m.GetColor(colorId).a < 0.02f) return true;
+            if (m.HasProperty(tintId) && m.GetColor(tintId).a < 0.02f) return true;
             return false;
         }
+        static int colorId, tintId;
 
         /// <summary>A uGUI graphic hidden by a faded CanvasGroup above it.</summary>
         static bool FadedOut(Graphic g)
@@ -875,6 +896,57 @@ namespace BesiegeVR
                 rect = any ? new Rect(xMin, Screen.height - yMax, xMax - xMin, yMax - yMin) : new Rect();
                 return any;
             }
+        }
+    }
+
+    /// <summary>
+    /// Object names, kept. Unity's `name` makes a new string from native memory on every call, and
+    /// the fan and the menu search read hundreds a frame: that garbage set off a collection, a
+    /// 10-15 ms pause, more than once a second (docs/STUTTER.md). Kept per instance; all forgotten
+    /// every few seconds and in each new scene, so a renamed object is seen again soon.
+    /// </summary>
+    public static class VrName
+    {
+        static readonly System.Collections.Generic.Dictionary<int, string> names = new System.Collections.Generic.Dictionary<int, string>();
+        static readonly System.Collections.Generic.Dictionary<int, bool> foldOuts = new System.Collections.Generic.Dictionary<int, bool>();
+        static float forgetAt;
+        static int scene = -1;
+
+        public static string Of(Object o)
+        {
+            Forget();
+            int id = o.GetInstanceID();
+            string n;
+            if (!names.TryGetValue(id, out n))
+            {
+                n = o.name;
+                names[id] = n;
+            }
+            return n;
+        }
+
+        /// <summary>Whether the name has "fold out" in it, any case.</summary>
+        public static bool FoldOut(Object o)
+        {
+            Forget();
+            int id = o.GetInstanceID();
+            bool f;
+            if (!foldOuts.TryGetValue(id, out f))
+            {
+                f = o.name.ToLower().Contains("fold out");
+                foldOuts[id] = f;
+            }
+            return f;
+        }
+
+        static void Forget()
+        {
+            float now = Time.unscaledTime;
+            if (now < forgetAt && Application.loadedLevel == scene) return;
+            names.Clear();
+            foldOuts.Clear();
+            forgetAt = now + 4f;
+            scene = Application.loadedLevel;
         }
     }
 }

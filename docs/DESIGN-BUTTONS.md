@@ -24,10 +24,10 @@ The mod finds things on the screen, the plugin decides where they are in the roo
   across frames. Each carries its **group** (the menu it came from) and its order in the group.
   Buttons are drawn apart (as menus are now) so their tiles are clean.
 - **Plugin:** composes each group's buttons into **one texture** in its chosen arrangement and
-  shows the group as **one layer**: a cylinder layer (`XR_KHR_composition_layer_cylinder`) for
-  arcs, a quad for flat grids. One layer per group, not per button, because the runtime limits
+  shows the group as **one layer**: a flat quad, the fan's arcs drawn into it (cylinder layers were tried and
+  removed). One layer per group, not per button, because the runtime limits
   layers per frame (to be read from `XrSystemGraphicsProperties::maxLayerCount` first).
-- **Input:** the controller ray hits a group's cylinder or quad → which button, and where on it →
+- **Input:** the controller ray hits a group's quad → which button, and where on it →
   that button's pixel in the window → the plugin moves the game's mouse there. The same path
   menus use today, so hover, tooltips, toggles and drag work unchanged.
 
