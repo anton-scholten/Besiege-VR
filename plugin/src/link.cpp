@@ -103,6 +103,9 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
         } else if (k == "o") {
             float o = float(atof(v.c_str()));
             l.menuOpacity = o < 0 ? 0 : o > 1 ? 1 : o;
+        } else if (k == "rh") {
+            float d = float(atof(v.c_str()));
+            l.worldHit = d > 0 ? d : 0;
         } else if (k == "mb") {
             l.menuBlur = v == "1";
         } else if (k == "u") {

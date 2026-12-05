@@ -79,6 +79,7 @@ struct Layout {
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
     float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)
+    float worldHit = 0;                // rh=: metres along the world pointer's ray to what it hits (0: nothing)
     float menuOpacity = 0.72f;         // o=: the least alpha of a menu's background (0 none, 1 opaque)
     bool menuBlur = false;             // mb=1: the world behind translucent menus is blurred in the eyes
     uint32_t uiSerial = 0;             // how often the mod has drawn its menus; same: same pictures

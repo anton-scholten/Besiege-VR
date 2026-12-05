@@ -708,6 +708,32 @@ namespace BesiegeVR
             if (want != active) SetActive(want);
         }
 
+        // Metres along the world pointer's ray (play space) to the first collider the world or title
+        // camera would pick, 0 for none; the plugin ends the drawn ray there (rh=).
+        float worldHit;
+
+        /// <summary>The controller ray, as mapped into the main (or title) camera's view, cast
+        /// against what that camera draws: the plugin's ray stops on a block, a level object or a
+        /// planet instead of running 30 m on through it. Triggers (zones, the islands' hit boxes,
+        /// which stand in the air over a level) and Ignore Raycast are left out. Called before the
+        /// pointer takes the masks.</summary>
+        float WorldHit()
+        {
+            float best = 0f;
+            for (int i = 0; i < stack.Count && i < aimOrigins.Count; i++)
+            {
+                Camera c = stack[i];
+                if (c == null || !(c.CompareTag("MainCamera") || c == titleCamera) || camScale[i] <= 0f) continue;
+                float reach = Mathf.Max(c.farClipPlane, titleCamera == c ? TitleFar : 0f);
+                RaycastHit hit;
+                if (!Physics.Raycast(aimOrigins[i], aimRotations[i] * Vector3.forward, out hit, reach,
+                                     c.cullingMask & ~(1 << 2), QueryTriggerInteraction.Ignore)) continue;
+                float metres = hit.distance / camScale[i];
+                if (best <= 0f || metres < best) best = metres;
+            }
+            return best;
+        }
+
         /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
         string BuildQuery()
         {
@@ -717,6 +743,7 @@ namespace BesiegeVR
                    + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + "&o=" + VrSettings.MenuOpacity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + (VrSettings.MenuBlur ? "&mb=1" : "")
+                   + (worldHit > 0f ? "&rh=" + worldHit.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
                    + arrange.TakeQuery();
         }
 
@@ -1046,6 +1073,7 @@ namespace BesiegeVR
 
             // For the next frame's picking: the controller ray, mapped into the world the
             // same way the eyes were.
+            worldHit = 0f;
             if (Pointing())
             {
                 Vector3 aimLocal = unturn * (Link.AimPos - originPosition);
@@ -1071,6 +1099,7 @@ namespace BesiegeVR
                     aimOrigins.Add(camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]));
                     aimRotations.Add(camAnchorRot[i] * aimTurn);
                 }
+                worldHit = WorldHit();
                 pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
                 if (aimAt != null && Time.unscaledTime >= nextAimLog)
                 {
@@ -1101,7 +1130,7 @@ namespace BesiegeVR
                             unity += " " + (go != null ? go.name : "-") + "@" + (cam != null ? cam.name : "-");
                         }
                     }
-                    VrLog.Info("aim test: at " + AimTest() + ", pointer pixel " + V(pixel) + ", mouse " + V(Input.mousePosition) + ", hits" + hits + "; mouse events hit" + unity);
+                    VrLog.Info("aim test: at " + AimTest() + ", ray ends at " + worldHit.ToString("F2") + " m, pointer pixel " + V(pixel) + ", mouse " + V(Input.mousePosition) + ", hits" + hits + "; mouse events hit" + unity);
                 }
             }
 

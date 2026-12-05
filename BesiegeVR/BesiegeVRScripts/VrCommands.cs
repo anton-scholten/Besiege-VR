@@ -229,6 +229,11 @@ namespace BesiegeVR
             return c != null ? Path(c.transform) : "none";
         }
 
+        public static string PathOf(Transform t)
+        {
+            return Path(t);
+        }
+
         static string Path(Transform t)
         {
             string path = t.name;

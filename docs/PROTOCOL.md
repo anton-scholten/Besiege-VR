@@ -40,6 +40,7 @@ Optional parameters, all about Besiege's menus:
 | `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
 | `z` | `1` | Arrange mode: put every menu back in its default place. |
 | `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
+| `rh` | metres | How far along the world pointer's ray (play space) the first collider the game would pick lies; the plugin ends that hand's drawn ray there. Absent: nothing hit, full length. |
 | `o` | 0-1 | How opaque menus' dark backgrounds are (`menuOpacity`, the VR MOD options tab): menus other than the game view are keyed by brightness with at least this alpha. 0: no background, only what Besiege draws bright; 1: opaque. Default 0.72. |
 
 `d`, `t` and `z` are events: each request carries only what happened since the one

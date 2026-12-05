@@ -206,6 +206,11 @@ mouse on that pixel. The override is released before the eyes render and re-appl
 `vr pick` proves it. The other cameras keep their masks: the move, turn and scale handles are
 `ClickBehaviour`s on `3D Hud Cam`'s layer, picked by Unity's mouse events, which raycast with
 each camera's mask; with every mask 0 no handle could be grabbed.
+The pointing hand's ray ends on what it meets: before the masks are taken the mod casts the same
+ray against the main (or title) camera's mask, triggers and Ignore Raycast left out (the islands'
+hit boxes stand in the air), and sends the distance in play-space metres (`rh=`); the plugin draws
+that hand's ray no longer. It ran 30 m on through planets and blocks. The other hand's ray, which
+picks nothing in the world, keeps its length.
 
 **The hovered block's outline is drawn from each eye** (`VrOutline`). Besiege outlines the block
 or level object under the mouse with cakeslice's `OutlineEffect`: in LateUpdate a child camera of
@@ -462,8 +467,10 @@ dragged), so that is set true first. Read back `TimeSlider.percentagey × 2`, no
 `delegateTimeScale`, which stays 1 while building. The time-scale arc takes the mouse (a MeshCollider
 over it keeps the click from the world); the left grip, pressed with the left ray on no menu, is a
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
-100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm
-over the left controller, upright and level, facing the head (`knobDial`), no handles, no clicks;
+100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin pins to the view
+(`knobDial`, `dialState`): 0.6 m straight ahead, 15° below the line of sight, submitted in VIEW
+space so it holds still against the head; over the left controller it had to be watched while the
+wrist turned. No handles, no clicks;
 keyed as the fanned bars' tiles are (key 1: it is a disc of their tile; key 5 made it darker and
 more opaque than the bars), kept out of the menu blur, which drew a blurred rectangle
 round it, and submitted with alpha (`seeThrough`), without which the disc stood in a black

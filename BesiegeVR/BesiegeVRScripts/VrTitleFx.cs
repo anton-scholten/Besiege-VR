@@ -308,7 +308,7 @@ namespace BesiegeVR
                             if (!Physics.Raycast(eye, (aim - eye).normalized, out hit, 10000f)) continue;
                             LoadALevel got = hit.collider.GetComponentInParent<LoadALevel>();
                             if (got == level) mine++;
-                            else if (blocker.Length == 0) blocker = got != null ? got.name : hit.collider.name;
+                            else if (blocker.Length == 0) blocker = got != null ? got.name : VrCommands.PathOf(hit.collider.transform) + (hit.collider.isTrigger ? " (trigger)" : "");
                         }
                     if (mine > 0) right++;
                     else wrong++;

@@ -196,6 +196,7 @@ struct XrHelper::Impl {
     Swapchain spinnerSc;
     bool modalLogged = false;
     bool gameLoading = false;  // the mod says a scene is loading (b=1): Besiege's are asynchronous
+    float worldHit = 0;        // the mod's rh=: metres to what the world pointer's ray meets, 0 for nothing
     bool stalled() const {
         if (gameLoading) return true;
         return eyesReady && !eyesFrozen && std::chrono::duration<float>(Clock::now() - lastEyesAt).count() > kStallSeconds;
@@ -1547,9 +1548,19 @@ struct XrHelper::Impl {
     // tiles' (16 of 64), and no blur behind it, which would show a square corner.
     static bool roundedMenu(const std::string& name) { return name == "LevelTitle"; }
 
-    // The time knob's dial (VRTimeKnob, the mod's): shown while the left grip turns it, above the
-    // left controller, facing the head; it does not turn with the wrist. No handles, no clicks.
+    // The time knob's dial (VRTimeKnob, the mod's): shown while the left grip turns it, in the
+    // middle of the view a little below the line of sight, fixed to the head. No handles, no clicks.
     static bool knobDial(const std::string& name) { return name == "VRTimeKnob"; }
+    static constexpr float kDialPitch = -0.26f;   // radians below straight ahead (15 degrees)
+    static constexpr float kDialDistance = 0.6f;  // metres
+    static PaneState dialState(PaneState s) {
+        s.view = true;
+        s.hand = -1;
+        s.yaw = 0;
+        s.pitch = kDialPitch;
+        s.dist = kDialDistance;
+        return s;
+    }
 
     static bool infoOnly(const std::string& name) {
         const bool tip = name.size() > 9 && name.compare(0, 6, "Title_") == 0 && name.compare(name.size() - 3, 3, "_TT") == 0;
@@ -1684,11 +1695,9 @@ struct XrHelper::Impl {
             // hover dropped, its name went, came back, and no level could be clicked.
             if (infoOnly(p.name)) t.noHit = true;
             if (knobDial(p.name)) {
-                if (!handValid[0]) continue;
-                V3 at = add(of(handPose[0].position), V3{0, 0.09f, 0});
-                V3 eye = of(head.position);
-                t.pose.position = xr(at);
-                t.pose.orientation = facing(at, V3{eye.x, at.y, eye.z});   // upright, level: turned to the head only about the vertical
+                // Pinned to the view, straight ahead and a little low, so the turning wrist need not
+                // be watched; submitted in VIEW space, it holds still against the head.
+                t.pose = localPose(dialState(s->second));
                 t.back = false;
                 t.noHit = true;
             }
@@ -1964,7 +1973,7 @@ struct XrHelper::Impl {
                         }
                         continue;
                     }
-                    const PaneState& s = states.at(t.name);
+                    const PaneState s = knobDial(t.name) ? dialState(states.at(t.name)) : states.at(t.name);
                     if (s.view != (pass == 1)) continue;
                     const PaneLive& pane = live.at(t.name);
                     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -2112,6 +2121,7 @@ struct XrHelper::Impl {
         Layout latest = http.layout();
         if (input && latest.valid()) input->gameSize(latest.winW, latest.winH);
         gameLoading = latest.loading;
+        worldHit = latest.worldHit;
         bool nowArranging = latest.arrange;
         if (nowArranging != arrange) {
             arrange = nowArranging;
@@ -2289,6 +2299,9 @@ struct XrHelper::Impl {
             if (!result.ray[h]) continue;
             const XrPosef& handPose = result.rayPose[h];
             float len = std::max(0.02f, std::min(result.rayLength[h], kLaserLength));
+            // Into the world, the ray ends on what the game's picking meets (the mod's raycast
+            // along the same ray, a game frame old): a block, a level object, a planet.
+            if (h == result.worldHand && worldHit > 0) len = std::max(0.02f, std::min(len, worldHit));
             V3 along = rotate(handPose.orientation, {0, 0, -1});
             V3 origin = of(handPose.position);
             V3 toHead = sub(of(head.position), origin);
