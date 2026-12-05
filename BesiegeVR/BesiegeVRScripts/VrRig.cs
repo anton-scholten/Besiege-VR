@@ -291,7 +291,9 @@ namespace BesiegeVR
         {
             try
             {
+                double profAt = VrProf.Now();
                 fanUi.BeforeRender(c);
+                VrProf.Add("fan.prerender", profAt);
             }
             catch (System.Exception e)
             {
@@ -305,7 +307,9 @@ namespace BesiegeVR
         {
             try
             {
+                double profAt = VrProf.Now();
                 fanUi.AfterRender(c);
+                VrProf.Add("fan.postrender", profAt);
             }
             catch (System.Exception e)
             {
@@ -321,7 +325,9 @@ namespace BesiegeVR
             fanFrame = Time.frameCount;
             try
             {
+                double profAt = VrProf.Now();
                 fanUi.Apply();
+                VrProf.Add("fan.apply", profAt);
             }
             catch (System.Exception e)
             {
@@ -644,16 +650,17 @@ namespace BesiegeVR
             if (active)
             {
                 if (!haveOrigin) Recenter();
-                noDrag.Update();
                 timer.Reset();
                 timer.Start();
                 linkNotice.Update();
+                VrProf.Start();
                 panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null);
                 // On the screen every menu is already in the picture; separate copies would cover it.
                 if (screenMode) panes.RemoveAll(IsNotGameView);
                 // The world pointer's pixel first: raised parts come and go with the pointer, and
                 // moving its pixel with them made the block ghost flicker.
                 else layout.PlacePointer(panes);
+                VrProf.Mark("detect");
                 fanUi.ClearHoverMenus();
                 foreach (VrPane p in panes)
                 {
@@ -666,11 +673,15 @@ namespace BesiegeVR
                         p.Name != "LEVEL_SETTINGS")
                         fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
                 }
+                VrProf.Mark("hovermenus");
                 if (!screenMode) AddRaisedPanes();
+                VrProf.Mark("raisedpanes");
                 if (!screenMode && VrSettings.Preview3D) preview.Update(fanUi.RaisedParts, panes);
+                VrProf.Mark("preview");
                 LogPaneChange();
                 if (screenMode) layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
+                VrProf.Mark("pack");
                 detectMs += timer.Elapsed.TotalMilliseconds;
                 frameSeconds += Time.unscaledDeltaTime;
                 statFrames++;
@@ -681,11 +692,17 @@ namespace BesiegeVR
                     if (seen == 0) paneNames.Add(p.Name);
                     paneFrames[p.Name] = seen + 1;
                 }
+                VrProf.Start();
                 panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
+                VrProf.Mark("panel");
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
-                closeButtons.Update();
+                VrProf.Mark("titlefx");
+                closeButtons.Update(menusChanged);
+                noDrag.Update(menusChanged);
+                menusChanged = false;
+                VrProf.Mark("closebuttons");
                 TraceHover();
                 if (testKnob == null) testKnob = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_KNOB") ?? "";
                 float knobAt;
@@ -759,7 +776,9 @@ namespace BesiegeVR
                 // After VR's renders too: the fan's draw-only moves go back.
                 try
                 {
+                    double profAt = VrProf.Now();
                     fanUi.AfterDraw();
+                    VrProf.Add("fan.afterdraw", profAt);
                 }
                 catch (System.Exception e)
                 {
@@ -778,10 +797,13 @@ namespace BesiegeVR
                 // interface again at full size costs the GPU every time.
                 timer.Reset();
                 timer.Start();
+                VrProf.Start();
                 RenderEyes();
+                VrProf.Mark("eyes");
                 // The hovered item's model, from where each eye is now: the plugin copies it with
                 // the menus, so they count as drawn again.
                 if (preview.Draw(Link)) uiSerial++;
+                VrProf.Mark("previewdraw");
                 eyesMs += timer.Elapsed.TotalMilliseconds;
                 // The screen is the whole game: draw it every frame, not at the menus' rate.
                 if (screenMode || !haveUi || (VrSettings.UiRate > 0 && ++uiFrame % VrSettings.UiRate == 0))
@@ -1162,6 +1184,7 @@ namespace BesiegeVR
 
         void RenderUi()
         {
+            VrProf.Start();
             uiSerial++;
             // Where each menu is in the picture about to be rendered: the composite crops with
             // these, not with where the menus are by the time it paints (a frame or two later,
@@ -1201,10 +1224,14 @@ namespace BesiegeVR
                 c.Render();
                 c.targetTexture = null;
             }
+            VrProf.Mark("ui.whole");
             raisedDrawn.Clear();
             fanUi.FindRaised();
+            VrProf.Mark("ui.findraised");
             RenderMenusApart();
+            VrProf.Mark("ui.apart");
             RenderRaised();
+            VrProf.Mark("ui.raised");
             haveUi = true;
         }
 
@@ -1763,6 +1790,7 @@ namespace BesiegeVR
                        + (VrSettings.HideEffects ? "hidden" : "shown") + ", screen interface "
                        + (VrSettings.ScreenInterface ? "on" : "off") + ", held to " + pace.Target + " fps ("
                        + VrSettings.FrameRate + ")");
+            if (VrProf.On) VrLog.Info("stats sections (ms a frame):" + VrProf.Take(n));
             string seen = "";
             foreach (string name in paneNames) seen += " " + name + "=" + paneFrames[name];
             VrLog.Info("stats menus seen (frames):" + (seen.Length > 0 ? seen : " none"));
@@ -2060,11 +2088,29 @@ namespace BesiegeVR
             }
         }
 
+        // The names of the menus on screen changed this frame (LogPaneChange); read by the scans
+        // that only need doing when a window opens.
+        bool menusChanged;
+        /// <summary>Counts window opens and closes, for scans elsewhere that wait for one.</summary>
+        public static int WindowsSerial;
+        string lastWindowNames = "";
+
         void LogPaneChange()
         {
             LogGrowth();
-            string names = "";
-            foreach (VrPane p in panes) names += " " + p.Name;
+            string names = "", windows = "";
+            foreach (VrPane p in panes)
+            {
+                names += " " + p.Name;
+                if (VrPanes.IsWindow(p.Name) || VrPanes.IsModal(p.Name)) windows += " " + p.Name;
+            }
+            // Tips and hovered parts come and go all the time; the scans want windows only.
+            if (windows != lastWindowNames)
+            {
+                lastWindowNames = windows;
+                menusChanged = true;
+                WindowsSerial++;
+            }
             if (names == lastPaneNames) return;
             lastPaneNames = names;
             string detail = "";

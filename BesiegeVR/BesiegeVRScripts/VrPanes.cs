@@ -40,6 +40,13 @@ namespace BesiegeVR
         static readonly HashSet<string> names = new HashSet<string>();
         static readonly Vector3[] corners = new Vector3[4];
         static Canvas[] canvases = new Canvas[0];
+
+        /// <summary>The scene's canvases, as last searched (twice a second, by Detect); VrPanel
+        /// converts them from the same list rather than searching again.</summary>
+        public static Canvas[] Canvases
+        {
+            get { return canvases; }
+        }
         static float nextCanvasScan;
         static readonly List<VrPane> found = new List<VrPane>();
         static readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
@@ -110,7 +117,7 @@ namespace BesiegeVR
         /// <summary>The "important" windows: the Home menu, the big options (in a level or the
         /// title), the destroy-machine question. Alone in the headset, fixed in front, the world
         /// darkened behind them; the plugin's modalWindow() names the same.</summary>
-        static bool IsModal(string name)
+        public static bool IsModal(string name)
         {
             return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" || name == ClearLevel ||
                    name == FileBrowser || name == "LEVEL SETTINGS" || IsAchievements(name);
@@ -168,7 +175,22 @@ namespace BesiegeVR
             // dropped, so it never showed in the headset. Measured without its backdrop; the
             // plugin holds it in front of the eyes (viewFixed).
             Transform winRoot = null;
-            WinScreen win = SingleInstanceFindOnly<WinScreen>.Instance;
+            // Our own lookup: SingleInstanceFindOnly's Instance searches the scene on every call
+            // while none exists (5 ms a frame on the islands).
+            // Only in a level (a scene with a HUD), and then once in the scene and every few seconds
+            // after: a FindObjectOfType took 7 ms on the islands.
+            if (Application.loadedLevel != winScene)
+            {
+                winScene = Application.loadedLevel;
+                winScreen = null;
+                nextWinLookup = 0f;
+            }
+            if (winScreen == null && Time.unscaledTime >= nextWinLookup)
+            {
+                nextWinLookup = Time.unscaledTime + 3f;
+                if (GameObject.Find("HUD") != null) winScreen = Object.FindObjectOfType<WinScreen>();
+            }
+            WinScreen win = winScreen;
             WinShowing = win != null && win.Visible && win.gameObject.activeInHierarchy;
             if (WinShowing)
             {
@@ -182,6 +204,7 @@ namespace BesiegeVR
                 if (MeshRect(winRoot, clip, out wr)) Add(WinPane, Pad(wr, 24f), clip, winRoot);
             }
 
+            VrProf.Mark("d.win");
             GameObject hud = GameObject.Find("HUD");
             // The block mapper's window is measured on its own (MapperRect); its HUD child, measured
             // whole, came out as a second, half-screen pane beside it.
@@ -215,6 +238,7 @@ namespace BesiegeVR
                 }
             }
 
+            VrProf.Mark("d.hud");
             if (titleHud)
             {
                 GameObject title = GameObject.Find(TitleHudRoot);
@@ -260,6 +284,7 @@ namespace BesiegeVR
                 }
             }
 
+            VrProf.Mark("d.title");
             // GameObject.Find only finds active objects, so a scan finds the menus that are open.
             if (Time.unscaledTime >= nextRootScan)
             {
@@ -281,6 +306,7 @@ namespace BesiegeVR
                 }
             }
 
+            VrProf.Mark("d.roots");
             Rect mapper;
             if (MapperRect(out mapper)) Add("BlockMapper", mapper, clip, mapperRoot);
 
@@ -289,6 +315,7 @@ namespace BesiegeVR
                 nextCanvasScan = Time.unscaledTime + 0.5f;
                 canvases = Object.FindObjectsOfType<Canvas>();
             }
+            VrProf.Mark("d.mapper");
             foreach (Canvas canvas in canvases)
             {
                 if (canvas == null || !canvas.isRootCanvas || !canvas.enabled || !canvas.gameObject.activeInHierarchy) continue;
@@ -551,6 +578,26 @@ namespace BesiegeVR
         public static bool IsButton(Transform t)
         {
             if (ButtonCollider(t) == null) return false;
+            return HasButtonBehaviour(t);
+        }
+
+        // Whether an object carries a Besiege button behaviour, by instance: the walk over its
+        // behaviours' type names cost the fanned bars about a millisecond a frame.
+        static readonly Dictionary<int, bool> buttonBehaviour = new Dictionary<int, bool>();
+
+        static bool HasButtonBehaviour(Transform t)
+        {
+            int id = t.GetInstanceID();
+            bool known;
+            if (buttonBehaviour.TryGetValue(id, out known)) return known;
+            if (buttonBehaviour.Count > 50000) buttonBehaviour.Clear();
+            known = FindButtonBehaviour(t);
+            buttonBehaviour[id] = known;
+            return known;
+        }
+
+        static bool FindButtonBehaviour(Transform t)
+        {
             t.GetComponents<MonoBehaviour>(behaviours);
             foreach (MonoBehaviour b in behaviours)
             {
@@ -715,6 +762,9 @@ namespace BesiegeVR
         /// <summary>Besiege's win screen is up this frame (the level won, or lost in multiplayer).</summary>
         public static bool WinShowing;
         static bool winLogged;
+        static WinScreen winScreen;
+        static float nextWinLookup;
+        static int winScene = -1;
 
         /// <summary>The credits scene's window (one pane, placed in front by the plugin).</summary>
         public const string CreditsPane = "Credits";

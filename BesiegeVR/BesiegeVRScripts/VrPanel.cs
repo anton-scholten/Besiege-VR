@@ -122,9 +122,9 @@ namespace BesiegeVR
         void ScanCanvases()
         {
             int mask = 1 << UiLayer;
-            foreach (Canvas canvas in Object.FindObjectsOfType<Canvas>())
+            foreach (Canvas canvas in VrPanes.Canvases)
             {
-                if (!canvas.isRootCanvas) continue;
+                if (canvas == null || !canvas.isRootCanvas) continue;   // destroyed since the search
                 int id = canvas.GetInstanceID();
                 if (canvas.renderMode == RenderMode.ScreenSpaceOverlay)
                 {

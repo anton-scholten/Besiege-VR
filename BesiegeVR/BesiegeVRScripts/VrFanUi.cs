@@ -94,6 +94,7 @@ namespace BesiegeVR
                 Restore();
                 return;
             }
+            VrProf.Start();
             GameObject hud = GameObject.Find("HUD");
             if (hud == null) return;
             // What was hidden is decided afresh each frame: a panel growing open passes through
@@ -119,12 +120,17 @@ namespace BesiegeVR
                 if (menu == null || !menu.gameObject.activeInHierarchy) continue;
                 bool blockBar = name == "BottomBar";
                 found.Clear();
+                VrProf.Mark("fa.pre");
                 if (blockBar) AllButtons(menu, found);
                 else Outermost(menu, found);
+                VrProf.Mark("fa.find");
                 List<List<Moved>> rows = blockBar ? BlockRows(found) : TopBarRows(found);
+                VrProf.Mark("fa.rows");
                 if (blockBar) Fan(rows, false, 520f, BlocksPerArc);
                 else Fan(rows, true, Screen.width * 0.45f / Mathf.Sin(MaxArc * 0.5f * Mathf.Deg2Rad), 0);
+                VrProf.Mark("fa.fan");
                 HideBackground(menu, found);
+                VrProf.Mark("fa.hidebg");
                 if (blockBar)
                 {
                     PlaceSearchField(menu, rows[0]);
@@ -141,13 +147,18 @@ namespace BesiegeVR
                     if (rows.Count > 0)
                         foreach (Moved m in rows[0]) MirrorUp(m);
                 }
+                VrProf.Mark("fa.popups");
                 Backings(rows);
+                VrProf.Mark("fa.backings");
                 LogOnce(name, found);
                 bool arcs = !blockBar && topFanned;
                 if (arcs) PlaceArcs(menu, rows);
+                VrProf.Mark("fa.arcs");
                 NoteFanRect(name, rows, arcs);
+                VrProf.Mark("fa.rect");
             }
             TooltipsInFront();
+            VrProf.Mark("fa.tips");
             foreach (Drawn d in drawn)
                 if (d.T != null) d.Set = d.T.localPosition;
         }
@@ -379,7 +390,21 @@ namespace BesiegeVR
         }
 
         // The full type name of the button behaviour (Type.Name is blacklisted; ToString is not).
+        // By instance: looked up for every button of the bars every frame.
+        readonly Dictionary<int, string> typeOf = new Dictionary<int, string>();
+
         string TypeOf(Transform t)
+        {
+            int id = t.GetInstanceID();
+            string known;
+            if (typeOf.TryGetValue(id, out known)) return known;
+            if (typeOf.Count > 50000) typeOf.Clear();
+            known = FindTypeOf(t);
+            typeOf[id] = known;
+            return known;
+        }
+
+        string FindTypeOf(Transform t)
         {
             t.GetComponents<MonoBehaviour>(behaviours);
             foreach (MonoBehaviour b in behaviours)
@@ -1523,18 +1548,24 @@ namespace BesiegeVR
         /// on) stays where the bar was: off while fanned. Only wide strips at the screen's edge,
         /// never inside a fold-out: panels the game opens (the skin picker, settings) must show.
         /// </summary>
+        readonly List<Renderer> menuRenderers = new List<Renderer>();
+        readonly HashSet<int> buttonStripChecked = new HashSet<int>();
+
         void HideBackground(Transform menu, List<Transform> buttons)
         {
             buttonSet.Clear();
             foreach (Transform b in buttons) buttonSet.Add(b);
             Rect screen = new Rect(0f, 0f, Screen.width, Screen.height);
-            foreach (Renderer r in menu.GetComponentsInChildren<Renderer>(false))
+            menu.GetComponentsInChildren<Renderer>(false, menuRenderers);
+            foreach (Renderer r in menuRenderers)
             {
                 if (!r.enabled) continue;
                 if (InsideButton(r.transform, menu))
                 {
+                    // Measured once per renderer, for the log only: every block's icon measured
+                    // every frame cost the fan most of a millisecond.
                     Rect b;
-                    if (RendRect(r, out b)) NoteEdgeStrip(r, b, "in a button");
+                    if (buttonStripChecked.Add(r.GetInstanceID()) && RendRect(r, out b)) NoteEdgeStrip(r, b, "in a button");
                     continue;
                 }
                 Rect d;

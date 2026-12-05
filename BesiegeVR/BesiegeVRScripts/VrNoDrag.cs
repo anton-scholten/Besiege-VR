@@ -14,13 +14,18 @@ namespace BesiegeVR
     public class VrNoDrag
     {
         readonly List<Behaviour> disabled = new List<Behaviour>();
-        float nextScan;
+        float nextScan;   // 0: search on the next update
+        int scanScene = -1;
 
         /// <summary>Twice a second: windows open and scenes load while VR runs.</summary>
-        public void Update()
+        /// <param name="menusChanged">A window opened or closed since last frame. Only then, and
+        /// in a new scene, is the scene searched: its FindObjectsOfType took up to 30 ms on the
+        /// islands, and every half second they made a hitch.</param>
+        public void Update(bool menusChanged)
         {
-            if (Time.unscaledTime < nextScan) return;
-            nextScan = Time.unscaledTime + 0.5f;
+            if (!menusChanged && Application.loadedLevel == scanScene && nextScan > 0f) return;
+            scanScene = Application.loadedLevel;
+            nextScan = 1f;
             disabled.RemoveAll(IsGone);
             // UIDragExt is a UIDrag. Only active objects are found.
             Off(Object.FindObjectsOfType<UIDrag>());

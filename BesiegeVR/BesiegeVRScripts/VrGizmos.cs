@@ -20,15 +20,19 @@ namespace BesiegeVR
 
         readonly List<ScaleRelativeToCamera> found = new List<ScaleRelativeToCamera>();
         float nextScan;
+        int scanScene = -1;
 
         /// <param name="eye">The headset's eye, world position.</param>
         /// <param name="forward">Where it looks, world.</param>
         public void Rescale(Vector3 eye, Vector3 forward)
         {
             if (initialScale == null) return;
-            if (Time.unscaledTime >= nextScan)
+            // The handles are made with the scene: looked for in a new scene and every few seconds
+            // (a FindObjectsOfType of a script type cost milliseconds, a hitch twice a second).
+            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene)
             {
-                nextScan = Time.unscaledTime + 0.5f;
+                nextScan = Time.unscaledTime + 4f;
+                scanScene = Application.loadedLevel;
                 found.Clear();
                 found.AddRange(Object.FindObjectsOfType<ScaleRelativeToCamera>());
             }

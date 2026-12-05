@@ -253,6 +253,7 @@ namespace BesiegeVR
 
         UIScrollbar[] bars = new UIScrollbar[0];
         float nextScan;
+        int scanScene = -1, scanWindows = -1;
         UIScrollbar held;
         Vector2 pressedAt;
         float lastY;
@@ -269,9 +270,13 @@ namespace BesiegeVR
         {
             if (unmuteFrame >= 0 && Time.frameCount >= unmuteFrame) Unmute();
             Glide();
-            if (Time.unscaledTime >= nextScan)
+            // Lists come with the scene or a window: looked for then, and every few seconds (a
+            // FindObjectsOfType of a script type cost milliseconds, a hitch twice a second).
+            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene || VrRig.WindowsSerial != scanWindows)
             {
-                nextScan = Time.unscaledTime + 0.5f;
+                nextScan = Time.unscaledTime + 4f;
+                scanScene = Application.loadedLevel;
+                scanWindows = VrRig.WindowsSerial;
                 bars = Object.FindObjectsOfType<UIScrollbar>();
             }
             Vector2 mouse = Input.mousePosition;

@@ -64,6 +64,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrLinkNotice.cs           "Link opened in your browser" window, from the loader's OpenURL count
     VrCloseButtons.cs         the mod list's, options' and achievements' close buttons twice as large
     VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
+    VrConfetti.cs             confetti round the player when the win screen comes up
+    VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time by section, with the stats
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor and Application.OpenURL,
                               starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -669,6 +671,31 @@ has no background; the translucent floor every menu gets is its card, cut to rou
 plugin (`roundCorners`, `roundedMenu`) and left out of the menu blur. Measured without its dust
 particles and without zero-size renderers: its empty `r_title_3` is a point 2160 px above the
 screen, and clipped it stretched the rectangle to the top.
+
+**Besiege's win screen is held in front of the eyes, with confetti.** It is `HUD/ZONE COMPLETE`
+(`WinScreen`, up while `Visible`), drawn over the whole screen, so the whole-screen rule dropped it
+and a won level showed nothing in the headset. `VrPanes` reports it as `WinScreen` measured
+without its backdrop, and the plugin holds it 1.2 m ahead, 1.3 m wide, in VIEW space (`viewFixed`,
+like the time dial); its buttons take the ray. When it comes up `VrConfetti` rains 900 paper quads
+(one dynamic mesh, `Sprites/Default`, Default layer, drawn by the main camera into both eyes) round
+the player for 8 s. `WinScreen` is looked up by the mod, in scenes with a `HUD`, every 3 s while
+none: `SingleInstanceFindOnly<WinScreen>.Instance` searches the scene on every call while there is
+none, 5 ms a frame on the islands.
+
+**No periodic searches of the scene for script types.** `FindObjectsOfType` of a MonoBehaviour type
+walks every script in the scene: 3-7 ms in a level, up to 30 ms on the islands. Done twice a second
+(close buttons, window dragging, gizmos, scroll lists, the title's click effects) they made a hitch
+every half second. They run when a window opens or closes (`VrRig.menusChanged`,
+`WindowsSerial`), in a new scene, or every few seconds at most; the title's click effects only in
+the 1.5 s after a click. Canvases (a native type, cheap) are searched once, in `VrPanes`, and
+`VrPanel` takes that list. Type-name walks over a button's behaviours are cached per instance
+(`VrPanes.HasButtonBehaviour`, `VrFanUi.TypeOf`).
+
+**Controllers bind through every common profile.** `controllers.cpp` suggests the same actions for
+Index, Touch, Vive, WMR, the simple controller and, behind their extensions when the runtime offers
+them (`Controllers::profileExtensions`), HP, Vive Cosmos, Vive Focus 3, Pico 4, Quest Pro and Touch
+Plus (one ABXY table). SteamVR maps any other controller onto one of them and its binding screen
+rebinds the actions; the mod's own `keys.txt` is for the keyboard only.
 
 ## Testing
 

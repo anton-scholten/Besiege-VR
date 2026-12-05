@@ -49,26 +49,48 @@ namespace BesiegeVR
             }
             KeepTextCam(title, ortho);
             MoveOrbit(title);
+            VrProf.Mark("t.textcam");
             // A world's islands (LevelSelect*) keep their own sky: the star field round the player
             // floated over their sea.
             bool islands = VrRig.Leveled(title.transform);
             stars.Update(islands ? null : title);
-            if (Time.unscaledTime < nextScan) return;
-            nextScan = Time.unscaledTime + ScanInterval;
+            VrProf.Mark("t.stars");
+            float now = Time.unscaledTime;
+            // A new scene (the title to a world's islands keeps the title camera): look at once.
+            if (Application.loadedLevel != scanScene)
+            {
+                scanScene = Application.loadedLevel;
+                nextSlowScan = 0f;
+            }
+            if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)) lastClick = now;
+            if (now < nextScan) return;
+            nextScan = now + ScanInterval;
+            // Click effects are made on a click: searched for (FindObjectsOfType, milliseconds
+            // each) only in the second and a half after one.
+            if (now - lastClick < 1.5f)
+            {
+                foreach (ScreenSpaceParticleOnClick s in Object.FindObjectsOfType<ScreenSpaceParticleOnClick>())
+                    if (s.particleSys != null) Hide(s.particleSys.GetComponent<Renderer>());
+                foreach (SoundRipple r in Object.FindObjectsOfType<SoundRipple>())
+                    Hide(r.GetComponent<Renderer>());
+            }
+            if (now >= nextBackdropScan) HideBackdrop();
+            VrProf.Mark("t.scan");
+            // The rest is there from the scene's start: looked for every two seconds.
+            if (now < nextSlowScan) return;
+            nextSlowScan = now + 2f;
             StandInTexts(title);
             if (credit == null) AddCredit();
-            foreach (ScreenSpaceParticleOnClick s in Object.FindObjectsOfType<ScreenSpaceParticleOnClick>())
-                if (s.particleSys != null) Hide(s.particleSys.GetComponent<Renderer>());
-            foreach (SoundRipple r in Object.FindObjectsOfType<SoundRipple>())
-                Hide(r.GetComponent<Renderer>());
-            if (Time.unscaledTime >= nextBackdropScan) HideBackdrop();
             if (islands)
             {
                 LevelHitBoxes();
                 ExtendSea();
             }
             else TitleHitBoxes();
+            VrProf.Mark("t.boxes");
         }
+        float nextSlowScan, lastClick = -10f;
+        int scanScene = -1;
 
         // --- the title's expansions and multiverse, pickable where they are drawn ---
 
@@ -459,6 +481,7 @@ namespace BesiegeVR
             blackHole = null;
             boxesLogged = false;
             picksTested = false;
+            nextSlowScan = 0f;
             RestoreColumn();
         }
 

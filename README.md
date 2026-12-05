@@ -59,7 +59,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
 | | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
-| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial over the left hand shows the time scale, catching at every 25 % |
+| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
 | | Right stick click | Middle click: centre the camera on what you point at |
@@ -69,6 +69,15 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | `Alt+M` | Left Y | **Follow** (you stand at the game camera) / **table** (the world shrunk in front of you) |
 | `Alt+=` / `Alt+-` | | Bigger / smaller world |
 | `Alt+Q` / `Alt+E` | | Turn the table 15° |
+
+The controller buttons are named for Index, Quest (Touch), WMR, HP Reverb G2, Vive, Vive Cosmos
+and Focus 3, Pico 4 and Quest Pro controllers; SteamVR fits other controllers to one of those, and
+its controller binding screen (for Besiege)
+changes any of them. A Vive wand has no A, B, X or Y: give recentre, follow and simulate a button
+there.
+
+Winning a level brings the win screen up in front of you, fixed to your view, with confetti
+falling all round.
 
 Keys are rebound in `~/.config/besiege-vr/keys.txt`: `vr-toggle=LeftAlt+V`, Unity key names; `vr keys` in the console reloads it. Gamepads and other bindings:
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
