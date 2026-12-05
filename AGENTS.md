@@ -61,6 +61,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrOptionsTab.cs           the "VR MOD" tab in Besiege's options window
     VrUpdate.cs               updates from GitHub releases (VrVersion is the mod's version)
     VrLinkNotice.cs           "Link opened in your browser" window, from the loader's OpenURL count
+    VrCloseButtons.cs         the mod list's, options' and achievements' close buttons twice as large
+    VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor and Application.OpenURL,
                               starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -425,6 +427,20 @@ open popups and tips rise in front of their bar as menus of their own (`,L,P` in
 nested in a sub-button (set-on-ground, reset rotation) are found too. A closed fold-out is a
 hairline on the screen's edge, hidden every frame it is one. Details:
 [docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
+
+**The time scale and progress are arcs under the tools** (`VrTimeArcs`, placed by `VrFanUi.PlaceArcs`).
+Besiege's time slider tile and its `DestructionBar` are not drawn and their colliders are sent away;
+the arcs are meshes under `TopBar` on the buttons' layer (the bar's root is on another, whose camera
+was null), measured into `FanRects`, their place kept whether the level has progress or not. The
+slider stays Besiege's: `TimeSliderView.SetAuto(false, false)`, then `SetPercentage(0..2)`, which
+does nothing while the view's private `autoModeActive` is false (only while its own knob is
+dragged), so that is set true first. Read back `TimeSlider.percentagey × 2`, not
+`delegateTimeScale`, which stays 1 while building. The time-scale arc takes the mouse (a MeshCollider
+over it keeps the click from the world); the left grip, pressed with the left ray on no menu, is a
+knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 120° for
+100 %. Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm over the left controller
+facing the head (`knobDial`), no handles, no clicks. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
+the knob turning, for a test without controllers.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every

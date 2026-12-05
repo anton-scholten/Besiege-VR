@@ -15,6 +15,8 @@ SteamAppId=346010 SteamGameId=346010 BESIEGEVR_RUNTIME=/usr/share/openxr/1/openx
 Started from a shell, not Steam, Besiege needs `SteamAppId` and `SteamGameId`: without them it
 logs "Steam is not initialized" and the level editor never loads.
 
+`BESIEGEVR_TEST_KNOB=<degrees a second>` holds the time knob as the left grip would, turning
+steadily (negative: slower); the dial (`VRTimeKnob`) and the time-scale arc move together.
 `BESIEGEVR_AIM_AT=<object>` aims the world pointer from the head at that object (its collider's
 centre, else its position) with no controller, and every 2 s logs the pointer pixel, the ray's hit
 through each eye camera and what Unity's own mouse events hit (`SendMouseEvents.m_LastHit`). The

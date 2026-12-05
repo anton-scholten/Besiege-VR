@@ -46,7 +46,7 @@ Optional parameters, all about Besiege's menus:
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 212 bytes, little-endian:
+Answer `200`, 216 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -63,6 +63,7 @@ Answer `200`, 212 bytes, little-endian:
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
 | 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
 | 204 | 2 × f32 | right thumbstick (x right, y unused, 0), if flags bit 5: the game camera orbits round its target, 90° a second at full tilt |
+| 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed with the left ray on no menu); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -88,7 +89,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 212 bytes:
+does, Monado does not), the answer continues after the 216 bytes:
 
 | Size | Field |
 | --- | --- |

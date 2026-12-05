@@ -90,6 +90,11 @@ struct Controllers::Impl {
     bool middleDown = false;  // right stick click: Besiege's middle click (centre the camera there)
     bool primaryWas[2] = {false, false};
     bool handleTriggerWas[2] = {false, false};
+    // The time knob (left grip off any menu): turned this far since it was taken, radians,
+    // clockwise as the player sees it; the last orientation it was measured from.
+    bool knob = false, knobGripWas = false;
+    float knobTurn = 0;
+    XrQuaternionf knobLast{0, 0, 0, 1};
     int pointingHand = -1;
     int lastX = -1, lastY = -1;
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
@@ -440,6 +445,36 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         if (hit[h].pane >= 0) out.hovered[h] = handleMenu(panes[size_t(hit[h].pane)].name);
     }
 
+    // The time knob: the left grip pressed while the left ray is on no menu takes it, and the
+    // wrist's roll about the controller's pointing axis turns it, as a knob would (the mod turns
+    // Besiege's time scale). While held the left ray clicks nothing.
+    {
+        float g = located[kLeft] ? m.getFloat(m.squeeze, kLeft) : 0.0f;
+        bool pressed = g > kPressAt;
+        if (!m.knob && !arrange && pressed && !m.knobGripWas && hit[kLeft].pane < 0 && m.grab[kLeft].name.empty()) {
+            m.knob = true;
+            m.knobTurn = 0;
+            m.knobLast = aimPose[kLeft].orientation;
+        } else if (m.knob && (g < kReleaseAt || !located[kLeft] || arrange)) {
+            m.knob = false;
+        }
+        m.knobGripWas = pressed;
+        if (m.knob) {
+            // Roll about the aim's -Z, the pointing axis: positive is clockwise seen from behind.
+            XrQuaternionf d = multiply(conjugate(m.knobLast), aimPose[kLeft].orientation);
+            float a = -2.0f * std::atan2(d.z, d.w);
+            if (a > 3.14159265f) a -= 6.2831853f;
+            if (a < -3.14159265f) a += 6.2831853f;
+            m.knobTurn += a;
+            m.knobLast = aimPose[kLeft].orientation;
+            hit[kLeft] = Hit{};
+            out.hovered[kLeft].clear();
+            out.rayLength[kLeft] = kRayLength;
+            out.knob = true;
+            out.knobDegrees = m.knobTurn * 57.2957795f;
+        }
+    }
+
     // Outside arrange mode, a menu's handles: the bar under it carries it (let go next to the
     // other controller and it docks there), the corner resizes it. A hand holding one, or
     // pointing at one, does not drive the mouse.
@@ -609,7 +644,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             if (t > kPressAt) m.setButton(m.triggerDown[driving], 1, true);
             else if (t < kReleaseAt) m.setButton(m.triggerDown[driving], 1, false);
             float g = m.getFloat(m.squeeze, driving);
-            if (driving == kRight && world == kRight) {
+            if (driving == kLeft && m.knob) {
+                m.setButton(m.squeezeDown[driving], 3, false);   // the grip turns the time knob
+            } else if (driving == kRight && world == kRight) {
                 // The right grip on the world deletes what the ray is on (Besiege's Delete key on
                 // hover; held, it goes on deleting, as the key does). Elsewhere it is a right click.
                 m.setButton(m.squeezeDown[driving], 3, false);

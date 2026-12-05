@@ -1374,7 +1374,7 @@ struct XrHelper::Impl {
             }
             // A menu with a place of its own gets its handles painted around it.
             auto st = states.find(p.name);
-            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && st != states.end() &&
+            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && !knobDial(p.name) && st != states.end() &&
                                 p.rect.w > 0 && p.rect.h > 0;
             // A fixed window that was closed (unseen for a while) opens in front again.
             if (p.lift == 0 && fixedWindow(p.name) && headValid && st != states.end() && frameCount - pane.lastSeen > 30) {
@@ -1551,6 +1551,10 @@ struct XrHelper::Impl {
     // tiles' (16 of 64), and no blur behind it, which would show a square corner.
     static bool roundedMenu(const std::string& name) { return name == "LevelTitle"; }
 
+    // The time knob's dial (VRTimeKnob, the mod's): shown while the left grip turns it, above the
+    // left controller, facing the head; it does not turn with the wrist. No handles, no clicks.
+    static bool knobDial(const std::string& name) { return name == "VRTimeKnob"; }
+
     static bool infoOnly(const std::string& name) {
         const bool tip = name.size() > 9 && name.compare(0, 6, "Title_") == 0 && name.compare(name.size() - 3, 3, "_TT") == 0;
         return tip || name == "Title_KingdomName" || name == "LevelTitle";
@@ -1683,13 +1687,21 @@ struct XrHelper::Impl {
             // level's opening title. Hit, they took the ray off the island under them: the level's
             // hover dropped, its name went, came back, and no level could be clicked.
             if (infoOnly(p.name)) t.noHit = true;
+            if (knobDial(p.name)) {
+                if (!handValid[0]) continue;
+                V3 at = add(of(handPose[0].position), V3{0, 0.09f, 0});
+                t.pose.position = xr(at);
+                t.pose.orientation = facing(at, of(head.position));
+                t.back = false;
+                t.noHit = true;
+            }
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
             t.seeThrough = p.keyed || translucentMenu(p);
             t.modal = modalWindow(p.name);
             out.push_back(t);
-            if (fixedWindow(p.name) || t.back) continue;  // no handles (none on a back either)
+            if (fixedWindow(p.name) || t.back || knobDial(p.name)) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep the place given them in
             // arrange mode: handles there sat on the text.
@@ -2166,7 +2178,7 @@ struct XrHelper::Impl {
         const float walk[2] = {result.walkX, result.walkY};
         const float orbit[2] = {result.orbitX, 0};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

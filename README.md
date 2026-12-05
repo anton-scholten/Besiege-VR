@@ -59,6 +59,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
 | | Trigger / grip | Left / right click |
 | | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
+| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower; a dial over the left hand shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
 | | Right stick click | Middle click: centre the camera on what you point at |
@@ -103,6 +104,11 @@ on your left controller, the tools above the blocks (`Alt+O` puts them back ther
 on the other controller to split them.
 They are always fanned in VR (`vr fan off` in the console brings back Besiege's flat bars
 until the game restarts).
+
+Under the tools are two arcs: the time scale, whose white knob you drag along it (it catches at
+every 25 % from 0 to 200 %, and follows the automatic time scale when that is on), and below it
+the level's progress, filling clockwise as Besiege's own progress bar does. Levels without a
+progress bar leave that arc's place empty.
 
 Point at a block, or at an object in the level editor's list, and it turns in front of its
 button as a 3D model. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that

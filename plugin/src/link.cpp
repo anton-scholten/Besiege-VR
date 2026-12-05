@@ -121,7 +121,7 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                          const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
-                   const float* orbit) {
+                   const float* orbit, const float* knob) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -142,6 +142,10 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
         flags |= kFlagOrbit;
         putF(p + 204, orbit[0]);
         putF(p + 208, orbit[1]);
+    }
+    if (knob) {
+        flags |= kFlagKnob;
+        putF(p + 212, knob[0]);
     }
     put32(p + 8, flags);
     if (aim) {

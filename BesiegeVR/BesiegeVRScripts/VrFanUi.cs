@@ -78,6 +78,13 @@ namespace BesiegeVR
         readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
         readonly Dictionary<string, int> logged = new Dictionary<string, int>();
         readonly List<Moved> topRow = new List<Moved>();
+        /// <summary>The time scale and progress arcs under the top bar, and the time knob's dial.</summary>
+        public readonly VrTimeArcs Arcs = new VrTimeArcs();
+        Transform timeTile;          // Besiege's time slider tile: the arc stands in for it, it is not drawn
+        Vector2 topCentre;           // the top bar's arcs' centre, pixels from the top left
+        float topRadius, topStep, topTallest;
+        float topWidest;             // pixels along its arc: the top bar's longest row
+        bool topFanned;
         bool loggedStart;
 
         public void Apply()
@@ -98,6 +105,8 @@ namespace BesiegeVR
             stretch.Clear();
             rowAligns.Clear();
             selectedLook.Clear();
+            timeTile = null;
+            topFanned = false;
             if (!loggedStart)
             {
                 loggedStart = true;
@@ -134,7 +143,9 @@ namespace BesiegeVR
                 }
                 Backings(rows);
                 LogOnce(name, found);
-                NoteFanRect(name, rows);
+                bool arcs = !blockBar && topFanned;
+                if (arcs) PlaceArcs(menu, rows);
+                NoteFanRect(name, rows, arcs);
             }
             TooltipsInFront();
             foreach (Drawn d in drawn)
@@ -200,10 +211,10 @@ namespace BesiegeVR
         /// </summary>
         public static readonly Dictionary<string, Rect> FanRects = new Dictionary<string, Rect>();
 
-        void NoteFanRect(string name, List<List<Moved>> rows)
+        void NoteFanRect(string name, List<List<Moved>> rows, bool arcs)
         {
-            bool any = false;
-            Rect u = new Rect();
+            bool any = arcs;
+            Rect u = arcs ? Arcs.ScreenRect : new Rect();
             foreach (List<Moved> row in rows)
                 foreach (Moved m in row)
                 {
@@ -257,6 +268,7 @@ namespace BesiegeVR
             moved.Clear();
             movedBy.Clear();
             RemoveBackings();
+            Arcs.RestoreFan();
             foreach (Renderer r in hidden)
                 if (r != null) r.enabled = true;
             hidden.Clear();
@@ -319,6 +331,11 @@ namespace BesiegeVR
             for (int i = 0; i < TopRows.Length; i++) rows.Add(new List<Moved>());
             foreach (Transform b in buttons)
             {
+                if (b.name == "TimeScale")
+                {
+                    timeTile = b;   // an arc of its own (VrTimeArcs)
+                    continue;
+                }
                 Moved m = Remember(b);
                 if (m == null) continue;
                 int row = TopOtherRow;
@@ -457,7 +474,16 @@ namespace BesiegeVR
             float cx = Screen.width * 0.5f;
             float r0 = radius;
             float cy;
-            if (fromTop) cy = Top + tallest * 0.5f + radius;
+            if (fromTop)
+            {
+                cy = Top + tallest * 0.5f + radius;
+                topCentre = new Vector2(cx, cy);
+                topRadius = radius;
+                topStep = step;
+                topTallest = tallest;
+                topFanned = true;
+                topWidest = 0f;
+            }
             else
             {
                 // From the bottom the inner arc's ends are its lowest points: size it so the first
@@ -495,6 +521,7 @@ namespace BesiegeVR
                         total += a;
                         end++;
                     }
+                    if (fromTop) topWidest = Mathf.Max(topWidest, total * inner);
                     float angle = Mathf.PI * 0.5f + total * 0.5f;
                     for (int i = start; i < end; i++)
                     {
@@ -519,6 +546,49 @@ namespace BesiegeVR
                     r0 += step;
                 }
             }
+        }
+
+        /// <summary>
+        /// The time scale and progress arcs under the top bar's innermost row (VrTimeArcs). The
+        /// game's time slider tile and progress bar are not drawn, and take no clicks.
+        /// </summary>
+        void PlaceArcs(Transform menu, List<List<Moved>> rows)
+        {
+            // The buttons' camera and layer: the bar's root is on another layer.
+            Transform button = null;
+            for (int i = rows.Count - 1; i >= 0 && button == null; i--)
+                if (rows[i].Count > 0 && rows[i][0].T != null) button = rows[i][0].T;
+            if (button == null) return;
+            Camera camera = VrPanes.CameraFor(button.gameObject.layer);
+            if (camera == null) return;
+            Vector3 at = button.position;
+            float depth = camera.WorldToScreenPoint(at).z;
+            bool timeShown = timeTile != null && timeTile.gameObject.activeInHierarchy;
+            if (timeTile != null)
+            {
+                ResetTimeTile();
+                HideAll(timeTile);
+            }
+            Arcs.Place(menu, button.gameObject.layer, backingMaterial, camera, topCentre, topRadius + (TopRows.Length - 1) * topStep, topStep, topTallest, topWidest, depth, timeShown);
+            Arcs.Drag();
+            if (Arcs.BarToHide != null) HideAll(Arcs.BarToHide);
+        }
+
+        // A tile moved before the arc took its place goes back where the game had it.
+        void ResetTimeTile()
+        {
+            Moved m;
+            if (!movedBy.TryGetValue(timeTile, out m)) return;
+            timeTile.localPosition = m.Local;
+            timeTile.localRotation = m.LocalRot;
+            movedBy.Remove(timeTile);
+            moved.Remove(m);
+        }
+
+        /// <summary>The fanned tiles' own dark material, for the time knob's dial.</summary>
+        public Material BackingMaterial
+        {
+            get { return backingMaterial; }
         }
 
         // Turned by `degrees` (anticlockwise on screen) from how the game had it.

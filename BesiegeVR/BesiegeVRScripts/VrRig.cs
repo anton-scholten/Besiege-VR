@@ -32,6 +32,7 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrCloseButtons closeButtons = new VrCloseButtons();
+        string testKnob;   // BESIEGEVR_TEST_KNOB: degrees a second the time knob turns, held, for a test
         readonly VrLinkNotice linkNotice = new VrLinkNotice();
         readonly VrFanUi fanUi = new VrFanUi();
         readonly VrPreview preview = new VrPreview();
@@ -604,6 +605,12 @@ namespace BesiegeVR
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
                 closeButtons.Update();
+                if (testKnob == null) testKnob = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_KNOB") ?? "";
+                float knobAt;
+                if (testKnob.Length > 0 && float.TryParse(testKnob, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out knobAt))
+                    fanUi.Arcs.Knob(true, knobAt * Time.realtimeSinceStartup, fanUi.BackingMaterial);   // a test: the knob held, turning this many degrees a second
+                else
+                    fanUi.Arcs.Knob(Link.KnobHeld, Link.Knob, fanUi.BackingMaterial);
             }
             else
             {
@@ -843,6 +850,7 @@ namespace BesiegeVR
             pace.Restore();
             titleFx.Restore();
             closeButtons.Restore();
+            fanUi.Arcs.Restore();
             linkNotice.Restore();
             noDrag.Restore();
             VrPanes.RestoreBacks();

@@ -73,6 +73,10 @@ struct ControllerResult {
     // The right thumbstick pushed sideways: the game's camera orbits its target, x right (-1..1).
     bool orbit = false;
     float orbitX = 0;
+    // The left grip holds the time knob: turned this many degrees since it was taken, clockwise as
+    // the player sees it down the controller.
+    bool knob = false;
+    float knobDegrees = 0;
     float walkX = 0, walkY = 0;
     // A menu's resize corner held: its size against when it was grabbed; then its release.
     std::vector<std::pair<std::string, float>> resizes;
