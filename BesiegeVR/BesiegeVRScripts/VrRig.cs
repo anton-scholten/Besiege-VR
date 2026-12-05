@@ -31,6 +31,7 @@ namespace BesiegeVR
         readonly VrPointer pointer = new VrPointer();
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
+        readonly VrCloseButtons closeButtons = new VrCloseButtons();
         readonly VrLinkNotice linkNotice = new VrLinkNotice();
         readonly VrFanUi fanUi = new VrFanUi();
         readonly VrPreview preview = new VrPreview();
@@ -602,6 +603,7 @@ namespace BesiegeVR
                 arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
+                closeButtons.Update();
             }
             else
             {
@@ -840,6 +842,7 @@ namespace BesiegeVR
             Application.runInBackground = runInBackgroundBefore;
             pace.Restore();
             titleFx.Restore();
+            closeButtons.Restore();
             linkNotice.Restore();
             noDrag.Restore();
             VrPanes.RestoreBacks();

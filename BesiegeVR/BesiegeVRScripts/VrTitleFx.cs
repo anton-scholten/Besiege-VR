@@ -149,6 +149,9 @@ namespace BesiegeVR
         Transform blackHole;
         Quaternion blackHoleKept;
         bool blackHoleTurned;
+        readonly List<Transform> flattened = new List<Transform>();
+        readonly List<float> flatZ = new List<float>();
+        const float FlatMiddle = -0.38f;
 
         /// <summary>
         /// The multiverse's black hole is quads at different depths that LookAtCamera keeps facing
@@ -179,6 +182,20 @@ namespace BesiegeVR
             // LookAtCamera points +Z at its own camera (Camera.main at its Start, not always the
             // title camera): the same here, at the head.
             blackHole.rotation = Quaternion.LookRotation(toHead, title.transform.up);
+            // Its quads stand 0.17, 0.38 and 0.63 behind it: with the eyes off the camera's line
+            // the black disc showed on a plane in front of the white ring. Pressed to within a
+            // hundredth of that, they keep their drawing order and read as one picture.
+            flattened.Clear();
+            flatZ.Clear();
+            foreach (Transform q in blackHole)
+            {
+                if (q.name.StartsWith("BesiegeVR") || q.GetComponent<Renderer>() == null) continue;
+                Vector3 lp = q.localPosition;
+                flattened.Add(q);
+                flatZ.Add(lp.z);
+                lp.z = FlatMiddle + (lp.z - FlatMiddle) * 0.02f;
+                q.localPosition = lp;
+            }
         }
 
         public void UnfaceHead()
@@ -186,6 +203,15 @@ namespace BesiegeVR
             if (!blackHoleTurned) return;
             blackHoleTurned = false;
             if (blackHole != null) blackHole.rotation = blackHoleKept;
+            for (int i = 0; i < flattened.Count; i++)
+                if (flattened[i] != null)
+                {
+                    Vector3 lp = flattened[i].localPosition;
+                    lp.z = flatZ[i];
+                    flattened[i].localPosition = lp;
+                }
+            flattened.Clear();
+            flatZ.Clear();
         }
 
         // --- the islands' levels, pickable by what stands on them ---
@@ -255,13 +281,20 @@ namespace BesiegeVR
                         if (f != null) mesh = f.sharedMesh;
                     }
                     if (mesh == null) continue;
-                    GameObject part = new GameObject("BesiegeVR_LevelHitBox");
+                    // Under the level itself, posed as the mesh: a mesh below a Rigidbody of its own
+                    // would send the click to that body's object, not to the level.
+                    GameObject part = new GameObject("BesiegeVR_LevelHitBox " + r.name);
                     part.layer = top.gameObject.layer;
-                    part.transform.SetParent(r.transform, false);
+                    part.transform.SetParent(level.transform, false);
+                    part.transform.position = r.transform.TransformPoint(mesh.bounds.center);
+                    part.transform.rotation = r.transform.rotation;
+                    Vector3 world = Vector3.Scale(mesh.bounds.size, r.transform.lossyScale);
+                    Vector3 own = part.transform.lossyScale;
                     BoxCollider pc = part.AddComponent<BoxCollider>();
                     pc.isTrigger = true;
-                    pc.center = mesh.bounds.center;
-                    pc.size = mesh.bounds.size;
+                    pc.size = new Vector3(Mathf.Abs(world.x / Mathf.Max(1e-4f, Mathf.Abs(own.x))),
+                                          Mathf.Abs(world.y / Mathf.Max(1e-4f, Mathf.Abs(own.y))),
+                                          Mathf.Abs(world.z / Mathf.Max(1e-4f, Mathf.Abs(own.z))));
                     hitBoxes.Add(part);
                 }
             }
@@ -344,7 +377,7 @@ namespace BesiegeVR
             UnfaceHead();
             blackHole = null;
             boxesLogged = false;
-            centresMeasured = false;
+            RestoreColumn();
         }
 
         // Title objects brought towards the player: the ring orbiting the planet (the moon, the
@@ -364,44 +397,133 @@ namespace BesiegeVR
             PlaceExpansions(title);
         }
 
-        Vector3 statueCentre, expansionsCentre;   // each one's drawn middle, in its own space
-        bool centresMeasured;
+        // --- the column on the left, and everything turning with the planet ---
+
+        class Placed
+        {
+            public Transform T;
+            public Vector3 Home;           // localPosition as the game had it
+            public Quaternion HomeRot;     // localRotation as the game had it
+            public Vector3 Centre;         // its drawn middle, in its own space
+            public float Slot;             // in gaps above the column's middle
+            public bool Turn;              // turned with the planet here (not a child of it)
+        }
+        readonly List<Placed> placed = new List<Placed>();
+        bool placedReady;
+        Transform planet;                  // Mover/MAIN/Planet collider: its Rigidbody turns
+        Quaternion planetRest;             // its localRotation when the title was first seen
+        Vector3 statueCentre;
+        Quaternion statueHomeRot;
+        Transform statueTurned;
+        const float ColumnGap = 1.9f;      // title units between the column's middles
 
         /// <summary>
-        /// The two expansions (Mover/MAIN/DLCS) stand where the sandboxes' statue stands, mirrored
-        /// to the left of the planet: as near and as high. Moved whole, in the parent's space.
+        /// On the left of the planet, where the sandboxes' statue stands mirrored, a column: the
+        /// multiverse's black hole (and its statue) at the top, the Broken Beyond (SPACE DLC) in
+        /// the middle, the Splintered Sea (WATER DLC) below. Turning the planet (right mouse,
+        /// right stick: PlanetRotateMouse on Planet collider) turns the level editor and the
+        /// multiverse, its children; the statue and the expansions are MAIN's children and stood
+        /// still, so they are turned here by the planet's turn since the title was first seen.
+        /// All in MAIN's space, from each one's home every frame: nothing creeps.
         /// </summary>
         void PlaceExpansions(Camera title)
         {
             Transform statue = nudged[1];
             if (statue == null) return;
-            if (nudged[3] == null)
+            Transform main = statue.parent;
+            if (main == null) return;
+            if (!placedReady && !SetUpColumn(main, statue)) return;
+            Quaternion turn = planet != null ? planet.localRotation * Quaternion.Inverse(planetRest) : Quaternion.identity;
+            Vector3 pivot = planet != null ? planet.localPosition : Vector3.zero;
+            Quaternion turnWorld = main.rotation * turn * Quaternion.Inverse(main.rotation);
+
+            // The statue, where Nudge put it this frame, turned about the planet.
+            Vector3 rest = statue.localPosition;
+            Vector3 sc = main.InverseTransformPoint(statue.TransformPoint(statueCentre));
+            statue.localPosition = pivot + turn * (rest - pivot);
+            statue.localRotation = turn * statueHomeRot;
+            nudgeSet[1] = statue.localPosition;
+
+            Vector3 right = main.InverseTransformDirection(title.transform.right);
+            Vector3 up = main.InverseTransformDirection(title.transform.up).normalized;
+            Vector3 middle = sc - 2f * Vector3.Project(sc, right);
+            foreach (Placed q in placed)
             {
-                GameObject o = GameObject.Find(nudgePaths[3]);
-                if (o == null) return;
-                nudged[3] = o.transform;
-                nudgeHome[3] = nudged[3].localPosition;
+                if (q.T == null) continue;
+                q.T.localPosition = q.Home;
+                q.T.localRotation = q.HomeRot;
+                Vector3 at = middle + up * (q.Slot * ColumnGap);
+                Vector3 want = main.TransformPoint(pivot + turn * (at - pivot));
+                if (q.Turn) q.T.rotation = turnWorld * q.T.rotation;
+                q.T.position += want - q.T.TransformPoint(q.Centre);
             }
-            else if (nudged[3].localPosition != nudgeSet[3])
+        }
+
+        bool SetUpColumn(Transform main, Transform statue)
+        {
+            Transform p = main.Find("Planet collider");
+            Transform space = main.Find("DLCS/SPACE DLC"), water = main.Find("DLCS/WATER DLC");
+            Transform hole = FindBlackHole();
+            if (space == null || water == null) return false;
+            Bounds sb;
+            if (!DrawnBounds(statue, out sb)) return false;
+            statueCentre = statue.InverseTransformPoint(sb.center);
+            statueHomeRot = statue.localRotation;
+            statueTurned = statue;
+            planet = p;
+            planetRest = p != null ? p.localRotation : Quaternion.identity;
+            placed.Clear();
+            Add(space, 0f, true);
+            Add(water, -1f, true);
+            if (hole != null)
             {
-                nudgeHome[3] = nudged[3].localPosition;
+                Add(hole, 1f, false);
+                // The multiverse's statue stands by the hole: moved with it, as far off it as now.
+                Transform multi = hole.parent != null ? hole.parent.Find("MULTIVERSE") : null;
+                if (multi != null && placed.Count == 3)
+                {
+                    Bounds mb, hb;
+                    if (DrawnBounds(multi, out mb) && DrawnBounds(hole, out hb))
+                    {
+                        Placed m = Add(multi, 1f, false);
+                        // The hole's middle, in the statue's space: the statue keeps its offset.
+                        if (m != null) m.Centre = multi.InverseTransformPoint(hb.center);
+                    }
+                }
             }
-            Transform dlcs = nudged[3], main = statue.parent;
-            if (main == null || dlcs.parent == null) return;
-            if (!centresMeasured)
-            {
-                Bounds a, b;
-                if (!DrawnBounds(statue, out a) || !DrawnBounds(dlcs, out b)) return;
-                statueCentre = statue.InverseTransformPoint(a.center);
-                expansionsCentre = dlcs.InverseTransformPoint(b.center);
-                centresMeasured = true;
-            }
-            dlcs.localPosition = nudgeHome[3];
-            Vector3 s = statue.TransformPoint(statueCentre);
-            Vector3 side = Vector3.Project(s - main.position, title.transform.right);
-            Vector3 target = s - 2f * side;
-            dlcs.position += target - dlcs.TransformPoint(expansionsCentre);
-            nudgeSet[3] = dlcs.localPosition;
+            placedReady = true;
+            VrLog.Info("title: column of " + placed.Count + " on the left" + (planet != null ? ", turned with the planet" : ""));
+            return true;
+        }
+
+        Placed Add(Transform t, float slot, bool turn)
+        {
+            Bounds b;
+            if (!DrawnBounds(t, out b)) return null;
+            Placed q = new Placed();
+            q.T = t;
+            q.Home = t.localPosition;
+            q.HomeRot = t.localRotation;
+            q.Centre = t.InverseTransformPoint(b.center);
+            q.Slot = slot;
+            q.Turn = turn;
+            placed.Add(q);
+            return q;
+        }
+
+        void RestoreColumn()
+        {
+            foreach (Placed q in placed)
+                if (q.T != null)
+                {
+                    q.T.localPosition = q.Home;
+                    q.T.localRotation = q.HomeRot;
+                }
+            placed.Clear();
+            if (statueTurned != null) statueTurned.localRotation = statueHomeRot;
+            statueTurned = null;
+            placedReady = false;
+            planet = null;
         }
 
         /// <summary>What a hierarchy draws, as BoxAround measures it.</summary>

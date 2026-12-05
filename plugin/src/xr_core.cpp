@@ -791,13 +791,17 @@ struct XrHelper::Impl {
     static constexpr float kImportantScale = 2.0f;  // the important windows, twice the mod list's size
     // The islands' back arrow is a lone 81-pixel arrow, hard to find in the headset: three times
     // the size. Not saved, like `important`, so a player's own scale stays theirs.
-    static constexpr float kBackArrowScale = 3.0f;
+    static constexpr float kBackArrowScale = 1.5f;
+    // The title's mod list: a long narrow window of small rows, larger than the other windows
+    // that take its scale, and standing higher (kModListRise), its top about the logo's.
+    static constexpr float kModListScale = 1.35f;
+    static constexpr float kModListRise = 0.12f;   // the islands' back arrow (81 px)
     // An important window is made larger only as far as it stays within about 70 degrees across
     // (kImportantMaxWidth times its distance): the file browser is the whole screen wide, and twice
     // that ran out of the view on both sides. `widthPixels`: the menu's width in the window.
     static constexpr float kImportantMaxWidth = 1.4f;
     float sizeFactor(const std::string& name, const PaneState& s, float widthPixels) const {
-        float base = s.scale * s.fixedScale * (name == "Title_BackArrow" ? kBackArrowScale : 1.0f);
+        float base = s.scale * s.fixedScale * (name == "Title_BackArrow" ? kBackArrowScale : name == "Mod_List" ? kModListScale : 1.0f);
         float important = s.important;
         if (important > 1 && headValid && s.hand < 0 && !s.view && widthPixels > 0) {
             V3 d = sub(of(s.world.position), of(head.position));
@@ -862,6 +866,7 @@ struct XrHelper::Impl {
                 if (lv.first != name && modalWindow(lv.first) && frameCount - lv.second.lastSeen < 5)
                     dist = std::max(0.35f, dist - 0.15f);
         V3 pos = add(h, ahead(yaw, pitch, dist));
+        if (name == "Mod_List") pos.y += kModListRise * dist;
         s.view = false;
         s.hand = -1;
         s.fixedScale = shrink;
@@ -879,6 +884,10 @@ struct XrHelper::Impl {
     // they have no handles. They face the play space's origin (the pane loop turns them).
     static constexpr float kIslandNameRise = 0.10f;
     void placeByLogo(const Pane& p, PaneState& s) {
+        if (p.name == "Title_AlignTopLeft") {
+            placeTitleBack(s);
+            return;
+        }
         const bool name = p.name == "Title_KingdomName";
         const bool back = p.name == "Title_BackArrow";
         const bool counts = p.name == "Title_OBJECTIVES";   // conquered / built / achieved, right of the name
@@ -919,6 +928,29 @@ struct XrHelper::Impl {
                             : logoLive != live.end() ? logoLive->second.rect.h * mpp : 0.1f;
         const float down = above / 2 + p.rect.h * mpp / 2 + 0.02f;
         s.world.position = xr(sub(of(s.world.position), rotate(s.world.orientation, {0, down, 0})));
+    }
+
+    // The title's back button (in the sandboxes and expansions) stands where MODS stands, the
+    // left end of the corner buttons (Title_AlignTopRight), mirrored to the left across the
+    // vertical plane through the play space's origin and the logo's facing. It faces the origin
+    // like them (the pane loop turns it), which mirrors their tilt.
+    void placeTitleBack(PaneState& s) {
+        auto right = states.find("Title_AlignTopRight");
+        auto rl = live.find("Title_AlignTopRight");
+        if (right == states.end() || rl == live.end() || right->second.view || right->second.hand >= 0) return;
+        const float w = rl->second.rect.w * metresPerPixel() * sizeFactor(right->first, right->second, rl->second.rect.w);
+        const V3 mods = add(of(right->second.world.position), rotate(right->second.world.orientation, {-w / 2 + 0.05f, 0, 0}));
+        V3 r = {1, 0, 0};
+        auto logo = states.find("Title_TITLE_BIT");
+        if (logo != states.end() && !logo->second.view && logo->second.hand < 0) r = rotate(logo->second.world.orientation, {1, 0, 0});
+        r.y = 0;
+        if (length(r) < 1e-3f) r = {1, 0, 0};
+        r = normalize(r);
+        const V3 at = sub(mods, mul(r, 2 * dot(mods, r)));
+        s.view = false;
+        s.hand = -1;
+        s.world.position = xr(at);
+        s.world.orientation = facing(at, {0, 0, 0});
     }
 
     // Docked menus stand on their controller one above another, by `stack`, each by its size:
@@ -1519,6 +1551,11 @@ struct XrHelper::Impl {
     // tiles' (16 of 64), and no blur behind it, which would show a square corner.
     static bool roundedMenu(const std::string& name) { return name == "LevelTitle"; }
 
+    static bool infoOnly(const std::string& name) {
+        const bool tip = name.size() > 9 && name.compare(0, 6, "Title_") == 0 && name.compare(name.size() - 3, 3, "_TT") == 0;
+        return tip || name == "Title_KingdomName" || name == "LevelTitle";
+    }
+
     // The image's corners cleared to see-through, rows of scissored clears outside a circle.
     void roundCorners(uint64_t image, int w, int h) {
         const float r = std::max(6.0f, std::min(w, h) * 0.25f * 0.5f);
@@ -1641,6 +1678,11 @@ struct XrHelper::Impl {
                 t.back = true;
                 t.noHit = darkBack(p);  // its back is no menu to click
             }
+            // Texts to read, not click, that stand in front of the world: a world's name and the
+            // hovered level's name (low over the islands since they stand at the horizon), and a
+            // level's opening title. Hit, they took the ray off the island under them: the level's
+            // hover dropped, its name went, came back, and no level could be clicked.
+            if (infoOnly(p.name)) t.noHit = true;
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;

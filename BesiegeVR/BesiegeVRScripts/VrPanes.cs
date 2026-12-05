@@ -54,7 +54,7 @@ namespace BesiegeVR
         // The title screen's interface root, and its children that are not menus: the planets'
         // hover labels (they belong beside the planets) and a full-screen fade.
         const string TitleHudRoot = "HUD Cam";
-        static readonly string[] TitleHudSkip = { "TOOLTIPS", "FADE" };
+        static readonly string[] TitleHudSkip = { "TOOLTIPS", "FADE", "Quad Big" };   // Quad Big: the planets' glow, larger than the screen
 
         // Menus that are scene roots of their own, outside HUD and HUD Cam: the options window
         // (MainOptionsMenu, the title's OPTIONS and the cog in levels) and the title's mod list
@@ -607,7 +607,9 @@ namespace BesiegeVR
             Bounds2 box = new Bounds2();
             foreach (Graphic g in root.GetComponentsInChildren<Graphic>(false))
             {
-                if (!g.enabled || g.color.a < 0.02f || FadedOut(g)) continue;
+                // CrossFadeAlpha fades the CanvasRenderer, not the colour: GenericUIPopup (the
+                // notices that slide in at the top) sat faded out as an empty dark bar.
+                if (!g.enabled || g.color.a < 0.02f || g.canvasRenderer.GetAlpha() < 0.02f || FadedOut(g)) continue;
                 g.rectTransform.GetWorldCorners(corners);
                 // A backdrop over most of the screen (the achievements list's blue) is no part of
                 // the window: with it, the window measured as the screen and was dropped.

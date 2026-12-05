@@ -469,6 +469,8 @@ namespace BesiegeVR
                 float half = Mathf.Min(length / r0, MaxArc * Mathf.Deg2Rad) * 0.5f;
                 float drop = r0 * (1f - Mathf.Cos(half));
                 cy = Screen.height - Bottom - tallest * 0.5f - drop + r0;
+                blockCentre = new Vector2(cx, cy);
+                blockInner = r0 - tallest * 0.5f;
             }
             float maxArc = MaxArc * Mathf.Deg2Rad;
             for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
@@ -1236,6 +1238,16 @@ namespace BesiegeVR
         /// The block search's text box (its background, text and caret; the results are blocks and
         /// fan with the others) beside the search button, turned with it.
         /// </summary>
+        // The block bar's arcs: their centre (screen pixels, from the top) and the categories'
+        // inner radius, for what stands in the hollow under them (the search field).
+        Vector2 blockCentre;
+        float blockInner;
+
+        /// <summary>
+        /// The block search's field stands upright in the hollow under the categories' arc, its
+        /// top just below the arc's middle: in the fan's middle, between the first row and the
+        /// menu's handle under it. Beside its button, turned with it, it ran off the fan's end.
+        /// </summary>
         void PlaceSearchField(Transform menu, List<Moved> tabs)
         {
             Transform field = Find(menu, "SearchField");
@@ -1249,19 +1261,15 @@ namespace BesiegeVR
             if (search == null || bg == null || !Measure(search.T, out b) || !RendRect(bg, out d)) return;
             Camera camera = VrPanes.CameraFor(search.T.gameObject.layer);
             if (camera == null) return;
-            // Upright, the box's left edge 20 pixels right of the button, level with it; then
-            // turned with the button about its centre.
-            Vector3 centre = camera.ScreenToWorldPoint(new Vector3(b.center.x, Screen.height - b.center.y, camera.WorldToScreenPoint(search.T.position).z));
-            Vector2 move = new Vector2(search.W * 0.5f + 20f - (d.xMin - b.center.x), b.center.y - d.center.y);
-            Quaternion turn = Turn(search);
-            float perPixel = PerPixel(camera, centre);
+            if (blockInner <= 0f) return;
+            Vector2 target = new Vector2(blockCentre.x, blockCentre.y - blockInner + 16f + d.height * 0.5f);
+            Vector2 move = target - d.center;
+            float perPixel = PerPixel(camera, field.position);
             foreach (Transform child in field)
             {
                 if (!child.gameObject.activeInHierarchy || IsBlock(child)) continue;
                 Draw(child);
-                Vector3 p = child.position + camera.transform.right * move.x * perPixel - camera.transform.up * move.y * perPixel;
-                child.position = centre + turn * (p - centre);
-                child.rotation = turn * child.rotation;
+                child.position += camera.transform.right * move.x * perPixel - camera.transform.up * move.y * perPixel;
             }
         }
 
