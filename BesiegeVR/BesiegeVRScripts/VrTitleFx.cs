@@ -278,7 +278,7 @@ namespace BesiegeVR
                 bc.size = new Vector3(box.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), box.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
                                       box.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
                 hitBoxes.Add(go);
-                if (traceBoxes) VrLog.Info("islands: box for " + level.name + " " + box.center + " size " + box.size + " (top " + island.size + ")");
+                if (traceBoxes) VrLog.Info("islands: box for " + level.name + " (" + level.levelToLoad + ") " + box.center + " size " + box.size + " (top " + island.size + ")");
             }
             if (traceBoxes && boxesLogged && !picksTested && VrRig.TitleEye != Vector3.zero)
             {

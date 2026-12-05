@@ -211,10 +211,15 @@ each camera's mask; with every mask 0 no handle could be grabbed.
 or level object under the mouse with cakeslice's `OutlineEffect`: in LateUpdate a child camera of
 the main camera draws the outlined renderers into a buffer (leaving out any outside the main
 camera's mask, which the pointer has at 0 then), and the main camera's `OnRenderImage` traces its
-edges. Before the eyes, the effect's `LateUpdate` is run again with the masks back; for each eye
-its camera renders into a buffer of the eye's size with the eye's pose and projection, swapped in
-for the main camera's render and put back after. Without it the key mapper and the tuning tool
-showed no block under the pointer.
+edges. For each eye, with the masks back, the effect's `LateUpdate` is run again with that eye's
+buffers swapped in (already at the camera's pixel size), then its camera renders into them with the
+eye's pose and projection, and the game's buffers are put back after. Without it the key mapper and
+the tuning tool showed no block under the pointer. That `LateUpdate` makes a new pair of buffers
+whenever the camera's pixel size differs from its buffer's and never frees the old: run with the
+game's pair in place it made two a frame at the eye's size and the game's own call two more at
+the world cameras' empty viewport, and with a machine loaded the game ran out of memory within a
+minute. Between eyes the effect's private `commandBuffer` is taken out (`Park`), so the game's own
+call returns at once; with it, Unity logged "RenderTexture.Create failed" twice a frame.
 
 **Menus render at full size, into a texture, and are packed.** The interface cameras keep
 the whole window as viewport (legacy mouse events skip render-texture cameras) but cull
@@ -229,7 +234,9 @@ beside the kept tiles did not show at all until another menu moved.
 Each Besiege mesh menu is then drawn again with the other menus' renderers switched off and
 its rectangle copied over (`RenderMenusApart`, `vr menusapart off`): menus overlap on a
 monitor (the block bar's popup over the level editor's window), and in VR that showed as
-pieces of one menu inside another's panel. The composite crops by the menu rectangles from
+pieces of one menu inside another's panel. Menus left unpacked (all but the modal one while it is
+open) are switched off for those renders too, and the drawing apart runs even for one packed menu:
+the Home menu showed the bars' icons through it. The composite crops by the menu rectangles from
 the render, not the frame it paints in.
 Measured costs, and the dead ends of the window-capture days, are in
 [docs/MODDING-NOTES.md](docs/MODDING-NOTES.md).
@@ -457,13 +464,16 @@ over it keeps the click from the world); the left grip, pressed with the left ra
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
 100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin stands 9 cm
 over the left controller, upright and level, facing the head (`knobDial`), no handles, no clicks;
-opaque wherever not black (key 5), kept out of the menu blur, which drew a blurred rectangle
+keyed as the fanned bars' tiles are (key 1: it is a disc of their tile; key 5 made it darker and
+more opaque than the bars), kept out of the menu blur, which drew a blurred rectangle
 round it, and submitted with alpha (`seeThrough`), without which the disc stood in a black
 square. The time-scale label is Besiege's font at 48 px just under the arc. Besiege's own
 progress bar (`HUD/ProgressBar`) is no menu while the fan is on: in the sandbox it floated as an
 empty strip. In the level editor (`StatMaster.isMP`) Besiege shows its bar whenever the level
 simulates, goal or none; there the progress arc shows only for a level with objectives
-(`WinCondition.fullObjectiveObjectCount`) or once progress is made. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
+(`WinCondition.fullObjectiveObjectCount`) or once progress is made. The arc eases `percent` itself
+(0-100): Besiege's own `smoothPercentage` follows only while its percent box is drawn, so it
+stayed at 6 and the arc showed a stub. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
 the knob turning, for a test without controllers.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so

@@ -39,7 +39,9 @@ box and how many of 25 rays from the eye over that box reach it (`islands: <leve
 Monado's simulated window opens over the middle of the screen and takes the pointer there: move
 it aside (`XMoveWindow`) before clicking the game through XTest. `BESIEGEVR_CLICK_ISLAND` takes
 `LevelSelect` (Ipsilon), `LevelSelect2` (Tolbrynd), `LevelSelect3` (Valfross), `LevelSelect4`
-(Krolmar) or `LevelEditor`.
+(Krolmar) or `LevelEditor`; `BESIEGEVR_CLICK_LEVEL=<LoadALevel object>` then clicks that level 8 s
+after the islands load (Ipsilon's first is `Cottage`). For the progress arc: Cottage, load the
+machine `1st_level_test` and start it, which wins the level.
 `BESIEGEVR_TRACE_HOVER=buttons` adds where each tool button's collider is, in the game's pixels.
 The window shows the menus packed, not where the game has them, so click those (times the
 window's size over the game's, 1.5 for a 2560 × 1440 game in a 4K window), not what the window

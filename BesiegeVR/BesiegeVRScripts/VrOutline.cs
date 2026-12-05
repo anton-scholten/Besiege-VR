@@ -11,10 +11,10 @@ namespace BesiegeVR
     /// camera's culling mask, which the world pointer has at 0 then. So the hovered block of the
     /// key mapper and the tuning tool showed no outline in the eyes.
     ///
-    /// Before the eyes render, with the pointer released, the effect's LateUpdate is run once
-    /// more to rebuild its command buffer; for each eye its outline camera renders into a buffer
-    /// of the eye's size from the eye's pose and projection, and the effect's textures are that
-    /// eye's while the main camera renders it. Put back after each eye.
+    /// For each eye, with the pointer released, the effect's LateUpdate is run again with that
+    /// eye's buffers in place, rebuilding its command buffer into them; its outline camera then
+    /// renders from the eye's pose and projection, and the effect's textures are that eye's
+    /// while the main camera renders it. The game's own buffers are put back after each eye.
     /// </summary>
     public class VrOutline
     {
@@ -22,7 +22,11 @@ namespace BesiegeVR
         RenderTexture[] buffer = new RenderTexture[2];
         RenderTexture[] extra = new RenderTexture[2];
         RenderTexture savedBuffer, savedExtra;
-        bool rebuilt;
+        // The effect's command buffer, taken out between eye renders (Park).
+        cakeslice.OutlineEffect parkedOn;
+        object parked;
+        static readonly System.Reflection.FieldInfo commandBuffer = typeof(cakeslice.OutlineEffect).GetField(
+            "commandBuffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         /// <summary>The effect on this camera, if it outlines anything now.</summary>
         static cakeslice.OutlineEffect On(Camera c)
@@ -35,37 +39,35 @@ namespace BesiegeVR
         /// <summary>Called once before the frame's eyes, after the pointer is released.</summary>
         public void BeginEyes()
         {
-            rebuilt = false;
         }
 
         /// <summary>Called for each camera of the eye, after it is posed and given the eye's
         /// projection, just before it renders.</summary>
+        /// <remarks>The effect's LateUpdate makes a new pair of buffers whenever the camera's pixel
+        /// size differs from its buffer's, and never frees the old pair. Run at the eye's size with
+        /// the game's own pair in place, it made two each frame here and two more in the game's own
+        /// LateUpdate, at the other size: memory ran out within a minute of loading a machine
+        /// ("Using memoryadresses from more that 16GB"). So the eye's own pair, already at the
+        /// camera's pixel size, is in place for the call, and the game's pair is never resized by
+        /// us. The call also aims the effect's command buffer at the eye's buffer.</remarks>
         public void Before(Camera c, int eye, RenderTexture target)
         {
             effect = null;
             cakeslice.OutlineEffect fx = On(c);
             if (fx == null) return;
+            Unpark();
+            savedBuffer = fx.renderTexture;
+            savedExtra = fx.extraRenderTexture;
             try
             {
-                if (!rebuilt)
-                {
-                    // Rebuilds the command buffer with the camera's own mask; renders into the
-                    // game's buffer once more, harmless. The camera holds the eye's target now, so
-                    // its own buffer is put back first, or the effect remade it at the eye's size.
-                    RenderTexture t = c.targetTexture;
-                    c.targetTexture = null;
-                    fx.LateUpdate();
-                    c.targetTexture = t;
-                    rebuilt = true;
-                }
-                if (buffer[eye] == null || buffer[eye].width != target.width || buffer[eye].height != target.height)
+                int w = c.pixelWidth, h = c.pixelHeight;
+                if (w <= 0 || h <= 0) return;
+                if (buffer[eye] == null || buffer[eye].width != w || buffer[eye].height != h)
                 {
                     Free(eye);
-                    buffer[eye] = new RenderTexture(target.width, target.height, 16, RenderTextureFormat.Default);
-                    extra[eye] = new RenderTexture(target.width, target.height, 16, RenderTextureFormat.Default);
+                    buffer[eye] = new RenderTexture(w, h, 16, RenderTextureFormat.Default);
+                    extra[eye] = new RenderTexture(w, h, 16, RenderTextureFormat.Default);
                 }
-                savedBuffer = fx.renderTexture;
-                savedExtra = fx.extraRenderTexture;
                 fx.renderTexture = buffer[eye];
                 fx.extraRenderTexture = extra[eye];
 
@@ -73,6 +75,10 @@ namespace BesiegeVR
                 Transform ot = oc.transform;
                 Vector3 pos = ot.position;
                 Quaternion rot = ot.rotation;
+                effect = fx;
+                // Rebuilds the command buffer with the camera's own mask, into the eye's buffer
+                // (and renders it once from the copied pose, which the render below replaces).
+                fx.LateUpdate();
                 ot.position = c.transform.position;
                 ot.rotation = c.transform.rotation;
                 oc.fieldOfView = c.fieldOfView;
@@ -87,13 +93,13 @@ namespace BesiegeVR
                 oc.ResetAspect();
                 ot.position = pos;
                 ot.rotation = rot;
-                effect = fx;
             }
             catch (System.Exception ex)
             {
                 VrLog.Warn("outline for the eye failed: " + ex.Message);
-                if (savedBuffer != null) fx.renderTexture = savedBuffer;
-                if (savedExtra != null) fx.extraRenderTexture = savedExtra;
+                fx.renderTexture = savedBuffer;
+                fx.extraRenderTexture = savedExtra;
+                effect = null;
             }
         }
 
@@ -101,11 +107,34 @@ namespace BesiegeVR
         public void After()
         {
             if (effect == null) return;
+            if (effect.outlineCamera != null) effect.outlineCamera.targetTexture = savedBuffer;
             effect.renderTexture = savedBuffer;
             effect.extraRenderTexture = savedExtra;
+            Park(effect);
             effect = null;
             savedBuffer = null;
             savedExtra = null;
+        }
+
+        /// <summary>Takes the effect's command buffer out until the next eye: its LateUpdate then
+        /// returns at once. The world cameras' viewport is empty while VR runs (VrPanel), so the
+        /// game's own LateUpdate rendered into buffers of size 0 and Unity logged
+        /// "RenderTexture.Create failed" twice a frame.</summary>
+        void Park(cakeslice.OutlineEffect fx)
+        {
+            if (commandBuffer == null || parkedOn != null) return;
+            object cb = commandBuffer.GetValue(fx);
+            if (cb == null) return;
+            commandBuffer.SetValue(fx, null);
+            parkedOn = fx;
+            parked = cb;
+        }
+
+        void Unpark()
+        {
+            if (parkedOn != null && parked != null) commandBuffer.SetValue(parkedOn, parked);
+            parkedOn = null;
+            parked = null;
         }
 
         void Free(int eye)
@@ -119,6 +148,7 @@ namespace BesiegeVR
         /// <summary>VR stops: the buffers go.</summary>
         public void Dispose()
         {
+            Unpark();
             Free(0);
             Free(1);
         }

@@ -107,6 +107,7 @@ namespace BesiegeVR
         readonly List<float> savedFov = new List<float>();
         readonly List<VrPane> apart = new List<VrPane>();
         readonly List<Transform> apartMenus = new List<Transform>();
+        readonly List<Transform> unpackedMenus = new List<Transform>();   // present but not packed (an important window is open)
         readonly List<Renderer> hiddenMenus = new List<Renderer>();
         RenderTexture apartTexture;
         readonly Dictionary<string, Rect> uiRects = new Dictionary<string, Rect>();  // menu rectangles as last rendered
@@ -412,6 +413,9 @@ namespace BesiegeVR
             lastUpdateAt = now;
         }
 
+        string clickLevel;
+        float islandsSince;
+
         void TestHooks()
         {
             float now = Time.realtimeSinceStartup;
@@ -461,6 +465,22 @@ namespace BesiegeVR
                 }
                 statsEvery = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_STATS_EVERY") ?? "", 0f);
                 nextStats = now + statsEvery;
+            }
+            // BESIEGEVR_CLICK_LEVEL: on a world's islands, the level of that name (its object, as
+            // "Cottage"), clicked as the player would, 8 s after the islands load.
+            if (clickLevel == null) clickLevel = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_LEVEL") ?? "";
+            if (clickLevel.Length > 0 && Application.loadedLevelName.StartsWith("LevelSelect"))
+            {
+                if (islandsSince == 0f) islandsSince = now;
+                if (now > islandsSince + 8f)
+                    foreach (LoadALevel l in Object.FindObjectsOfType<LoadALevel>())
+                        if (l.name == clickLevel)
+                        {
+                            VrLog.Info("test: clicking level " + l.name + " (scene " + l.levelToLoad + ")");
+                            clickLevel = "";
+                            l.OnClickReleased();
+                            break;
+                        }
             }
             // BESIEGEVR_DUMP_TREE: roots to list, ';'-separated ("cameras" for the cameras, "colliders" for every enabled collider), at
             // BESIEGEVR_DUMP_AT seconds (default 30).
@@ -1447,10 +1467,21 @@ namespace BesiegeVR
             uguiDrawn = false;
             apart.Clear();
             apartMenus.Clear();
+            unpackedMenus.Clear();
             // Not while a scene loads: its menus are being destroyed under us.
             if (!VrSettings.MenusApart || Application.isLoadingLevel) return;
+            // Menus present but not packed (all but the important window while one is open) are
+            // drawn in the shared picture all the same: the important window must be drawn apart
+            // from them, or the bars' icons showed inside the Home menu.
+            bool unpacked = false;
             foreach (VrPane p in panes)
             {
+                if (p.Root != null && p.Atlas.width <= 0f)
+                {
+                    unpacked = true;
+                    Transform m = MenuOf(p);
+                    if (m != null && !unpackedMenus.Contains(m)) unpackedMenus.Add(m);
+                }
                 if (p.Root == null || p.Atlas.width <= 0f || p.Rect.width < 1f || p.Rect.height < 1f) continue;
                 apart.Add(p);
                 Transform menu = MenuOf(p);
@@ -1460,7 +1491,7 @@ namespace BesiegeVR
             // every menu is drawn apart, without them: they leave a gap they rise from.
             raisedKeep.Clear();
             foreach (VrFanUi.Raised r in fanUi.RaisedParts) Kept(r, raisedKeep);
-            if (apartMenus.Count < 2 && raisedKeep.Count == 0) return;
+            if (apartMenus.Count < 2 && raisedKeep.Count == 0 && !unpacked) return;
             EnsureApartTexture();
             // The HUD's other children, reported as no menu, are drawn in none: one of them left a
             // dark band along the bottom of the block bar's picture.
@@ -1488,6 +1519,16 @@ namespace BesiegeVR
                     if (r == null || !r.enabled || r.transform.IsChildOf(menu)) continue;
                     r.enabled = false;
                     hiddenMenus.Add(r);
+                }
+                foreach (Transform other in unpackedMenus)
+                {
+                    if (other == null || other == menu || menu.IsChildOf(other)) continue;
+                    foreach (Renderer r in other.GetComponentsInChildren<Renderer>(false))
+                    {
+                        if (!r.enabled) continue;
+                        r.enabled = false;
+                        hiddenMenus.Add(r);
+                    }
                 }
                 foreach (Transform other in apartMenus)
                 {

@@ -34,8 +34,6 @@ namespace BesiegeVR
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
         static readonly System.Reflection.PropertyInfo sliderActive = typeof(TimeSliderView).GetProperty("SliderActive",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-        static readonly System.Reflection.FieldInfo barSmooth = typeof(DestructionBar).GetField("smoothPercentage",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
         static readonly System.Reflection.FieldInfo barVisible = typeof(DestructionBar).GetField("currentVis",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
 
@@ -90,6 +88,7 @@ namespace BesiegeVR
         // This frame's fan geometry, screen pixels from the top left.
         Vector2 centre;
         float rTime, rProgress, wTime, wProgress, span;
+        float shownProgress;
         bool placed;
 
         /// <summary>Where the arcs are on screen (pixels from the top left), reserved whether shown or not.</summary>
@@ -272,8 +271,13 @@ namespace BesiegeVR
                 if (!goal && bar.percent < 0.5f) return -1f;
             }
             BarToHide = bar.transform;
-            float p = barSmooth != null ? (float)barSmooth.GetValue(bar) : 0f;
-            return Mathf.Clamp01(p / 100f);
+            // Besiege eases its own number (smoothPercentage) only while its percent box is drawn,
+            // which it is not here: it stayed at its starting 6 % and the arc showed a stub. So
+            // `percent` is eased here, at Besiege's rate (6 a second while simulating).
+            float target = Mathf.Clamp01(bar.percent / 100f);
+            if (!StatMaster.levelSimulating) shownProgress = target;
+            else shownProgress = Mathf.Lerp(shownProgress, target, Mathf.Clamp01(Time.unscaledDeltaTime * 6f));
+            return shownProgress;
         }
 
         // --- the dial at the left hand ----------------------------------------------------------
