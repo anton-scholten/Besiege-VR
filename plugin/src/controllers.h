@@ -97,9 +97,14 @@ public:
     Controllers();
     ~Controllers();
 
+    // The extensions behind interaction profiles this suggests bindings for (HP, Vive Cosmos and
+    // Focus 3, Pico 4, Quest Pro, Touch Plus). Enable those the runtime has, then pass them to init.
+    static const std::vector<std::string>& profileExtensions();
+
     // Before the session's first frame. `input` null: point only, no clicks or keys.
-    // `hpProfile`: XR_EXT_hp_mixed_reality_controller is enabled, so its profile may be suggested.
-    bool init(XrInstance instance, XrSession session, Input* input, bool hpProfile = false);
+    // `enabled`: which of profileExtensions() the instance was created with; a profile behind
+    // an extension is suggested only then.
+    bool init(XrInstance instance, XrSession session, Input* input, const std::vector<std::string>& enabled);
     void shutdown();
 
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.

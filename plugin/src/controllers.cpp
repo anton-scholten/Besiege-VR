@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "controllers.h"
 
 #include "xr_math.h"
@@ -302,7 +303,15 @@ Controllers::~Controllers() = default;
 
 void Controllers::shutdown() { impl_->destroy(); }
 
-bool Controllers::init(XrInstance instance, XrSession session, Input* input, bool hpProfile) {
+const std::vector<std::string>& Controllers::profileExtensions() {
+    static const std::vector<std::string> list = {
+        "XR_EXT_hp_mixed_reality_controller", "XR_HTC_vive_cosmos_controller_interaction",
+        "XR_HTC_vive_focus3_controller_interaction", "XR_BD_controller_interaction",
+        "XR_FB_touch_controller_pro", "XR_META_touch_controller_plus"};
+    return list;
+}
+
+bool Controllers::init(XrInstance instance, XrSession session, Input* input, const std::vector<std::string>& enabled) {
     Impl& m = *impl_;
     m.instance = instance;
     m.session = session;
@@ -341,15 +350,29 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.primary, "input/a/click", "input/a/click"},
                {m.secondary, "input/b/click", "input/b/click"},
                {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
-    m.suggest("/interaction_profiles/oculus/touch_controller",
-              {{m.aim, aimPose, aimPose},
-               {m.gripPose, gripPose, gripPose},
-               {m.trigger, "input/trigger/value", "input/trigger/value"},
-               {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
-               {m.stick, "input/thumbstick", "input/thumbstick"},
-               {m.primary, "input/x/click", "input/a/click"},
-               {m.secondary, "input/y/click", "input/b/click"},
-               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
+    // Controllers with X/Y on the left and A/B on the right, a thumbstick, trigger and grip: the
+    // same layout, under each maker's profile. `squeeze` is value or click, as the grip reports.
+    // A profile behind an extension the instance lacks is left out. SteamVR remaps whatever the
+    // player holds onto one of these, and its binding screen can change any of it.
+    auto has = [&](const char* ext) { return ext == nullptr || std::find(enabled.begin(), enabled.end(), ext) != enabled.end(); };
+    auto abxy = [&](const char* profile, const char* ext, const char* squeeze) {
+        if (!has(ext)) return;
+        m.suggest(profile, {{m.aim, aimPose, aimPose},
+                            {m.gripPose, gripPose, gripPose},
+                            {m.trigger, "input/trigger/value", "input/trigger/value"},
+                            {m.squeeze, squeeze, squeeze},
+                            {m.stick, "input/thumbstick", "input/thumbstick"},
+                            {m.primary, "input/x/click", "input/a/click"},
+                            {m.secondary, "input/y/click", "input/b/click"},
+                            {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
+    };
+    abxy("/interaction_profiles/oculus/touch_controller", nullptr, "input/squeeze/value");
+    abxy("/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", "input/squeeze/value");
+    abxy("/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", "input/squeeze/click");
+    abxy("/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", "input/squeeze/value");
+    abxy("/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction", "input/squeeze/value");
+    abxy("/interaction_profiles/facebook/touch_controller_pro", "XR_FB_touch_controller_pro", "input/squeeze/value");
+    abxy("/interaction_profiles/meta/touch_controller_plus", "XR_META_touch_controller_plus", "input/squeeze/value");
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
@@ -358,16 +381,6 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, boo
                {m.stick, "input/trackpad", "input/trackpad"},
                {m.secondary, "input/menu/click", "input/menu/click"},
                {m.arrangeToggle, "input/trackpad/click", "input/trackpad/click"}});
-    if (hpProfile)
-        m.suggest("/interaction_profiles/hp/mixed_reality_controller",
-                  {{m.aim, aimPose, aimPose},
-                   {m.gripPose, gripPose, gripPose},
-                   {m.trigger, "input/trigger/value", "input/trigger/value"},
-                   {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
-                   {m.stick, "input/thumbstick", "input/thumbstick"},
-                   {m.primary, "input/x/click", "input/a/click"},
-                   {m.secondary, "input/y/click", "input/b/click"},
-                   {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},

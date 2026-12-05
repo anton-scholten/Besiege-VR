@@ -168,7 +168,7 @@ struct XrHelper::Impl {
     bool haveRenderModels = false;  // the runtime offers its controller models
     std::chrono::steady_clock::time_point lastModelRefresh;
     bool haveControllers = false;
-    bool hpControllers = false;  // XR_EXT_hp_mixed_reality_controller enabled
+    std::vector<std::string> profileExts;  // controller profile extensions enabled (Controllers::profileExtensions)
     uint32_t recenters = 0;      // LOCAL space changes the runtime announced
     bool canClick = false;
 
@@ -292,9 +292,14 @@ struct XrHelper::Impl {
         // The HP Reverb G2's controllers bind through their own profile only (Monado has no
         // fallback to the Microsoft one), and that profile is behind an extension.
         std::vector<const char*> extensions = {backend.extension()};
-        hpControllers = runtimeHas("XR_EXT_hp_mixed_reality_controller");
-        if (hpControllers) extensions.push_back("XR_EXT_hp_mixed_reality_controller");
-        if (opt.verbose) fprintf(stderr, "[vr] HP controller profile %s\n", hpControllers ? "available" : "not offered");
+        // Controllers whose profile is behind an extension (the G2's: Monado has no fallback to the
+        // Microsoft one; Vive Cosmos, Focus 3, Pico 4, Quest Pro): each the runtime offers.
+        profileExts.clear();
+        for (const std::string& e : Controllers::profileExtensions())
+            if (runtimeHas(e.c_str())) profileExts.push_back(e);
+        for (const std::string& e : profileExts) extensions.push_back(e.c_str());
+        if (opt.verbose)
+            for (const std::string& e : profileExts) fprintf(stderr, "[vr] controller profile extension %s\n", e.c_str());
         // The runtime's own controller models (SteamVR has them), all or none.
         size_t modelExtCount = 0;
         const char* const* modelExts = RenderModels::extensions(modelExtCount);
@@ -1371,7 +1376,7 @@ struct XrHelper::Impl {
             }
             // A menu with a place of its own gets its handles painted around it.
             auto st = states.find(p.name);
-            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && !knobDial(p.name) && st != states.end() &&
+            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && !viewFixed(p.name) && st != states.end() &&
                                 p.rect.w > 0 && p.rect.h > 0;
             // A fixed window that was closed (unseen for a while) opens in front again.
             if (p.lift == 0 && fixedWindow(p.name) && headValid && st != states.end() && frameCount - pane.lastSeen > 30) {
@@ -1553,12 +1558,20 @@ struct XrHelper::Impl {
     static bool knobDial(const std::string& name) { return name == "VRTimeKnob"; }
     static constexpr float kDialPitch = -0.26f;   // radians below straight ahead (15 degrees)
     static constexpr float kDialDistance = 0.6f;  // metres
-    static PaneState dialState(PaneState s) {
+    // Besiege's win screen (the mod's WinScreen pane: fanfare, flags and trumpets, results):
+    // a frame held straight ahead, fixed to the head, while it is up.
+    static bool winScreen(const std::string& name) { return name == "WinScreen"; }
+    static constexpr float kWinDistance = 1.2f;   // metres
+    static constexpr float kWinWidth = 1.3f;      // metres across (about 57 degrees)
+    static constexpr float kWinHeight = 0.85f;    // metres at most
+    // Menus held in the view by name: the dial and the win screen. No handles, never in space.
+    static bool viewFixed(const std::string& name) { return knobDial(name) || winScreen(name); }
+    static PaneState viewFixedState(const std::string& name, PaneState s) {
         s.view = true;
         s.hand = -1;
         s.yaw = 0;
-        s.pitch = kDialPitch;
-        s.dist = kDialDistance;
+        s.pitch = knobDial(name) ? kDialPitch : 0.0f;
+        s.dist = knobDial(name) ? kDialDistance : kWinDistance;
         return s;
     }
 
@@ -1694,22 +1707,27 @@ struct XrHelper::Impl {
             // level's opening title. Hit, they took the ray off the island under them: the level's
             // hover dropped, its name went, came back, and no level could be clicked.
             if (infoOnly(p.name)) t.noHit = true;
-            if (knobDial(p.name)) {
-                // Pinned to the view, straight ahead and a little low, so the turning wrist need not
-                // be watched; submitted in VIEW space, it holds still against the head.
-                t.pose = localPose(dialState(s->second));
+            if (viewFixed(p.name)) {
+                // Pinned to the view (the dial straight ahead and a little low, so the turning wrist
+                // need not be watched); submitted in VIEW space, it holds still against the head.
+                t.pose = localPose(viewFixedState(p.name, s->second));
                 t.back = false;
-                t.noHit = true;
+                t.noHit = knobDial(p.name);
             }
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
+            if (winScreen(p.name) && t.width > 0 && t.height > 0) {
+                const float k = std::min(kWinWidth / t.width, kWinHeight / t.height);
+                t.width *= k;
+                t.height *= k;
+            }
             // The dial is cut out by its own key (5) but is no translucent menu (no blur behind):
             // submitted without alpha it was a black square round the disc.
             t.seeThrough = p.keyed || translucentMenu(p) || knobDial(p.name);
             t.modal = modalWindow(p.name);
             out.push_back(t);
-            if (fixedWindow(p.name) || t.back || knobDial(p.name)) continue;  // no handles (none on a back either)
+            if (fixedWindow(p.name) || t.back || viewFixed(p.name)) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep the place given them in
             // arrange mode: handles there sat on the text.
@@ -1973,7 +1991,7 @@ struct XrHelper::Impl {
                         }
                         continue;
                     }
-                    const PaneState s = knobDial(t.name) ? dialState(states.at(t.name)) : states.at(t.name);
+                    const PaneState s = viewFixed(t.name) ? viewFixedState(t.name, states.at(t.name)) : states.at(t.name);
                     if (s.view != (pass == 1)) continue;
                     const PaneLive& pane = live.at(t.name);
                     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -2333,7 +2351,7 @@ bool XrHelper::init(const XrOptions& options, const std::atomic<bool>* quit) {
     m.loadGroups();
     m.canClick = options.controllers && m.input && m.input->open();
     if (options.controllers) {
-        m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr, m.hpControllers);
+        m.haveControllers = m.controllers.init(m.instance, m.session, m.canClick ? m.input : nullptr, m.profileExts);
         fprintf(stderr, "[vr] controllers %s\n",
                 !m.haveControllers ? "unavailable" : m.canClick ? "drive the mouse on the menus" : "point, but cannot click");
     }

@@ -163,6 +163,25 @@ namespace BesiegeVR
             ModalOpen = VrLinkNotice.Showing;
             if (gameView) Add("GameView", clip, clip);
 
+            // A won (or lost) level's win screen: the fanfare, flags and trumpets, the results and
+            // their buttons. Besiege draws it over the whole screen, which the whole-screen rule
+            // dropped, so it never showed in the headset. Measured without its backdrop; the
+            // plugin holds it in front of the eyes (viewFixed).
+            Transform winRoot = null;
+            WinScreen win = SingleInstanceFindOnly<WinScreen>.Instance;
+            WinShowing = win != null && win.Visible && win.gameObject.activeInHierarchy;
+            if (WinShowing)
+            {
+                winRoot = win.transform;
+                if (!winLogged)
+                {
+                    winLogged = true;
+                    VrLog.Info("win screen: " + VrCommands.PathOf(winRoot));
+                }
+                Rect wr;
+                if (MeshRect(winRoot, clip, out wr)) Add(WinPane, Pad(wr, 24f), clip, winRoot);
+            }
+
             GameObject hud = GameObject.Find("HUD");
             // The block mapper's window is measured on its own (MapperRect); its HUD child, measured
             // whole, came out as a second, half-screen pane beside it.
@@ -172,6 +191,7 @@ namespace BesiegeVR
                 foreach (Transform child in hud.transform)
                 {
                     if (!child.gameObject.activeInHierarchy || child == mapperRoot) continue;
+                    if (winRoot != null && (child == winRoot || winRoot.IsChildOf(child))) continue;
                     if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(child.name)) && IsButtonMenu(child.name))
                     {
                         AddButtons(child, clip);
@@ -689,6 +709,13 @@ namespace BesiegeVR
             return best;
         }
 
+        /// <summary>The win screen's pane, held in front of the eyes by the plugin.</summary>
+        public const string WinPane = "WinScreen";
+
+        /// <summary>Besiege's win screen is up this frame (the level won, or lost in multiplayer).</summary>
+        public static bool WinShowing;
+        static bool winLogged;
+
         /// <summary>The credits scene's window (one pane, placed in front by the plugin).</summary>
         public const string CreditsPane = "Credits";
 
@@ -699,7 +726,7 @@ namespace BesiegeVR
             if (xMax - xMin < MinSize || yMax - yMin < MinSize) return null;
             // Whole-screen "menus" are overlays Besiege keeps shown but invisible (ZONE COMPLETE);
             // one would shrink every real menu to fit it in.
-            if (name != "GameView" && name != CreditsPane && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return null;
+            if (name != "GameView" && name != CreditsPane && name != WinPane && (xMax - xMin) * (yMax - yMin) >= clip.width * clip.height * 0.9f) return null;
 
             string id = Sanitize(name);
             string unique = id;

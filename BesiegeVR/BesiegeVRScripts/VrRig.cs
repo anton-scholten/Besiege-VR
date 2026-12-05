@@ -107,7 +107,8 @@ namespace BesiegeVR
         readonly List<float> savedFov = new List<float>();
         readonly List<VrPane> apart = new List<VrPane>();
         readonly List<Transform> apartMenus = new List<Transform>();
-        readonly List<Transform> unpackedMenus = new List<Transform>();   // present but not packed (an important window is open)
+        readonly List<Transform> unpackedMenus = new List<Transform>();
+        readonly VrConfetti confetti = new VrConfetti();   // present but not packed (an important window is open)
         readonly List<Renderer> hiddenMenus = new List<Renderer>();
         RenderTexture apartTexture;
         readonly Dictionary<string, Rect> uiRects = new Dictionary<string, Rect>();  // menu rectangles as last rendered
@@ -258,6 +259,7 @@ namespace BesiegeVR
             Camera.onPostRender -= QuietPostRender;
             pointer.Release();
             hands.Destroy();
+            confetti.Destroy();
             preview.Release();
             arrange.SetActive(false);
             panel.Restore();
@@ -963,6 +965,7 @@ namespace BesiegeVR
             VrPanes.RestoreBacks();
             pointer.Release();
             hands.Destroy();
+            confetti.Destroy();
             preview.Release();
             arrange.SetActive(false);
             if (compositor != null) compositor.enabled = false;
@@ -1050,6 +1053,9 @@ namespace BesiegeVR
                 Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
                 gizmos.Rescale(anchorPosition + anchorRotation * (head * scale),
                                anchorRotation * (unturn * Link.EyeRot[0]) * Vector3.forward);
+                // A won level: confetti round the player (VrConfetti); the win screen itself is
+                // held in front of the eyes by the plugin.
+                confetti.Update(VrPanes.WinShowing, anchorPosition + anchorRotation * (head * scale), scale);
             }
             else
             {
