@@ -131,13 +131,18 @@ When the game opens a link (the Discord button, the mod's credit line), a small 
 the page is in your browser on the desktop.
 
 **The title screen:** the right stick spins the planet. Point at a continent or planet and what
-it is stands under the Besiege logo. The expansions' two worlds and the multiverse's black hole
-are clicked anywhere on what you see of them.
+it is stands under the Besiege logo. The expansions' two worlds stand near you on the left, as
+the sandboxes' statue does on the right; they and the multiverse's black hole are clicked
+anywhere on what you see of them.
 
 **A world's islands** (click a continent on the title's planet) are seen level from above; turn
 round them with the right stick and walk over them with the left. A level is picked anywhere
-on its island, the top of its rock pillar and what stands on it. Their name stands where the Besiege logo stood, and the level
-you point at (its buildings count, not only the ground) is described under it.
+on its island, the top of its rock pillar and what stands on it. Their name stands just above the horizon with the back arrow beside
+it, and the level you point at (its island, the top of its rock pillar and what stands on it)
+is described under it.
+
+**Game resolution:** a resolution lower than your screen in Besiege's options works in VR; the
+controllers still point at the right place.
 
 **Updates:** at start the mod looks for a newer release on GitHub. If there is one, a window on
 the title screen offers it: **Update** installs it (the game you are playing keeps the version it

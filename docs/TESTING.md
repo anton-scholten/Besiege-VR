@@ -22,8 +22,14 @@ game picks with the real mouse: move it onto the logged pixel (XTest), with the 
 moved off that pixel first. `BESIEGEVR_TEST_BACKS` shows every menu's back image without turning
 the quad, so the back can be seen with Monado's still head.
 
+With `BESIEGEVR_OPTIONS=test-pointer` the plugin itself parks the mouse on the pointer pixel, as
+a controller would; a click then goes where the world pointer aims. A campaign level was opened
+that way: `BESIEGEVR_CLICK_ISLAND=LevelSelect2 BESIEGEVR_AIM_AT=Surrounded`, then an XTest left
+click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). Its opening title
+(`LevelTitle`) shows for about 3 s from 2 s after the click.
+
 `BESIEGEVR_DUMP_TREE` lists objects under each `;`-separated name (`HUD Cam/TITLE BIT`, or
-`cameras` for every camera) at `BESIEGEVR_DUMP_AT` seconds (default 30), inactive ones marked
+`cameras` for every camera, `colliders` for every enabled collider with its bounds) at `BESIEGEVR_DUMP_AT` seconds (default 30), inactive ones marked
 `(off)`, each renderer with its layer, material, shader, text and place on screen. With
 `BESIEGEVR_RUNTIME=/nonexistent.json` this runs flat, no headset needed.
 

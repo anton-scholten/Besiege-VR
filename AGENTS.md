@@ -84,7 +84,8 @@ tools/build.sh                compiles the mod and the loader with Besiege's own
 tools/verify-build.sh         run after editing any .cs
 tools/install.sh              builds both, links (or --copy) them into the game folder, with doorstop
 tools/package.sh              a release tarball laid out as the game folder
-docs/                         protocol, testing, mod-specific notes
+docs/                         protocol, testing, mod-specific notes; STUTTER.md: the open
+                              head-motion stutter, causes and tests
 ```
 
 ## Hard rules
@@ -517,21 +518,27 @@ looks down 28°; taken whole, the islands tilted forward. `TitleAnchor` keeps th
 camera's line through the scene at the title's distance but turns it to yaw only, about the islands
 by `islandYaw` (right stick, reset in each scene). The isle's name (`Title_KingdomName`) takes the
 logo's place and scale every frame, and a level's name and objectives (`Title_<LEVEL>_TT`) stand
-just below it (`placeByLogo`). On the title the same goes for what an island or planet under the
+just below it (`placeByLogo`): on the islands the name stands `kIslandNameRise` (0.1 m) above eye
+height, the back arrow left of it and the counts (`Title_OBJECTIVES`) right, facing the origin.
+They have no dark card when they rise on hover (`VrRig.Backed`). On the title the same goes for what an island or planet under the
 pointer is (`HUD Cam/TOOLTIPS/<NAME> TOOLTIP`, shown ones have renderers on), as
 `Title_<NAME> TOOLTIP_TT`, below the whole logo. The star field is not made there (it floated over
 the sea), and the back arrow (`Title_BackArrow`, 81 px) is three times the size.
 A level takes the mouse only on its island's flat top (a MeshCollider under its Rigidbody); from
 the headset's lower view, rays through its buildings passed over that and picked the island
-behind. Each `LoadALevel` gets a trigger `BoxCollider` round its island, what stands on it and
-the top quarter of its rock pillar (`LevelHitBoxes`), a child of its Rigidbody, so Unity's mouse events still go to the level
+behind. Each `LoadALevel` gets trigger `BoxCollider`s (`LevelHitBoxes`): one round its island
+and the top quarter of its rock pillar, and one round each mesh standing on it, on that mesh's
+own transform. One box round everything was mostly air; on Tolbrynd a long prop and the near
+levels' towers made boxes that took the clicks meant for the far middle levels. All are under
+the level's Rigidbody, so Unity's mouse events still go to the level
 (`queriesHitTriggers` is on); destroyed with the title effects. `BESIEGEVR_AIM_AT=<object>` aims
 the world pointer from the head at an object and logs what the ray and Unity's own mouse events
 (`SendMouseEvents.m_LastHit`) hit; park the mouse on the pointer pixel it logs. The left stick
 walks over the islands as in a level (`walked`, added to the title anchor and every held camera's).
 On the title the expansions (`Mover/MAIN/DLCS/SPACE DLC`, `WATER DLC`: spheres at their origin,
-the water world drawn metres off it) and the multiverse's black hole get the same kind of box
-round what they draw (`TitleHitBoxes`). The black hole is three quads at different depths that
+the water world drawn metres off it) get a box round what they draw, and the multiverse's black
+hole a cube on the hole as large as the sandboxes' statue's collider (`TitleHitBoxes`). The
+expansions stand where the statue stands, mirrored to the left of the planet (`PlaceExpansions`). The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
 eyes' render it is turned to the head (`FaceHead`, +Z at it) and put back after (`UnfaceHead`).
 It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null.
@@ -570,6 +577,18 @@ private, times `gizmoScale`). They are drawn by `Main Camera/3D Hud Cam` (layer 
 Nothing); the main camera is deferred, so its depth never reached the back buffer on the monitor
 either, but in an eye texture it did and hid the handles inside blocks: that camera clears depth
 for its eye render.
+
+**The game's pixels are not the window's.** A resolution below the screen's, fullscreen, is
+stretched over the whole window: X events land in window pixels, Unity's mouse is in game pixels
+(`Screen.width`). The plugin's pointer injection (`X11Input::moveTo`, `pointer`) scales between
+the two with the window's size and the layout's `winW`/`winH` (`Input::gameSize`); the captured
+frame is already the game's size. Before that, every click landed off by the ratio.
+
+**The level's opening title has a rounded card.** `LevelTitle` (Besiege's `DisplayLevelTitle`)
+has no background; the translucent floor every menu gets is its card, cut to round corners in the
+plugin (`roundCorners`, `roundedMenu`) and left out of the menu blur. Measured without its dust
+particles and without zero-size renderers: its empty `r_title_3` is a point 2160 px above the
+screen, and clipped it stretched the rectangle to the top.
 
 ## Testing
 

@@ -342,3 +342,29 @@ darkening is drawn into the eyes by the mod instead.
   fades.
 - **Render resolution** in the VR MOD tab is `eyeScale` as a percentage (30-100); eye textures are
   remade at the new size the next frame. The fan toggle is gone; `fanUi` in settings.txt is ignored.
+
+## Fourth round of December 2026
+
+- **Tolbrynd's far middle levels took no clicks.** Not a wall in the scene (`BESIEGEVR_DUMP_TREE=colliders`
+  listed none): our own level boxes. One axis-aligned box round everything on an island was mostly
+  air: Odd Contraption's reached 10 units sideways over Surrounded, and the near levels' boxes rose
+  5 units above their islands, in front of the far ones. Now one box per mesh on its own transform,
+  plus the island and pillar top: 247 boxes for Tolbrynd's 19 levels. Aimed at Surrounded, Unity's
+  mouse events reached it.
+- **The black hole's box** round all its quads was 2.6 × 3 × 2 m and reached over the MULTIVERSE
+  statue; now a cube the size of the sandboxes' statue's collider (0.8 m), on the hole.
+- **The expansions** are placed by the statue's drawn middle mirrored across the planet's middle
+  along the title camera's right; each frame from their home position, so nothing creeps.
+- **A lower game resolution**: the test machine's prefs held 2560 × 1440 fullscreen on a 3840 × 2160
+  screen. Unity rendered the game into a 2560 × 1440 framebuffer (the plugin's capture was right),
+  the window stayed 3840 × 2160, and Input.mousePosition was the X pointer times 2/3. The plugin
+  put the X pointer at game pixels: every click landed at 2/3 of its place. Scaled now; with
+  `test-pointer` the mouse read back exactly the pointer pixel.
+- **No card behind the island texts.** The kingdom name's `TITLE` has a BoxCollider, so it rose as
+  a hovered button and stood on the dark rounded card raised buttons get. Besiege draws nothing
+  behind it (the window's island picture is black there).
+- **LevelTitle measured 516 × 1112 from the screen's top** for a 170-pixel title: `r_title_3`, an
+  empty DynamicText, has zero-size bounds at y = -2160, clipped to 0. Zero-size renderers are not
+  counted any more; nor are LevelTitle's dust particles.
+- **Render resolution** default 100 %; the user's settings.txt had 0.7 from testing and was set to 1.
+- **Stutter**: written up in [STUTTER.md](STUTTER.md), not yet measured on the G2.
