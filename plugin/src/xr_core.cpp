@@ -873,25 +873,49 @@ struct XrHelper::Impl {
     }
 
     // A world's islands (LevelSelect*): its name stands where the title's logo stands, at the
-    // logo's scale, and the island under the pointer has its name and objectives (Besiege's
-    // "<LEVEL> TT") just below that. Placed every frame: they have no handles.
+    // logo's scale but low, a little above the horizon (kIslandNameRise over the play space's eye
+    // height), and the island under the pointer has its name and objectives (Besiege's
+    // "<LEVEL> TT") just below that; the back arrow stands left of the name, the counts right. Placed every frame:
+    // they have no handles. They face the play space's origin (the pane loop turns them).
+    static constexpr float kIslandNameRise = 0.10f;
     void placeByLogo(const Pane& p, PaneState& s) {
         const bool name = p.name == "Title_KingdomName";
+        const bool back = p.name == "Title_BackArrow";
+        const bool counts = p.name == "Title_OBJECTIVES";   // conquered / built / achieved, right of the name
         const bool tip = p.name.size() > 9 && p.name.compare(0, 6, "Title_") == 0 && p.name.compare(p.name.size() - 3, 3, "_TT") == 0;
-        if (!name && !tip) return;
+        if (!name && !tip && !back && !counts) return;
         auto logo = states.find("Title_TITLE_BIT");
         if (logo == states.end() || logo->second.view || logo->second.hand >= 0) return;
+        auto kingdom = live.find("Title_KingdomName");
+        const bool islands = kingdom != live.end() && frameCount - kingdom->second.lastSeen < 30;
+        if ((back || counts) && !islands) return;   // the title's own back arrow keeps its place
         s.view = false;
         s.hand = -1;
         s.scale = logo->second.scale;
         s.world = logo->second.world;
-        if (!tip) return;
+        if (islands) {
+            V3 at = of(s.world.position);
+            at.y = kIslandNameRise;
+            s.world.position = xr(at);
+            s.world.orientation = facing(at, {0, 0, 0});
+        }
+        if (name) return;
         const float mpp = metresPerPixel() * s.scale;
+        if (back) {
+            // Left of the name, at its middle; the arrow is drawn kBackArrowScale times larger.
+            const float aside = kingdom->second.rect.w * mpp / 2 + p.rect.w * mpp * kBackArrowScale / 2 + 0.06f;
+            s.world.position = xr(add(of(s.world.position), rotate(s.world.orientation, {-aside, 0, 0})));
+            return;
+        }
+        if (counts) {
+            const float aside = kingdom->second.rect.w * mpp / 2 + p.rect.w * mpp / 2 + 0.06f;
+            s.world.position = xr(add(of(s.world.position), rotate(s.world.orientation, {aside, 0, 0})));
+            return;
+        }
         // Below the isle's name on a world's islands; on the title (an island or planet under
         // the pointer, VrPanes) below the whole logo, credits and all.
-        auto kingdom = live.find("Title_KingdomName");
         auto logoLive = live.find("Title_TITLE_BIT");
-        const float above = kingdom != live.end() && frameCount - kingdom->second.lastSeen < 30 ? kingdom->second.rect.h * mpp
+        const float above = islands ? kingdom->second.rect.h * mpp
                             : logoLive != live.end() ? logoLive->second.rect.h * mpp : 0.1f;
         const float down = above / 2 + p.rect.h * mpp / 2 + 0.02f;
         s.world.position = xr(sub(of(s.world.position), rotate(s.world.orientation, {0, down, 0})));
@@ -1226,7 +1250,7 @@ struct XrHelper::Impl {
         std::vector<std::array<float, 8>> out;
         std::set<std::string> translucent;
         for (const Pane& p : shownPanes)
-            if (translucentMenu(p)) translucent.insert(p.name);
+            if (translucentMenu(p) && !roundedMenu(p.name)) translucent.insert(p.name);
         std::vector<PaneTarget> all = targets();
         bool modalUp = false;
         for (const PaneTarget& t : all) modalUp = modalUp || (t.modal && !t.raised);
@@ -1364,9 +1388,10 @@ struct XrHelper::Impl {
             pane.copiedLit = lit;
             pane.copiedBack = back;
             pane.ready = fill(sc, [&](uint64_t image) {
-                if (!framed)
+                if (!framed) {
                     backend.copyPanel(p.atlas, image, sc.w, sc.h);
-                else
+                    if (roundedMenu(p.name)) roundCorners(image, sc.w, sc.h);
+                } else
                     paintFramed(p, image, sc.w, sc.h, tw, th, lit);
                 if (back) backend.backSide(image, sc.w, sc.h);
                 backend.generateMips(image);
@@ -1487,6 +1512,26 @@ struct XrHelper::Impl {
         if (s.view) setViewFrom(s, of(compose(inverse(head), pose).position));
         else s.world.position = pose.position;
         statesDirty = true;
+    }
+
+    // A level's opening name and description (LevelTitle) has no background of its own: the
+    // translucent floor every menu gets is its card, so it gets round corners like the fanned
+    // tiles' (16 of 64), and no blur behind it, which would show a square corner.
+    static bool roundedMenu(const std::string& name) { return name == "LevelTitle"; }
+
+    // The image's corners cleared to see-through, rows of scissored clears outside a circle.
+    void roundCorners(uint64_t image, int w, int h) {
+        const float r = std::max(6.0f, std::min(w, h) * 0.25f * 0.5f);
+        const int n = int(std::ceil(r));
+        for (int i = 0; i < n; i++) {
+            const float d = r - (i + 0.5f);
+            const int cut = int(std::lround(r - std::sqrt(std::max(0.0f, r * r - d * d))));
+            if (cut <= 0) continue;
+            for (int row : {i, h - 1 - i}) {
+                backend.fillRect(image, w, h, Rect{0, row, cut, 1}, 0, 0, 0, 0);
+                backend.fillRect(image, w, h, Rect{w - cut, row, cut, 1}, 0, 0, 0, 0);
+            }
+        }
     }
 
     // The menu stretched over the image less its margins, the margins see-through, the handles
@@ -2012,6 +2057,7 @@ struct XrHelper::Impl {
         forgetOldPanes();
 
         Layout latest = http.layout();
+        if (input && latest.valid()) input->gameSize(latest.winW, latest.winH);
         gameLoading = latest.loading;
         bool nowArranging = latest.arrange;
         if (nowArranging != arrange) {

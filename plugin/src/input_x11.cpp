@@ -17,6 +17,17 @@ namespace bvr {
 
 struct X11Input::Impl {
     Display* dpy = nullptr;
+    int gameW = 0, gameH = 0;  // the game's pixels (0: same as the window's)
+
+    // The window's size, or false when it is the game's (nothing to scale).
+    bool windowSize(Window w, int& ww, int& wh) {
+        if (gameW <= 0 || gameH <= 0) return false;
+        XWindowAttributes a;
+        if (!XGetWindowAttributes(dpy, w, &a) || a.width <= 0 || a.height <= 0) return false;
+        ww = a.width;
+        wh = a.height;
+        return ww != gameW || wh != gameH;
+    }
 };
 
 X11Input::X11Input() : impl_(new Impl) {}
@@ -38,6 +49,12 @@ bool X11Input::open() {
 void X11Input::moveTo(uintptr_t window, int x, int y) {
     Display* d = impl_->dpy;
     if (!d || !window) return;
+    int ww, wh;
+    if (impl_->windowSize(Window(window), ww, wh)) {
+        // The middle of the game's pixel in the window's; pointer() maps it back to the same one.
+        x = int((x + 0.5) * ww / impl_->gameW);
+        y = int((y + 0.5) * wh / impl_->gameH);
+    }
     int rootX = 0, rootY = 0;
     Window child;
     if (!XTranslateCoordinates(d, Window(window), DefaultRootWindow(d), x, y, &rootX, &rootY, &child)) return;
@@ -68,7 +85,18 @@ bool X11Input::pointer(uintptr_t window, int& x, int& y) {
     Window root, child;
     int rootX, rootY;
     unsigned int mask;
-    return XQueryPointer(d, Window(window), &root, &child, &rootX, &rootY, &x, &y, &mask);
+    if (!XQueryPointer(d, Window(window), &root, &child, &rootX, &rootY, &x, &y, &mask)) return false;
+    int ww, wh;
+    if (impl_->windowSize(Window(window), ww, wh)) {
+        x = int((x + 0.5) * impl_->gameW / ww);
+        y = int((y + 0.5) * impl_->gameH / wh);
+    }
+    return true;
+}
+
+void X11Input::gameSize(int w, int h) {
+    impl_->gameW = w;
+    impl_->gameH = h;
 }
 
 void X11Input::wheel(int steps) {

@@ -359,10 +359,17 @@ namespace BesiegeVR
                 // A tip is not the menu: it rises in front of it on its own (VrFanUi.FindRaised).
                 // Counted in, the level editor's list grew sideways whenever a tip showed.
                 if (!r.enabled || Transparent(r) || InTooltip(r.transform, root)) continue;
+                // The level's opening title stamps dust (a particle system 14 m in front of it):
+                // counted in, its card stood three times the height of its text.
+                if (r is ParticleSystemRenderer && root.name == "LevelTitle") continue;
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
                 if (one.Area(clip) >= backdrop) continue;
                 if (r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Stencil")) one.Clip(masks);
+                // An empty text mesh (LevelTitle's r_title_3 with no text) is a point far off the
+                // screen; clipped, it stretched the title's rectangle to the top of the screen.
+                Rect area;
+                if (!one.ToRect(out area) || area.width < 0.5f || area.height < 0.5f) continue;
                 box.Merge(one);
             }
             return box.ToRect(out rect);

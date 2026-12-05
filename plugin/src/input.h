@@ -22,6 +22,11 @@ public:
 
     // Where the real mouse pointer is, in the window's pixels (may be outside it).
     virtual bool pointer(uintptr_t window, int& x, int& y) = 0;
+
+    // The game's own pixel size (Screen.width/height). A resolution lower than the screen is
+    // stretched over the whole fullscreen window, so window pixels are not the game's: moveTo and
+    // pointer take and give the game's pixels and scale them to the window's.
+    virtual void gameSize(int w, int h) { (void)w; (void)h; }
 };
 
 }  // namespace bvr

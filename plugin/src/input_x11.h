@@ -18,6 +18,7 @@ public:
     void key(const std::string& name, bool down) override;
     void wheel(int steps) override;
     bool pointer(uintptr_t window, int& x, int& y) override;
+    void gameSize(int w, int h) override;
 
 private:
     struct Impl;

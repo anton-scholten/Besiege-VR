@@ -87,8 +87,23 @@ namespace BesiegeVR
                     if (bh != null) g = bh.gameObject;
                 }
                 if (g == null || boxedRoots.Contains(g.transform)) continue;
-                boxedRoots.Add(g.transform);
-                GameObject box = BoxAround(g.transform, null);
+                GameObject box;
+                if (path == "black hole")
+                {
+                    // A cube on the hole as large as the sandboxes' statue takes clicks: round
+                    // all its quads the box reached over the multiverse statue beside it.
+                    BoxCollider statue = nudged[1] != null ? nudged[1].GetComponentInChildren<BoxCollider>() : null;
+                    if (statue == null) continue;
+                    Vector3 size = statue.bounds.size;
+                    float side = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                    boxedRoots.Add(g.transform);
+                    box = BoxOf(g.transform, new Bounds(g.transform.position, Vector3.one * side));
+                }
+                else
+                {
+                    boxedRoots.Add(g.transform);
+                    box = BoxAround(g.transform, null);
+                }
                 if (box != null) VrLog.Info("title: hit box round " + path + " " + box.GetComponent<BoxCollider>().bounds);
             }
         }
@@ -109,6 +124,12 @@ namespace BesiegeVR
                 else b.Encapsulate(r.bounds);
             }
             if (!any) return null;
+            return BoxOf(root, b);
+        }
+
+        /// <summary>A trigger box filling `b` (world, axis-aligned as it is now), parented to root.</summary>
+        GameObject BoxOf(Transform root, Bounds b)
+        {
             GameObject box = new GameObject("BesiegeVR_HitBox");
             box.layer = root.gameObject.layer;
             box.transform.SetParent(root, false);
@@ -193,40 +214,61 @@ namespace BesiegeVR
                 foreach (Collider c in level.GetComponentsInChildren<Collider>())
                     if (!c.isTrigger && (top == null || c.bounds.size.sqrMagnitude > top.bounds.size.sqrMagnitude)) top = c;
                 if (top == null) continue;
-                // The island's top, the upper quarter of the rock pillar it stands on (as wide as
-                // the pillar), and everything on it.
+                // The island's top and the upper quarter of the rock pillar it stands on, as one
+                // box as wide as the island; then a box of its own round each mesh standing on it,
+                // turned with it. One box round everything was mostly air: a neighbour's tower or
+                // a long prop made it reach over the levels behind (Tolbrynd's far middle).
                 Bounds island = top.bounds;
-                Bounds b = island;
                 float lowest = island.min.y;
                 foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
                     if ((r is MeshRenderer || r is SkinnedMeshRenderer) && r.enabled) lowest = Mathf.Min(lowest, r.bounds.min.y);
                 float bottom = island.min.y - 0.25f * (island.min.y - lowest);
-                foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
-                {
-                    if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer) || !r.enabled) continue;
-                    Bounds rb = r.bounds;
-                    if (rb.max.y < bottom) continue;
-                    // Cut at the pillar's upper quarter: the rock below is not the level's.
-                    float y0 = Mathf.Max(rb.min.y, bottom);
-                    b.Encapsulate(new Vector3(rb.min.x, y0, rb.min.z));
-                    b.Encapsulate(new Vector3(rb.max.x, rb.max.y, rb.max.z));
-                }
+                Bounds pillar = island;
+                pillar.Encapsulate(new Vector3(island.center.x, bottom, island.center.z));
                 GameObject box = new GameObject("BesiegeVR_LevelHitBox");
                 box.layer = top.gameObject.layer;
                 box.transform.SetParent(level.transform, false);
-                box.transform.position = b.center;
+                box.transform.position = pillar.center;
                 box.transform.rotation = Quaternion.identity;
                 Vector3 ls = box.transform.lossyScale;
                 BoxCollider bc = box.AddComponent<BoxCollider>();
                 bc.isTrigger = true;
-                bc.size = new Vector3(b.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), b.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
-                                      b.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+                bc.size = new Vector3(pillar.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), pillar.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
+                                      pillar.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
                 hitBoxes.Add(box);
+                float wide = 2f * Mathf.Max(island.size.x, island.size.z);
+                foreach (Renderer r in level.GetComponentsInChildren<Renderer>())
+                {
+                    if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer) || !r.enabled) continue;
+                    Bounds rb = r.bounds;
+                    if (rb.min.y < island.min.y || rb.max.y < island.min.y) continue;   // the pillar, or under it
+                    if (Mathf.Max(rb.size.x, rb.size.z) > wide) continue;               // a sky or sea plane
+                    if (Mathf.Max(rb.size.x, rb.size.z) > 0.5f * wide)
+                        VrLog.Info("islands: wide part on " + level.name + ": " + r.name + " " + rb.size);
+                    Material m = r.sharedMaterial;
+                    if (m != null && m.shader != null && m.shader.name.StartsWith("Particles")) continue;   // glows
+                    Mesh mesh = null;
+                    if (r is SkinnedMeshRenderer) mesh = ((SkinnedMeshRenderer)r).sharedMesh;
+                    else
+                    {
+                        MeshFilter f = r.GetComponent<MeshFilter>();
+                        if (f != null) mesh = f.sharedMesh;
+                    }
+                    if (mesh == null) continue;
+                    GameObject part = new GameObject("BesiegeVR_LevelHitBox");
+                    part.layer = top.gameObject.layer;
+                    part.transform.SetParent(r.transform, false);
+                    BoxCollider pc = part.AddComponent<BoxCollider>();
+                    pc.isTrigger = true;
+                    pc.center = mesh.bounds.center;
+                    pc.size = mesh.bounds.size;
+                    hitBoxes.Add(part);
+                }
             }
             if (hitBoxes.Count > 0 && !boxesLogged)
             {
                 boxesLogged = true;
-                VrLog.Info("islands: " + hitBoxes.Count + " levels given hit boxes round their buildings (queriesHitTriggers "
+                VrLog.Info("islands: " + boxed.Count + " levels given " + hitBoxes.Count + " hit boxes (queriesHitTriggers "
                            + Physics.queriesHitTriggers + ")");
             }
         }
@@ -302,6 +344,7 @@ namespace BesiegeVR
             UnfaceHead();
             blackHole = null;
             boxesLogged = false;
+            centresMeasured = false;
         }
 
         // Title objects brought towards the player: the ring orbiting the planet (the moon, the
@@ -318,7 +361,63 @@ namespace BesiegeVR
             Nudge(0, title, VrSettings.TitleOrbitCloser * perMetre, 0f);
             Nudge(1, title, VrSettings.TitleExpansionsCloser * perMetre, 0.35f);
             Nudge(2, title, VrSettings.TitleSandboxesCloser * perMetre, 0f);   // the expansions' worlds
-            Nudge(3, title, VrSettings.TitleExpansionsCloser * perMetre, 0f);  // the two expansions (DLCS)
+            PlaceExpansions(title);
+        }
+
+        Vector3 statueCentre, expansionsCentre;   // each one's drawn middle, in its own space
+        bool centresMeasured;
+
+        /// <summary>
+        /// The two expansions (Mover/MAIN/DLCS) stand where the sandboxes' statue stands, mirrored
+        /// to the left of the planet: as near and as high. Moved whole, in the parent's space.
+        /// </summary>
+        void PlaceExpansions(Camera title)
+        {
+            Transform statue = nudged[1];
+            if (statue == null) return;
+            if (nudged[3] == null)
+            {
+                GameObject o = GameObject.Find(nudgePaths[3]);
+                if (o == null) return;
+                nudged[3] = o.transform;
+                nudgeHome[3] = nudged[3].localPosition;
+            }
+            else if (nudged[3].localPosition != nudgeSet[3])
+            {
+                nudgeHome[3] = nudged[3].localPosition;
+            }
+            Transform dlcs = nudged[3], main = statue.parent;
+            if (main == null || dlcs.parent == null) return;
+            if (!centresMeasured)
+            {
+                Bounds a, b;
+                if (!DrawnBounds(statue, out a) || !DrawnBounds(dlcs, out b)) return;
+                statueCentre = statue.InverseTransformPoint(a.center);
+                expansionsCentre = dlcs.InverseTransformPoint(b.center);
+                centresMeasured = true;
+            }
+            dlcs.localPosition = nudgeHome[3];
+            Vector3 s = statue.TransformPoint(statueCentre);
+            Vector3 side = Vector3.Project(s - main.position, title.transform.right);
+            Vector3 target = s - 2f * side;
+            dlcs.position += target - dlcs.TransformPoint(expansionsCentre);
+            nudgeSet[3] = dlcs.localPosition;
+        }
+
+        /// <summary>What a hierarchy draws, as BoxAround measures it.</summary>
+        static bool DrawnBounds(Transform root, out Bounds b)
+        {
+            bool any = false;
+            b = new Bounds();
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>())
+            {
+                if (!(r is MeshRenderer) || !r.enabled) continue;
+                string n = r.gameObject.name;
+                if (n.StartsWith("Bg GlowPlanet") || n.StartsWith("NotidIcon") || n.StartsWith("padlock") || n.StartsWith("BesiegeVR")) continue;
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return any;
         }
 
         // In the parent's space: Mover, above them, moves (to the sandboxes and back), and

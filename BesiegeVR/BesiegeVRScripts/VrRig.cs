@@ -415,7 +415,7 @@ namespace BesiegeVR
                 statsEvery = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_STATS_EVERY") ?? "", 0f);
                 nextStats = now + statsEvery;
             }
-            // BESIEGEVR_DUMP_TREE: roots to list, ';'-separated ("cameras" for the cameras), at
+            // BESIEGEVR_DUMP_TREE: roots to list, ';'-separated ("cameras" for the cameras, "colliders" for every enabled collider), at
             // BESIEGEVR_DUMP_AT seconds (default 30).
             if (!dumped && now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_AT") ?? "", 30f))
             {
@@ -431,6 +431,19 @@ namespace BesiegeVR
                             string path = b.name;
                             for (Transform t = b.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
                             VrLog.Info("button " + path + (b.IsInteractable() ? "" : " (not interactable)"));
+                        }
+                        continue;
+                    }
+                    if (root == "colliders")
+                    {
+                        // Every enabled collider in the scene: what can stop a pick.
+                        foreach (Collider col in Object.FindObjectsOfType<Collider>())
+                        {
+                            if (!col.enabled) continue;
+                            string path = col.name;
+                            for (Transform t = col.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            VrLog.Info("dump: collider " + col.GetType().Name + (col.isTrigger ? " trigger" : "") + " L" +
+                                       col.gameObject.layer + " " + path + " " + col.bounds);
                         }
                         continue;
                     }
@@ -1226,6 +1239,9 @@ namespace BesiegeVR
             if (Experiment("nobacking")) return false;
             // The bars' and the settings' tips have a bubble of their own, turned with the fan: a
             // card behind it showed as a second, unturned rectangle.
+            // A world's name and its levels' names float over the islands with nothing behind
+            // them: the name's title has a collider, rose on hover and stood on a dark card.
+            if (r.Parent == "Title_KingdomName" || r.Parent.StartsWith("Title_") && r.Parent.EndsWith("_TT")) return false;
             return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
         }
 
