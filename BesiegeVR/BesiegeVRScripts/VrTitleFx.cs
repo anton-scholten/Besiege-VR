@@ -85,6 +85,7 @@ namespace BesiegeVR
             {
                 LevelHitBoxes();
                 ExtendSea();
+                HorizonHaze(title);
             }
             else TitleHitBoxes();
             VrProf.Mark("t.boxes");
@@ -404,6 +405,114 @@ namespace BesiegeVR
             SeaReach = 0.5f * SeaGrow * Mathf.Max(best.bounds.size.x, best.bounds.size.z);
             VrLog.Info("islands: sea " + best.name + " " + best.bounds.size + " copied " + SeaGrow + " times as wide");
         }
+        // --- haze at the horizon ---
+
+        GameObject haze;
+        const float HazeFrom = 0.8f;
+        const float HazeInner = 0.25f;   // the haze starts this many island-widths out (about 250 m)
+        const float HazeWallAt = 0.95f;  // the wall of haze over the horizon: its radius as a share of SeaReach
+        const float HazeWallUp = 0.16f;  // and its height as a share of its radius (about 9 degrees)
+
+        /// <summary>
+        /// The sea ends in a hard line against the sky, and the water's shader takes no Unity fog.
+        /// A flat ring on the sea (vertex-coloured, Sprites/Default) fades from clear, beyond the
+        /// islands, to the sky's colour at the sea's far edge, so the sea melts into the sky. Not
+        /// fog: the islands are not touched. Destroyed with the rest (UnHaze).
+        /// </summary>
+        void HorizonHaze(Camera cam)
+        {
+            if (SeaReach <= 0f || seaFor == null || cam == null) return;
+            Color sky = HazeSky;
+            if (haze != null) return;
+            Vector3 c = seaFor.bounds.center;
+            // The sea lies within a few degrees of the horizon from the headset (50 m up, a sea 5 km
+            // out is 0.6 degrees below it), so the fade is by angle, not distance: the share of
+            // the way to the horizon, 1 - inner / r, which is 0 at `inner` and near 1 far out.
+            float inner = Mathf.Max(seaFor.bounds.size.x, seaFor.bounds.size.z) * HazeInner;
+            float full = SeaReach * HazeFrom;
+            float outer = SeaReach * 1.3f;
+            float top = 1f - inner / full;
+            const int segs = 72;
+            const int steps = 28;
+            const int wallRows = 10;
+            int ringVerts = (steps + 1) * segs;
+            Vector3[] v = new Vector3[ringVerts + (wallRows + 1) * segs];
+            Color[] col = new Color[v.Length];
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                float r = inner * Mathf.Pow(outer / inner, t);
+                float k = Mathf.Clamp01((1f - inner / r) / top);
+                float a = k * k * (3f - 2f * k);
+                for (int j = 0; j < segs; j++)
+                {
+                    float ang = j * 2f * Mathf.PI / segs;
+                    v[i * segs + j] = new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
+                    col[i * segs + j] = new Color(sky.r, sky.g, sky.b, a);
+                }
+            }
+            // A wall at the horizon fading upwards, so the haze reaches into the sky too.
+            float wr = SeaReach * HazeWallAt, wh = wr * HazeWallUp;
+            for (int i = 0; i <= wallRows; i++)
+            {
+                float k = i / (float)wallRows;
+                float a = 1f - k * k * (3f - 2f * k);
+                for (int j = 0; j < segs; j++)
+                {
+                    float ang = j * 2f * Mathf.PI / segs;
+                    v[ringVerts + i * segs + j] = new Vector3(Mathf.Cos(ang) * wr, k * wh, Mathf.Sin(ang) * wr);
+                    col[ringVerts + i * segs + j] = new Color(sky.r, sky.g, sky.b, a);
+                }
+            }
+            int[] tri = new int[(steps + wallRows) * segs * 6];
+            int n = 0;
+            for (int i = 0; i < wallRows; i++)
+                for (int j = 0; j < segs; j++)
+                {
+                    int a0 = ringVerts + i * segs + j, a1 = ringVerts + i * segs + (j + 1) % segs, b0 = a0 + segs, b1 = a1 + segs;
+                    tri[n++] = a0; tri[n++] = b0; tri[n++] = a1;
+                    tri[n++] = a1; tri[n++] = b0; tri[n++] = b1;
+                }
+            for (int i = 0; i < steps; i++)
+                for (int j = 0; j < segs; j++)
+                {
+                    int a0 = i * segs + j, a1 = i * segs + (j + 1) % segs, b0 = a0 + segs, b1 = a1 + segs;
+                    tri[n++] = a0; tri[n++] = b0; tri[n++] = a1;
+                    tri[n++] = a1; tri[n++] = b0; tri[n++] = b1;
+                    // Both faces: seen from below the water's plane never, but cheap.
+                }
+            Mesh m = new Mesh();
+            m.vertices = v;
+            m.colors = col;
+            m.triangles = tri;
+            m.RecalculateBounds();
+            haze = new GameObject("BesiegeVR Haze");
+            haze.layer = seaFor.gameObject.layer;
+            // Just over the sea (the copy lies just under the game's own).
+            haze.transform.position = new Vector3(c.x, seaFor.bounds.max.y + 8f, c.z);
+            haze.AddComponent<MeshFilter>().sharedMesh = m;
+            MeshRenderer mr = haze.AddComponent<MeshRenderer>();
+            Material mat = new Material(Shader.Find("Sprites/Default"));
+            mat.renderQueue = 3500;
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            VrLog.Info("islands: haze " + sky + " from " + inner + " to " + full + ", ring out to " + outer);
+        }
+
+        /// <summary>
+        /// The sky's colour at the horizon as it shows in the eyes (measured in all four worlds: the
+        /// same, and not the camera's background colour, which is 0.15, 0.18, 0.22 before the
+        /// level's effects).
+        /// </summary>
+        static readonly Color HazeSky = new Color(0.172f, 0.169f, 0.294f, 1f);
+
+        void UnHaze()
+        {
+            if (haze != null) Object.Destroy(haze);
+            haze = null;
+        }
+
         static readonly bool traceBoxes = (System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") ?? "").Length > 0;
 
         float nextBackdropScan;
@@ -473,6 +582,7 @@ namespace BesiegeVR
             hitBoxes.Clear();
             if (sea != null) Object.Destroy(sea);
             sea = null;
+            UnHaze();
             seaFor = null;
             SeaReach = 0f;
             boxed.Clear();

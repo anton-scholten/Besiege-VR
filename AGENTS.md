@@ -597,6 +597,13 @@ its edge (`SeaReach`). Krolmar's camera carries a grey `FOG SPHERE` and a `Hidde
 beyond the game's far plane; inside the far plane they filled the sky bright cyan, so they are
 hidden there. Krolmar's name picture has a translucent grey background (up to 0.26 bright),
 which soft keying made a card: the world's name is keyed from 0.28 (key 7).
+The sea's far edge is softened by a haze ring (`VrTitleFx.HorizonHaze`, destroyed with the rest): a flat
+vertex-coloured mesh (`Sprites/Default`, queue 3500) 8 m over the sea, its alpha rising from 0 at 0.25 island
+widths from the middle to 1 at 0.8 of `SeaReach`, in the sky's colour (`HazeSky`, measured from the eyes: the
+same in all four worlds, not the camera's background colour). Unity fog was tried first: the water's shader
+takes none. The ramp is by angle, not distance (`1 - inner / r`, rings spaced geometrically): from 50 m up
+the whole sea lies within 3 degrees of the horizon, and a linear ramp showed as a few pixels. A wall of the same haze at 0.95 of `SeaReach` (0.16 of its radius high, fading upwards) reaches it
+into the sky. The islands are not under it.
 A level takes the mouse only on its island's flat top (a MeshCollider under its Rigidbody); from
 the headset's lower view, rays through its buildings passed over that and picked the island
 behind. Each `LoadALevel` gets one trigger `BoxCollider` (`LevelHitBoxes`): as wide as its
