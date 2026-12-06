@@ -104,6 +104,7 @@ namespace BesiegeVR
         /// </summary>
         void TitleHitBoxes()
         {
+            titleBoxes.RemoveAll(IsGone);
             foreach (string path in boxedTitle)
             {
                 GameObject g = path == "black hole" ? null : GameObject.Find(path);
@@ -167,7 +168,19 @@ namespace BesiegeVR
             bc.size = new Vector3(b.size.x / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), b.size.y / Mathf.Max(1e-4f, Mathf.Abs(ls.y)),
                                   b.size.z / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
             hitBoxes.Add(box);
+            titleBoxes.Add(bc);
             return box;
+        }
+
+        // The title's boxes (not the islands'): the controllers' rays end on them (VrRig.RayHit).
+        static bool IsGone(Collider c) { return c == null; }
+        static readonly List<Collider> titleBoxes = new List<Collider>();
+        public static int TitleBoxCount { get { return titleBoxes.Count; } }
+        public static bool IsTitleBox(Collider c)
+        {
+            for (int i = 0; i < titleBoxes.Count; i++)
+                if (ReferenceEquals(titleBoxes[i], c)) return true;
+            return false;
         }
 
         // --- the black hole, a few quads one behind the other, turned to the headset ---
@@ -471,6 +484,7 @@ namespace BesiegeVR
             foreach (GameObject box in hitBoxes)
                 if (box != null) Object.Destroy(box);
             hitBoxes.Clear();
+            titleBoxes.Clear();
             if (sea != null) Object.Destroy(sea);
             sea = null;
             seaFor = null;

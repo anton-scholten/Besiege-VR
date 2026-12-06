@@ -9,7 +9,7 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 216;
+inline constexpr size_t kPayloadSize = 272;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
@@ -17,6 +17,8 @@ inline constexpr uint32_t kFlagRightHand = 8;  // right controller's grip pose a
 inline constexpr uint32_t kFlagWalk = 16;      // the left stick at offset 196 (x, y): the player walks
 inline constexpr uint32_t kFlagOrbit = 32;     // the right stick at offset 204 (x, y): the camera orbits
 inline constexpr uint32_t kFlagKnob = 64;      // the left grip holds the time knob, turned (degrees) at offset 212
+inline constexpr uint32_t kFlagLeftAim = 65536; // left controller's aim pose at offset 216: its ray is on no menu
+inline constexpr uint32_t kFlagRightAim = 131072; // right controller's aim pose at offset 244: its ray is on no menu
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -79,6 +81,7 @@ struct Layout {
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
     float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)
+    float handHit[2] = {0, 0};         // ra=L,R: the same along each hand's aim ray (kFlag*Aim), 0 for nothing
     float worldHit = 0;                // rh=: metres along the world pointer's ray to what it hits (0: nothing)
     float menuOpacity = 0.72f;         // o=: the least alpha of a menu's background (0 none, 1 opaque)
     bool menuBlur = false;             // mb=1: the world behind translucent menus is blurred in the eyes

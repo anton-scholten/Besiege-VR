@@ -18,6 +18,7 @@ namespace BesiegeVR
         public const int SizeWithWalk = 204;
         public const int SizeWithOrbit = 212;
         public const int SizeWithKnob = 216;
+        public const int SizeWithAims = 272;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
@@ -25,6 +26,8 @@ namespace BesiegeVR
         public const uint FlagWalk = 16u;
         public const uint FlagOrbit = 32u;
         public const uint FlagKnob = 64u;
+        public const uint FlagLeftAim = 65536u;
+        public const uint FlagRightAim = 131072u;
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
         public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last
 
@@ -67,6 +70,11 @@ namespace BesiegeVR
         public readonly bool[] HandActive = new bool[2];
         public readonly Vector3[] HandPos = new Vector3[2];
         public readonly Quaternion[] HandRot = { Quaternion.identity, Quaternion.identity };
+
+        /// <summary>Per hand: its ray is on no menu, along this aim pose (tracking space, same time as the eyes).</summary>
+        public readonly bool[] HandAimActive = new bool[2];
+        public readonly Vector3[] HandAimPos = new Vector3[2];
+        public readonly Quaternion[] HandAimRot = { Quaternion.identity, Quaternion.identity };
 
         /// <summary>
         /// Per hand: the runtime's own controller model, when it has one (SteamVR does).
@@ -167,11 +175,20 @@ namespace BesiegeVR
             Orbit = orbit ? F32(d, 204) : 0f;
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
+            for (int h = 0; h < 2; h++)
+            {
+                HandAimActive[h] = (Flags & (h == 0 ? FlagLeftAim : FlagRightAim)) != 0 && d.Length >= SizeWithAims;
+                if (!HandAimActive[h]) continue;
+                int o = 216 + 28 * h;
+                HandAimPos[h] = VrMath.XrToUnity(F32(d, o), F32(d, o + 4), F32(d, o + 8));
+                HandAimRot[h] = VrMath.XrToUnity(F32(d, o + 12), F32(d, o + 16), F32(d, o + 20), F32(d, o + 24));
+            }
             // The controller models follow the fixed answer, which grew twice (walk, orbit).
             int models = SizeWithHands;
             if (d.Length >= SizeWithWalk && U32(d, SizeWithHands) != ModelMagic) models = SizeWithWalk;
             if (models == SizeWithWalk && d.Length >= SizeWithOrbit && U32(d, SizeWithWalk) != ModelMagic) models = SizeWithOrbit;
             if (models == SizeWithOrbit && d.Length >= SizeWithKnob && U32(d, SizeWithOrbit) != ModelMagic) models = SizeWithKnob;
+            if (models == SizeWithKnob && d.Length >= SizeWithAims && U32(d, SizeWithKnob) != ModelMagic) models = SizeWithAims;
             ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
