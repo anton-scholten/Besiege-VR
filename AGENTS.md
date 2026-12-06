@@ -545,6 +545,20 @@ first in `PATH`, or the browser opens on the desktop.
 upright about its own pivot for the frame's draw and put back with its lift (`VrFanUi.UndoLifts`):
 set-on-ground's and reset rotation's labels read at a slant.
 
+**A block's card is upright, cropped to itself, and clear of its model.** The block bar's card
+(`_PERSISTENT/BLOCKS/Tooltips (runtime)`) is placed by `VrFanUi.PlaceBlockTips` with its arrow on
+the hovered block's top edge, upright: turned with the block on the arc, its rectangle (the
+projected bounds) was half again the card. It is placed once a frame and every later render that
+frame (the raised tip's own, at end of frame) reuses that place: placed afresh there it was drawn
+up and left of its measured rectangle, and the tile cut its name off. A tip's tile is what it draws
+to the pixel (`Settle`); other raised parts keep 64-pixel steps that never shrink for a second,
+which gave a short name the long one's tile. Tips are the last panes (`VrRig.TipsLast`): the plugin
+submits layers in pane order, and the hovered button and the model (lift 4, 2 buttons square about
+the button, where it stays) covered the arrow's tip and the card's bottom line. Tips also stand
+2 cm off their menu, in front of the hovered button (0.75 cm) and popups (1.5 cm), behind the
+model (3 cm): on the G2 the hovered icon still hid the arrow's tip at the same depth. `BESIEGEVR_TRACE_HOVER=blocks` logs the bar's block buttons and
+each raised part's content and tile.
+
 **Tips Besiege puts off the screen are moved onto it for their own render.** The level editor's
 window is at the left edge and its tips open leftwards: "RESET ROTATION" started 120 px off
 screen. `Raised.Shift` moves the tip through the orthographic HUD camera for the raised render and

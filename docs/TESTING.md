@@ -43,6 +43,10 @@ it aside (`XMoveWindow`) before clicking the game through XTest. `BESIEGEVR_CLIC
 after the islands load (Ipsilon's first is `Cottage`). For the progress arc: Cottage, load the
 machine `1st_level_test` and start it, which wins the level.
 `BESIEGEVR_TRACE_HOVER=buttons` adds where each tool button's collider is, in the game's pixels.
+`BESIEGEVR_TRACE_HOVER=blocks` adds the block bar's buttons the same way and every raised part's
+content and tile; hover one (times 1.5 in a 4K window) and the block's card rises. Monado's
+window and the game window are captured whole with `spectacle -b -n -f -o <file>` (ImageMagick's
+`import` of the root and `xwd` of the game's GL window failed under XWayland).
 The window shows the menus packed, not where the game has them, so click those (times the
 window's size over the game's, 1.5 for a 2560 × 1440 game in a 4K window), not what the window
 shows. A tool button, then a block, then `BESIEGEVR_AIM_AT` on that block logs Unity's mouse

@@ -75,6 +75,28 @@ namespace BesiegeVR
                 }
                 VrLog.Info(sb.ToString());
             }
+            // BESIEGEVR_TRACE_HOVER=blocks: where each block button of the bar is, and every raised
+            // part: what it draws (Content) and the tile it gets (Rect), in the game's pixels.
+            if (traceHover.Contains("blocks"))
+            {
+                GameObject bottom = GameObject.Find("HUD/BottomBar");
+                if (bottom == null) return;
+                System.Text.StringBuilder sb = new System.Text.StringBuilder("block buttons:");
+                foreach (BlockButtonControl bb in bottom.GetComponentsInChildren<BlockButtonControl>())
+                {
+                    Collider c = bb.GetComponent<Collider>();
+                    if (c == null || !c.enabled) continue;
+                    Camera cam = VrPanes.CameraFor(c.gameObject.layer);
+                    if (cam == null) continue;
+                    Vector3 p = cam.WorldToScreenPoint(c.bounds.center);
+                    sb.Append(" " + VrName.Of(bb) + "@" + Mathf.RoundToInt(p.x) + "," + Mathf.RoundToInt(Screen.height - p.y));
+                }
+                VrLog.Info(sb.ToString());
+                sb = new System.Text.StringBuilder("raised:");
+                foreach (VrFanUi.Raised r in fanUi.RaisedParts)
+                    sb.Append(" " + r.Name + " content " + r.Content + " tile " + r.Rect);
+                VrLog.Info(sb.ToString());
+            }
         }
 
         string testKnob;   // BESIEGEVR_TEST_KNOB: degrees a second the time knob turns, held, for a test
@@ -683,6 +705,7 @@ namespace BesiegeVR
                 VrProf.Mark("raisedpanes");
                 if (!screenMode && VrSettings.Preview3D) preview.Update(fanUi.RaisedParts, panes);
                 VrProf.Mark("preview");
+                TipsLast();
                 LogPaneChange();
                 if (screenMode) layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
@@ -1269,6 +1292,23 @@ namespace BesiegeVR
         readonly HashSet<string> raisedDrawn = new HashSet<string>();
         readonly HashSet<Renderer> raisedKeep = new HashSet<Renderer>();
         readonly List<Renderer> raisedHidden = new List<Renderer>();
+
+        readonly List<VrPane> tipPanes = new List<VrPane>();
+
+        // Tips (lift 3) go after every other pane: the plugin submits layers in pane order, and the
+        // hovered button and the block's 3D model, listed after the block's card, covered the tip
+        // of its arrow (on the block's top edge) and the card's bottom line.
+        void TipsLast()
+        {
+            tipPanes.Clear();
+            for (int i = panes.Count - 1; i >= 0; i--)
+                if (panes[i].Lift == 3)
+                {
+                    tipPanes.Insert(0, panes[i]);
+                    panes.RemoveAt(i);
+                }
+            panes.AddRange(tipPanes);
+        }
 
         // Last frame's raised parts, as panes of their own, after the menu they rise from: the
         // plugin draws each a little in front of it (docs/PROTOCOL.md, `n`).
