@@ -1,7 +1,7 @@
 # Next tasks (December 2026)
 
 Tasks from the G2 tests of commit `6dd39ca`. Done and merged (December 2026): 2 (other hand's ray), 3
-(block cards), 4 (settings fold-out, bars apart), 6 (horizon haze). Open: 1, 5, 7, 8, 9, 11.
+(block cards), 4 (settings fold-out, bars apart), 5 and 10 (win screen), 6 (horizon haze). Open: 1, 7, 8, 9, 11.
 Each section is a brief one session can start from alone. Delete this file once all six are done.
 
 ## Rules every task shares
