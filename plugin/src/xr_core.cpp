@@ -1642,6 +1642,39 @@ struct XrHelper::Impl {
         }
     }
 
+    // The settings fold-out stands over the level editor's window or whatever else it overlaps
+    // (as seen from the head), never behind it: layers are drawn in order with no depth, and the
+    // ray takes the nearest, so a menu nearer the head hid it (or, at equal depth, drew over it).
+    // Returns the distance from the head it is to stand at, or 0 when it need not move.
+    static constexpr float kStepIn = 0.03f;
+    mutable bool settingsStepLogged = false;
+    float settingsDistance(const std::string& name, const PaneState& own, float ownW, float ownH, float mpp) const {
+        if (name != "Settings" || !headValid || own.view || own.hand >= 0) return 0;
+        V3 h = of(head.position);
+        V3 c = sub(of(localPose(own).position), h);
+        float d = length(c);
+        if (d < 0.05f) return 0;
+        float yaw = std::atan2(c.x, -c.z), pitch = std::asin(clampf(c.y / d, -1.0f, 1.0f));
+        float hw = std::atan2(ownW / 2, d), hh = std::atan2(ownH / 2, d);
+        float want = d;
+        for (const Pane& p : shownPanes) {
+            if (p.name == name || p.lift > 0) continue;
+            auto st = states.find(p.name);
+            auto l = live.find(p.name);
+            if (st == states.end() || l == live.end() || !l->second.ready || st->second.view || st->second.hand >= 0) continue;
+            if (frameCount - l->second.lastSeen > kStackSeenFrames) continue;
+            V3 o = sub(of(localPose(st->second).position), h);
+            float od = length(o);
+            if (od < 0.05f) continue;
+            float w = l->second.rect.w * mpp * sizeFactor(p.name, st->second, l->second.rect.w);
+            float ht = l->second.rect.h * mpp * sizeFactor(p.name, st->second, l->second.rect.w);
+            float oyaw = std::atan2(o.x, -o.z), opitch = std::asin(clampf(o.y / od, -1.0f, 1.0f));
+            if (std::fabs(oyaw - yaw) < hw + std::atan2(w / 2, od) && std::fabs(opitch - pitch) < hh + std::atan2(ht / 2, od))
+                want = std::min(want, od - kStepIn);
+        }
+        return want < d ? std::max(want, 0.2f) : 0;
+    }
+
     // The menus on show this frame, placed, for controllers and layers.
     std::vector<PaneTarget> targets() const {
         std::vector<PaneTarget> out;
@@ -1705,6 +1738,18 @@ struct XrHelper::Impl {
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
+            {
+                float nd = settingsDistance(p.name, s->second, t.width, t.height, mpp);
+                if (nd > 0 && !t.back) {
+                    if (!settingsStepLogged) {
+                        settingsStepLogged = true;
+                        fprintf(stderr, "[vr] Settings fold-out stepped in front of an overlapping menu: %.2f m from the head\n", nd);
+                    }
+                    V3 h = of(head.position);
+                    V3 c = sub(of(t.pose.position), h);
+                    t.pose.position = xr(add(h, mul(c, nd / length(c))));
+                }
+            }
             if (winScreen(p.name) && t.width > 0 && t.height > 0) {
                 const float k = std::min(kWinWidth / t.width, kWinHeight / t.height);
                 t.width *= k;
@@ -1917,8 +1962,17 @@ struct XrHelper::Impl {
             // Only the modal window and its raised parts while one is open: the other menus
             // cannot be used then, and showed through it.
             for (int stage = modalUp ? 1 : 0; stage < (modalUp ? 2 : 1); stage++) {
+            // The settings fold-out is drawn after the other menus, over whatever it overlaps. Every
+            // other menu keeps the game's order: sorting them by distance from the head disagreed
+            // with the ray (nearest along the ray) for the bars docked to a hand.
+            std::vector<size_t> drawOrder;
+            for (size_t i = 0; i < panes.size(); i++)
+                if (panes[i].name != "Settings") drawOrder.push_back(i);
+            for (size_t i = 0; i < panes.size(); i++)
+                if (panes[i].name == "Settings") drawOrder.push_back(i);
             for (int pass = 0; pass < 2; pass++) {
-                for (const PaneTarget& t : panes) {
+                for (size_t oi = 0; oi < drawOrder.size(); oi++) {
+                    const PaneTarget& t = panes[drawOrder[oi]];
                     if (t.handle) continue;
                     if (modalUp && t.modal != (stage == 1)) continue;
                     if (t.raised) {  // over its parent, after both passes
@@ -1970,7 +2024,7 @@ struct XrHelper::Impl {
                     // View-pinned menus are submitted in VIEW space, so the runtime keeps
                     // them locked to the head without a frame of lag.
                     q.space = s.view ? view : local;
-                    q.pose = s.view ? viewPose(s) : t.back ? t.pose : localPose(s);
+                    q.pose = s.view ? viewPose(s) : (t.back || t.name == "Settings") ? t.pose : localPose(s);
                     q.size = {t.width, t.height};
                     if (t.seeThrough) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     if (pane.framed) {

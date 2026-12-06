@@ -157,6 +157,7 @@ namespace BesiegeVR
                 NoteFanRect(name, rows, arcs);
                 VrProf.Mark("fa.rect");
             }
+            if (Time.frameCount % 15 == 0) SeparateBars();
             TooltipsInFront();
             VrProf.Mark("fa.tips");
             foreach (Drawn d in drawn)
@@ -179,6 +180,18 @@ namespace BesiegeVR
                     foreach (string raw in VrSettings.FanMenus.Split(','))
                     {
                         Transform menu = hud.transform.Find(raw.Trim());
+                        if (menu != null) NoteColliders(menu, true);
+                    }
+            }
+            if (hoverBar.Length > 0)
+            {
+                GameObject hud = GameObject.Find("HUD");
+                if (hud != null)
+                    foreach (string raw in VrSettings.FanMenus.Split(','))
+                    {
+                        string other = raw.Trim();
+                        if (other == hoverBar) continue;
+                        Transform menu = hud.transform.Find(other);
                         if (menu != null) NoteColliders(menu, true);
                     }
             }
@@ -474,6 +487,34 @@ namespace BesiegeVR
         /// Each button is turned so its up points away from the centre. Buttons are spaced by their
         /// backings at the arc's inner edge, where turned neighbours come closest.
         /// </summary>
+        // The top bar is lifted this far (pixels, only ever more) so that no button of it shares a
+        // screen pixel with one of the block bar: both are fans from opposite edges and in a
+        // 1440-pixel window they crossed on the flanks, where the one pixel the pointer maps to
+        // belongs to two buttons (the cog took the Boulder's click, the block bar was hovered on the
+        // top bar's lower part). The drop-downs' room above (Top) is what is spent.
+        float topUp;
+        const float MaxTopUp = 240f;
+        const float BarMargin = 12f;
+
+        void SeparateBars()
+        {
+            if (topUp >= MaxTopUp) return;
+            float need = 0f;
+            Rect a, b;
+            foreach (Moved t in moved)
+            {
+                if (t.T == null || !t.T.gameObject.activeInHierarchy || MenuName(t.T) != "TopBar" || !Measure(t.T, out a)) continue;
+                a = Rect.MinMaxRect(a.xMin - BarMargin, a.yMin - BarMargin, a.xMax + BarMargin, a.yMax + BarMargin);
+                foreach (Moved u in moved)
+                {
+                    if (u.T == null || !u.T.gameObject.activeInHierarchy || MenuName(u.T) != "BottomBar" || !Measure(u.T, out b)) continue;
+                    if (!a.Overlaps(b) || a.center.y > b.center.y) continue;
+                    need = Mathf.Max(need, a.yMax - b.yMin);
+                }
+            }
+            if (need > 1f) topUp = Mathf.Min(MaxTopUp, topUp + need);
+        }
+
         void Fan(List<List<Moved>> rows, bool fromTop, float radius, int perArc)
         {
             // One backing size for the whole top bar (the time slider keeps its width); for the
@@ -507,7 +548,7 @@ namespace BesiegeVR
             float cy;
             if (fromTop)
             {
-                cy = Top + tallest * 0.5f + radius;
+                cy = Top - topUp + tallest * 0.5f + radius;
                 topCentre = new Vector2(cx, cy);
                 topRadius = radius;
                 topStep = step;
@@ -2219,6 +2260,7 @@ namespace BesiegeVR
         public void FindRaised()
         {
             tipSeen.Clear();
+            hoverBar = "";
             RaisedParts.Clear();
             raisedCount.Clear();
             if (!VrSettings.FanUi) return;
@@ -2306,6 +2348,11 @@ namespace BesiegeVR
             Settle();
         }
 
+        // The fanned bar whose button the mouse is on this frame ("" when none). The bars overlap
+        // on screen (the top bar's cog over the block bar's boulder): Unity picks the collider
+        // nearer its camera, which was the other bar's, so a click on the raised cog pressed a block.
+        string hoverBar = "";
+
         void FindHover(Vector2 mouse)
         {
             Moved hover = null;
@@ -2324,6 +2371,7 @@ namespace BesiegeVR
             if (hover == null) return;
             string hm = MenuName(hover.T);
             if (hm.Length == 0) return;
+            hoverBar = hm;
             RaiseHover(hover.T, hm);
         }
 
