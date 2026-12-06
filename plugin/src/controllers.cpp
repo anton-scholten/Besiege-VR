@@ -14,6 +14,7 @@ namespace {
 
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
+constexpr int kNudgeFrames = 12;  // display frames the world pointer is held a pixel off: a few game frames
 constexpr float kRayLength = 30.0f;                   // metres of ray when it meets no menu: into the world, to aim
 constexpr float kStickAt = 0.6f;
 constexpr float kStickDead = 0.2f;  // below this a thumbstick is at rest
@@ -98,6 +99,12 @@ struct Controllers::Impl {
     XrQuaternionf knobLast{0, 0, 0, 1};
     int pointingHand = -1;
     int lastX = -1, lastY = -1;
+    // Frames left to hold the world pointer one pixel off its pixel. uGUI's input module looks at
+    // the pointer again only when the mouse moves, and Unity raises no motion for a move to where
+    // the pointer already is: after a scene load the pointer pixel was where it had been on the
+    // title, and the module kept the old scene's "over a uGUI object", for which Besiege refuses
+    // every level's hover (UIMask.InsideMask) until the ray crossed a menu and came back.
+    int nudge = 0;
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
     HeldKeys arrangeKeys;       // stick click: Alt+A, the mod's arrange toggle
     HeldKeys deleteKeys{{"Delete"}, false};  // right grip pointing into the world: Besiege's delete
@@ -202,6 +209,7 @@ struct Controllers::Impl {
         deleteKeys.set(input, false);
         setButton(middleDown, 2, false);
         pointingHand = -1;
+        nudge = kNudgeFrames;
     }
 
     bool barHeld(int h) const { return !grab[h].name.empty() && grab[h].name[0] == '#'; }
@@ -611,6 +619,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             m.setButton(m.squeezeDown[h], 3, false);
         }
         m.pointingHand = driving;
+        m.nudge = kNudgeFrames;
     }
 
     bool deleting = false;
@@ -630,7 +639,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         x = pointerX;
         y = pointerY;
         out.worldHand = world;
+        if (m.nudge > 1) x += 1;   // off by a pixel for a few frames, then back (see nudge)
     }
+    if (m.nudge > 0 && driving >= 0) m.nudge--;
     if (driving >= 0) {
         if (m.input && (x != m.lastX || y != m.lastY)) {
             m.input->moveTo(window, x, y);

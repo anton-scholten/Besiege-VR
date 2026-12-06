@@ -215,7 +215,9 @@ that hand's ray no longer. It ran 30 m on through planets and blocks. The other 
 menu, ends on what it meets as well: the plugin sends each such hand's aim (offsets 216 and 244)
 and the mod answers with both distances (`ra=`). The title's own hit boxes (the expansions, the
 black hole) end a ray although they are triggers: the water world is drawn metres off its collider,
-and the ray went through it.
+and the ray went through it. On a world's islands the sea ends both rays too (`VrTitleFx.SeaHit`, a
+plane at the game sea's top out to `SeaReach`): neither `Floor` nor the copy has a collider to the
+horizon, and rays ran on under the water.
 
 **The hovered block's outline is drawn from each eye** (`VrOutline`). Besiege outlines the block
 or level object under the mouse with cakeslice's `OutlineEffect`: in LateUpdate a child camera of
@@ -654,14 +656,24 @@ so while the world pointer holds the title camera its far plane reaches the eye'
 the world pointer from the head at an object and logs what the ray and Unity's own mouse events
 (`SendMouseEvents.m_LastHit`) hit; park the mouse on the pointer pixel it logs. The left stick
 walks over the islands as in a level (`walked`, added to the title anchor and every held camera's).
+Besiege lights a level on hover only while uGUI holds no pointer (`HighlightOnMouseOver` →
+`UIMask.InsideMask` → `EventSystem.IsPointerOverGameObject`), and uGUI looks again only when the
+mouse moves. The pointer pixel is the same on the title and the islands, and the plugin moved the
+mouse only to a new pixel: no level lit or took a click until the ray crossed the back arrow and came
+back. After any stretch without input (a load) and whenever a hand starts driving, the plugin holds
+the world pointer a pixel off for 12 display frames (`nudge` in `controllers.cpp`). `IslandPickCheck`
+logs, once a scene, a ray on a level that Unity's mouse events miss or uGUI holds.
 On the title the expansions (`Mover/MAIN/DLCS/SPACE DLC`, `WATER DLC`: spheres at their origin,
 the water world drawn metres off it) get a box round what they draw, and the multiverse's black
 hole a cube on the hole as large as the sandboxes' statue's collider (`TitleHitBoxes`). The
-expansions stand where the statue stands, mirrored to the left of the planet (`PlaceExpansions`),
-each a little off the column (`Placed.Scatter`, fixed), the whole group circling the planet 2° a
-second and turned with it when the player spins it: the planet is the non-kinematic
-`PlanetRotateMouse` under MAIN, found by that type (`MAIN/Planet collider` by name was null, and
-nothing turned). The title's eye moves sideways onto the world in view (`VrTitleFx.FocusPoint`: the
+planet stays where it is and only turns; the sandboxes' statue, the black hole (its statue
+following), the Broken Beyond and the Splintered Sea circle it (`PlaceExpansions`), each on an orbit
+of its own in one plane, the view's leaned back 20°, starting at the angle Besiege's flat title has
+it at, radii pushed apart by the worlds' drawn sizes so no two cross (`SetUpOrbits` logs them), 4° a
+second innermost and slower outwards (Kepler). The planet is the non-kinematic `PlanetRotateMouse`
+under MAIN, found by that type (`MAIN/Planet collider` by name was null). The title's depth
+(`UpdateTitleDepth`) is measured on the planet's collider alone: the nearest hit of every collider
+brought the planet nearer and sent it back as worlds and their hit boxes crossed in front. The title's eye moves sideways onto the world in view (`VrTitleFx.FocusPoint`: the
 nearest swung-in expansion or sandbox world, else the planet; `VrRig.titleShift`, eased), so it
 stands straight ahead under the logo. The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the

@@ -1,7 +1,7 @@
 # Next tasks (December 2026)
 
 Tasks from the G2 tests of commit `6dd39ca`. Done and merged (December 2026): 2 (other hand's ray), 3
-(block cards), 4 (settings fold-out, bars apart), 5 and 10 (win screen), 6 (horizon haze). Open: 1, 7, 8, 9, 11.
+(block cards), 4 (settings fold-out, bars apart), 5 and 10 (win screen), 6 (horizon haze). Done, waiting on a G2 test: 7, 8, 9. Open: 1, 11.
 Each section is a brief one session can start from alone. Delete this file once all six are done.
 
 ## Rules every task shares
@@ -57,6 +57,56 @@ Tasks 6, 2 and 4 are small and well bounded. Task 1 needs the strongest model an
 11. **Achievements from a level's Home menu.** While the list is open, the win screen and the
     tools and block bars show behind it. Only the list (modal) should be drawn
     (`VrAtlas.ModalPane`, the plugin's `modalWindow`, `Canvas_Achievement_UI_List`).
+
+### Shelved after `6dd39ca`, not yet redone
+
+The rolled-back work is in `git stash` ("stutter work after 6dd39ca") and
+`~/Downloads/Github_codes/besiegevr-after-6dd39ca.patch`. Only the other hand's ray (task 2) and the
+title hit boxes ending rays have come back. Still to bring back, one at a time, each tested on the G2
+for the ray jump and the block pop-ups as well as stutter:
+
+- [ ] **Swapchain back-off** (plugin only, start here). On `XR_ERROR_LIMIT_REACHED` a refused menu
+  waits 90 frames (`kRetryFrames`) before asking again. At the limit, menus unseen for 30 frames are
+  freed (groups kept). The first five failures and every hundredth are logged with the live count.
+- [ ] **Paced from the plugin, spinning.** After handing a frame over the game waits for the next
+  display frame's pose (`VrNative.WaitPose`, `bvr_wait_pose`, `Link::waitForPose`). The wait spins
+  with `sched_yield`, so the core never sleeps into C8-C10 and the next frame doesn't run cold.
+  `vr framerate` gets the modes auto, full, half, `cap` (Unity's sleeping cap) and off
+  (`VrPace`, `VrOptionsTab` "HEADSET, LESS CPU").
+- [ ] **Eyes and window handed over at end of frame** (`VrRig.HandOver`). The window is painted in
+  the compositor's `OnPostRender` into `windowTexture` with that frame's atlas, then handed over with
+  the eyes, cutting pose age from 2 display frames to 1. Painted at end of frame instead, it used the
+  next frame's atlas against this frame's crops, and the block pop-ups came out cropped wrong.
+- [ ] **Camera children held unturned in the eye renders** (`camHeld`). The level editor's
+  `Main Camera/EnvRoot` (fire columns, atmosphere, their lights) and the islands' lights turned with
+  the head, and the fog spheres (`FOG SPHERE`, `Fog Volume Dark`) are centred on the camera. Children
+  holding a camera (the handles', the outline's) are still posed with the eye. Suspected in the
+  planets' jump; the recentre-bit bug later turned out to be one cause of that.
+- [ ] **Interface drawn only when it can have changed** (`VrRig.UiNeeded`, `UiSignature`, `UiRefresh`).
+  In a level with the bars still: 2 drawings a second instead of 30 (4.4 ms each).
+  `BESIEGEVR_UI_CHECK` and `BESIEGEVR_UI_ALWAYS` are for testing it.
+- [ ] **Per-menu redraw skip** (`ApartUnchanged`). A menu drawn apart keeps its last picture unless
+  the mouse is or was on it, a part of it is or was raised, its panes moved, or something global
+  changed: 4 ms to 1.1 ms a drawing. Broke the block pop-ups once; bring it back alone.
+- [ ] **Whole-screen measure stops early** (`MeshRect`'s `wholeAt`). The invisible win screen cost
+  0.8 ms a frame measured whole in every level. Check it against the new win panel's measuring.
+- [ ] **Fanned bars set only what changed** (`VrFanUi`): the same mesh, material and place set again
+  every frame for every button cost 0.3 ms.
+- [ ] **Model preview layers after the rays and cursor**, so the block's model hides a ray that ends
+  on the menu behind it. Keep the 2-button quad with the model 1.4 wide; the 3.5-button quad made
+  the block bar's pop-up far too large.
+- [ ] **Achievements from a level's Home menu** (task 11): the uGUI windows' own render hides the
+  unpacked menus and the HUD's other children too.
+- [ ] **Space world's sun haze hidden** (`SPACE DLC/Sun/Quad`, `Quad (1)`): billboard quads with
+  `LookAtCamera`, which stood as a card behind its sun.
+- [x] (redone with task 7: the depth is measured on the planet alone) **The title's eye distance ignores the title's own hit boxes** (`UpdateTitleDepth`). They
+  circle the planet with the expansions, and the planets jumped nearer and further as they crossed.
+- [x] (redone with task 8, uGUI's state added) **`IslandPickCheck`**: on the islands, a ray that meets a level while Unity's mouse events hit
+  nothing for 3 s logs the cameras, masks and uGUI under the pointer, once a scene (a diagnostic for
+  task 8).
+- [ ] **Profiling**: `BESIEGEVR_PROFILE=alloc` for the kilobytes per section, kept apart from plain
+  profiling (heap reads at every mark were suspected in a level-load crash, 1 in 5). Also the
+  `docs/STUTTER.md` write-up of the sleeping-cores cause and its measurements.
 
 ---
 

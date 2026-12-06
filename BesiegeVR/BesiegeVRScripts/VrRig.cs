@@ -780,10 +780,98 @@ namespace BesiegeVR
                 float reach = Mathf.Max(c.farClipPlane, titleCamera == c ? TitleFar : 0f);
                 Vector3 from = camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]);
                 Vector3 along = camAnchorRot[i] * aimTurn * Vector3.forward;
-                float metres = RayHit(from, along, reach, c.cullingMask & ~(1 << 2)) / camScale[i];
+                float units = RayHit(from, along, reach, c.cullingMask & ~(1 << 2));
+                // On a world's islands the sea ends a ray too (it has no collider to the horizon).
+                float sea = VrTitleFx.SeaHit(from, along);
+                if (sea > 0f && (units <= 0f || sea < units)) units = sea;
+                float metres = units / camScale[i];
                 if (metres > 0f && (best <= 0f || metres < best)) best = metres;
             }
             return best;
+        }
+
+        /// <summary>What Unity's own mouse events hit last (SendMouseEvents.m_LastHit, private): "object@camera" each.</summary>
+        static string MouseEventHits()
+        {
+            bool any;
+            return MouseEventHits(out any);
+        }
+
+        static string MouseEventHits(out bool anyTarget)
+        {
+            anyTarget = false;
+            System.Type sme = typeof(Camera).Assembly.GetType("UnityEngine.SendMouseEvents");
+            System.Reflection.FieldInfo lastField = sme != null ? sme.GetField("m_LastHit", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) : null;
+            System.Array last = lastField != null ? lastField.GetValue(null) as System.Array : null;
+            if (last == null) return "?";
+            string unity = "";
+            foreach (object info in last)
+            {
+                System.Reflection.FieldInfo tf = info.GetType().GetField("target");
+                System.Reflection.FieldInfo cf = info.GetType().GetField("camera");
+                GameObject go = tf.GetValue(info) as GameObject;
+                Camera cam = cf.GetValue(info) as Camera;
+                if (go != null) anyTarget = true;
+                unity += " " + (go != null ? go.name : "-") + "@" + (cam != null ? cam.name : "-");
+            }
+            return unity;
+        }
+
+        // On a world's islands: when the controller's ray meets a level and Unity's mouse events
+        // have hit nothing, or uGUI holds the pointer (Besiege then refuses a level's hover:
+        // UIMask.InsideMask), for three checks a second apart, what stands in the way is logged once
+        // a scene.
+        float nextIslandCheck;
+        int islandMisses, islandCheckScene = -1;
+        bool islandLogged;
+
+        void IslandPickCheck()
+        {
+            if (titleCamera == null || !Leveled(titleCamera.transform) || Time.unscaledTime < nextIslandCheck) return;
+            nextIslandCheck = Time.unscaledTime + 1f;
+            if (Application.loadedLevel != islandCheckScene)
+            {
+                islandCheckScene = Application.loadedLevel;
+                islandMisses = 0;
+                islandLogged = false;
+            }
+            if (islandLogged) return;
+            int i = stack.IndexOf(titleCamera);
+            if (i < 0 || i >= aimOrigins.Count) return;
+            RaycastHit hit;
+            bool onLevel = Physics.Raycast(aimOrigins[i], aimRotations[i] * Vector3.forward, out hit, Mathf.Max(titleCamera.farClipPlane, TitleFar),
+                                           titleCamera.cullingMask, QueryTriggerInteraction.Collide)
+                           && hit.collider.GetComponentInParent<LoadALevel>() != null;
+            bool unityHit;
+            string unity = MouseEventHits(out unityHit);
+            UnityEngine.EventSystems.EventSystem es = UnityEngine.EventSystems.EventSystem.current;
+            bool overUi = es != null && es.IsPointerOverGameObject();
+            if (!onLevel || (unityHit && !overUi))
+            {
+                islandMisses = 0;
+                return;
+            }
+            if (++islandMisses < 3) return;
+            islandLogged = true;
+            string cams = "";
+            foreach (Camera c in Camera.allCameras)
+                cams += " " + c.name + "(depth " + c.depth + ", events " + c.eventMask + ", cull " + c.cullingMask
+                        + (c.targetTexture != null ? ", to texture" : "") + ", rect " + c.pixelRect + ", far " + c.farClipPlane.ToString("F0") + ")";
+            string ui = "none";
+            if (es != null)
+            {
+                ui = es.name + (overUi ? " over a uGUI object" : " over nothing");
+                UnityEngine.EventSystems.PointerEventData data = new UnityEngine.EventSystems.PointerEventData(es);
+                data.position = Input.mousePosition;
+                List<UnityEngine.EventSystems.RaycastResult> results = new List<UnityEngine.EventSystems.RaycastResult>();
+                es.RaycastAll(data, results);
+                for (int k = 0; k < results.Count && k < 4; k++)
+                    if (results[k].gameObject != null) ui += " | now under it: " + VrCommands.PathOf(results[k].gameObject.transform);
+            }
+            Rect pr = layout.Pointer;
+            VrLog.Info("islands: the ray meets " + hit.collider.GetComponentInParent<LoadALevel>().name + " (" + hit.collider.name
+                       + ") but Unity's mouse events hit" + unity + "; mouse " + V(Input.mousePosition) + ", pointer pixel " + pr
+                       + ", queriesHitTriggers " + Physics.queriesHitTriggers + ", uGUI " + ui + ", cameras:" + cams);
         }
 
         /// <summary>
@@ -1194,6 +1282,7 @@ namespace BesiegeVR
                     aimRotations.Add(camAnchorRot[i] * aimTurn);
                 }
                 worldHit = WorldHit(aimLocal, aimTurn);
+                IslandPickCheck();
                 pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
                 if (aimAt != null && Time.unscaledTime >= nextAimLog)
                 {
@@ -1207,24 +1296,16 @@ namespace BesiegeVR
                         hits += " " + c.name + ": " + (Physics.Raycast(c.ScreenPointToRay(pixel), out hit, 1000f, c.cullingMask)
                             ? hit.collider.name + " (" + (hit.rigidbody != null ? hit.rigidbody.name : "-") + ") at " + hit.distance.ToString("F1") : "nothing");
                     }
-                    // What Unity's own mouse events hit last (SendMouseEvents.m_LastHit, private).
-                    string unity = "?";
-                    System.Type sme = typeof(Camera).Assembly.GetType("UnityEngine.SendMouseEvents");
-                    System.Reflection.FieldInfo lastField = sme != null ? sme.GetField("m_LastHit", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) : null;
-                    System.Array last = lastField != null ? lastField.GetValue(null) as System.Array : null;
-                    if (last != null)
-                    {
-                        unity = "";
-                        foreach (object info in last)
-                        {
-                            System.Reflection.FieldInfo tf = info.GetType().GetField("target");
-                            System.Reflection.FieldInfo cf = info.GetType().GetField("camera");
-                            GameObject go = tf.GetValue(info) as GameObject;
-                            Camera cam = cf.GetValue(info) as Camera;
-                            unity += " " + (go != null ? go.name : "-") + "@" + (cam != null ? cam.name : "-");
-                        }
-                    }
+                    string unity = MouseEventHits();
                     VrLog.Info("aim test: at " + AimTest() + ", ray ends at " + worldHit.ToString("F2") + " m, pointer pixel " + V(pixel) + ", mouse " + V(Input.mousePosition) + ", hits" + hits + "; mouse events hit" + unity);
+                    string cams = "";
+                    foreach (Camera c in Camera.allCameras)
+                        cams += " " + c.name + "(depth " + c.depth + ", events " + c.eventMask + ", cull " + c.cullingMask + ", clear " + c.clearFlags
+                                + (c.targetTexture != null ? ", to texture" : "") + ", rect " + c.pixelRect + (c.pixelRect.Contains(Input.mousePosition) ? " HAS MOUSE" : "")
+                                + ", far " + c.farClipPlane.ToString("F0") + ")";
+                    System.Type smt = typeof(Camera).Assembly.GetType("UnityEngine.SendMouseEvents");
+                    System.Reflection.FieldInfo used = smt != null ? smt.GetField("s_MouseUsed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) : null;
+                    VrLog.Info("aim test: mouseUsed " + (used != null ? used.GetValue(null) : "?") + ", cameras:" + cams);
                 }
             }
 
@@ -2162,13 +2243,19 @@ namespace BesiegeVR
             int mask = pointer.Holds(c) ? pointer.OriginalMask(c) : c.cullingMask;
             float best = float.MaxValue;
             RaycastHit hit;
-            for (int gy = -1; gy <= 1; gy++)
-                for (int gx = -1; gx <= 1; gx++)
-                {
-                    Vector3 origin = t.position + t.right * (gx * 0.5f * size * aspect) + t.up * (gy * 0.5f * size);
-                    if (Physics.Raycast(origin, t.forward, out hit, c.farClipPlane, mask) && hit.distance < best)
-                        best = hit.distance;
-                }
+            // On the title the planet alone: the other worlds circle it, and the nearest of all
+            // hits brought the planet nearer and sent it back as they crossed in front of it.
+            // Out of view (Besiege moved on to the expansions' worlds), whatever the rays meet.
+            Collider planet = Leveled(t) ? null : titleFx.PlanetCollider();
+            for (int pass = planet != null ? 0 : 1; pass < 2 && best == float.MaxValue; pass++)
+                for (int gy = -1; gy <= 1; gy++)
+                    for (int gx = -1; gx <= 1; gx++)
+                    {
+                        Vector3 origin = t.position + t.right * (gx * 0.5f * size * aspect) + t.up * (gy * 0.5f * size);
+                        bool met = pass == 0 ? planet.Raycast(new Ray(origin, t.forward), out hit, c.farClipPlane)
+                                             : Physics.Raycast(origin, t.forward, out hit, c.farClipPlane, mask, QueryTriggerInteraction.Ignore);
+                        if (met && hit.distance < best) best = hit.distance;
+                    }
             if (best == float.MaxValue)
             {
                 if (titleDepth < 0f) titleDepth = size;   // nothing hit yet: about the view's half-height
