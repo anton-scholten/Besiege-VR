@@ -429,6 +429,23 @@ without the other menus.
 The offset is the mod's own, added to the anchor, so Besiege's camera is untouched; recentring and
 a new scene clear it. Besiege's WASD moved along the game camera's view, pitch included.
 
+**The settings fold-out stands over what it overlaps.** Quad layers have no depth: they are drawn
+in submission order, and the ray takes the nearest hit. The fold-out (`Settings`) and the level
+editor's window (`Snap_left`) are both placed straight ahead and moved by hand, so it could sit
+behind the window, or be drawn first and covered. The plugin draws it after the other menus
+(`drawOrder`; sorting all menus by distance disagreed with the ray for hand-docked bars) and `settingsDistance` moves `Settings`, per frame and never saved, 3 cm nearer the
+head than the nearest menu it overlaps as seen from the head (`kStepIn`). In the mod's packing it
+was always present (`Settings` in the `menus:` line) and the black-pixel probe did not hide it on
+Monado (576 samples, about 50-70 black), so the loss was placement.
+
+**The two fanned bars never share a game pixel.** They fan from opposite edges and in a 1440-pixel
+window crossed on the flanks; the pointer's pixel then belonged to two buttons (the cog took the
+Boulder's click, the block bar was hovered over the top bar's lower part), and hiding the other bar's
+colliders per frame did not tell which the ray was on. `VrFanUi.SeparateBars` (every 15 frames) lifts
+the top bar (`topUp`, only ever more, at most 240 of the 360 pixels `Top` keeps for its drop-downs)
+until no top-bar button's click area, 12 pixels wider, meets a block-bar button's. While the mouse
+is on a button of one bar the other's colliders are sent away as well (`hoverBar`).
+
 **Windows float in front, and beat the bars.** The pause menu (`RETURN_TO_MENU`), options,
 the mod list and the block mapper (`BlockMapper`, measured alone, with its HUD child as root)
 open straight ahead (`inFront()`). In the window the fanned bars lie under them and their
