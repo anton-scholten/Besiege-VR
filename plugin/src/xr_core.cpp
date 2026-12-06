@@ -1684,7 +1684,9 @@ struct XrHelper::Impl {
             auto l = live.find(p.name);
             if (p.lift > 0) {
                 // In front of its parent menu, by the same offset as on screen, a little off its
-                // surface towards the viewer: a hovered button 1.5 cm, a popup or tip 3 cm.
+                // surface towards the viewer: a hovered button 0.75 cm, a popup 1.5 cm, a tip 2 cm (in
+                // front of the hovered button and its icon, which hid the tip of a block card's
+                // arrow on the G2), the 3D model 3 cm.
                 if (l == live.end() || !l->second.ready || !l->second.swapchain.released) continue;
                 const PaneTarget* parent = nullptr;
                 for (const PaneTarget& o : out)
@@ -1705,7 +1707,7 @@ struct XrHelper::Impl {
                 // hovered item's 3D model, one eye's half each, drawn only, 3 cm out.
                 t.noHit = p.lift >= 3;
                 t.eyeOnly = p.eyeOnly;
-                t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 4 ? 0.03f : p.lift == 2 ? 0.015f : 0.0075f);
+                t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 4 ? 0.03f : p.lift == 3 ? 0.02f : p.lift == 2 ? 0.015f : 0.0075f);
                 t.width = r.w * k;
                 t.height = r.h * k;
                 t.rect = r;

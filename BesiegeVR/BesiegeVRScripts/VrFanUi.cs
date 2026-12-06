@@ -2019,6 +2019,10 @@ namespace BesiegeVR
         readonly List<Transform> blockTips = new List<Transform>();
         readonly List<Vector3> tipWasPos = new List<Vector3>();
         readonly List<Quaternion> tipWasRot = new List<Quaternion>();
+        readonly List<Transform> placedTips = new List<Transform>();
+        readonly List<Vector3> placedTipPos = new List<Vector3>();
+        readonly List<Quaternion> placedTipRot = new List<Quaternion>();
+        int placedTipsFrame = -1;
         bool skinMapped;
         Vector3 skinWasPos, skinNowPos;
         Quaternion skinWasRot, skinNowRot;
@@ -2028,9 +2032,9 @@ namespace BesiegeVR
         /// A block's tooltip (`_PERSISTENT/BLOCKS/Tooltips (runtime)`, not under the HUD) is placed
         /// by the game late in the frame, and on its first frame not yet by its block. So it is
         /// placed here at draw time, from the block under the mouse: its arrow's tip on the block's
-        /// top edge, turned with the block, brought in front of the blocks' 3D models. A skin's
-        /// tooltip (the game places it by the skin panel's own place) is carried along with the
-        /// panel as drawn.
+        /// top edge, upright, brought in front of the blocks' 3D models. A skin's tooltip (the game
+        /// places it by the skin panel's own place) is carried along with the panel as drawn. The
+        /// first render of a frame places it; later ones that frame reuse that place.
         /// </summary>
         void PlaceBlockTips(Camera camera)
         {
@@ -2047,6 +2051,17 @@ namespace BesiegeVR
                 if (tip == null) continue;
                 Renderer any = tip.GetComponentInChildren<Renderer>();
                 if (any == null || (camera.cullingMask & (1 << any.gameObject.layer)) == 0) continue;
+                // Placed once a frame; every later render that frame (the raised tip's own, at end
+                // of frame) puts it in the same place. Placed afresh there, from the bar as it then
+                // was, the card was drawn up and to the left of the rectangle measured for it, and
+                // the tile cut its name off.
+                int at = placedTips.IndexOf(tip);
+                if (placedTipsFrame == Time.frameCount && at >= 0)
+                {
+                    tip.position = placedTipPos[at];
+                    tip.rotation = placedTipRot[at];
+                    continue;
+                }
                 Rect tr;
                 if (!AnyRect(tip, out tr)) continue;
                 Transform arrowT = tip.Find("Arrow");
@@ -2068,12 +2083,22 @@ namespace BesiegeVR
                     Vector3 topScreen = camera.WorldToScreenPoint(topWorld);
                     Vector3 pivot = camera.ScreenToWorldPoint(new Vector3(topScreen.x, topScreen.y, depth));
                     Vector3 arrowWorld = camera.ScreenToWorldPoint(new Vector3(arrow.x, Screen.height - arrow.y, depth));
+                    // Upright, its arrow on the block's top edge: turned with the block on the arc,
+                    // the card's rectangle on screen was half again as large as the card, and its
+                    // name read at a slant.
                     tip.position += pivot - arrowWorld;
-                    Quaternion turn = Turn(block);
-                    tip.position = pivot + turn * (tip.position - pivot);
-                    tip.rotation = turn * tip.rotation;
                 }
                 tip.position -= camera.transform.forward * Lift;
+                if (placedTipsFrame != Time.frameCount)
+                {
+                    placedTipsFrame = Time.frameCount;
+                    placedTips.Clear();
+                    placedTipPos.Clear();
+                    placedTipRot.Clear();
+                }
+                placedTips.Add(tip);
+                placedTipPos.Add(tip.position);
+                placedTipRot.Add(tip.rotation);
             }
         }
 
@@ -2485,7 +2510,15 @@ namespace BesiegeVR
             foreach (Raised up in RaisedParts)
             {
                 up.Content = up.Rect;
-                if (up.Lift > 0)
+                if (up.Lift == 3)
+                {
+                    // A tip keeps exactly what it draws, to whole pixels. Rounded up to 64 and never
+                    // smaller for a second, a short block name after a long one stood in the long
+                    // one's tile, a wide empty margin round the card in the headset.
+                    up.Rect = Rect.MinMaxRect(Mathf.Floor(up.Rect.xMin), Mathf.Floor(up.Rect.yMin),
+                                              Mathf.Ceil(up.Rect.xMax), Mathf.Ceil(up.Rect.yMax));
+                }
+                else if (up.Lift > 0)
                 {
                     float w = Mathf.Ceil(up.Rect.width / 64f) * 64f, h = Mathf.Ceil(up.Rect.height / 64f) * 64f;
                     Raised was;
