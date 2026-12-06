@@ -480,7 +480,8 @@ nested in a sub-button (set-on-ground, reset rotation) are found too. A closed f
 hairline on the screen's edge, hidden every frame it is one. Details:
 [docs/DESIGN-BUTTONS.md](docs/DESIGN-BUTTONS.md).
 
-**The time scale and progress are arcs under the tools** (`VrTimeArcs`, placed by `VrFanUi.PlaceArcs`).
+**The time scale and progress are arcs under the tools** (`VrTimeArcs`, placed by `VrFanUi.PlaceArcs`;
+their ends are half discs: whole ones lay over the translucent band's end and drew a dark spot).
 Besiege's time slider tile and its `DestructionBar` are not drawn and their colliders are sent away;
 the arcs are meshes under `TopBar` on the buttons' layer (the bar's root is on another, whose camera
 was null), measured into `FanRects`, their place kept whether the level has progress or not. The
@@ -714,11 +715,51 @@ plugin (`roundCorners`, `roundedMenu`) and left out of the menu blur. Measured w
 particles and without zero-size renderers: its empty `r_title_3` is a point 2160 px above the
 screen, and clipped it stretched the rectangle to the top.
 
-**Besiege's win screen is held in front of the eyes, with confetti.** It is `HUD/ZONE COMPLETE`
-(`WinScreen`, up while `Visible`), drawn over the whole screen, so the whole-screen rule dropped it
-and a won level showed nothing in the headset. `VrPanes` reports it as `WinScreen` measured
-without its backdrop, and the plugin holds it 1.2 m ahead, 1.3 m wide, in VIEW space (`viewFixed`,
-like the time dial); its buttons take the ray. When it comes up `VrConfetti` rains 900 paper quads
+**Besiege's win screen is split: flags at the view's edges, the rest a compact panel; confetti.** It is
+`HUD/ZONE COMPLETE` (`WinScreen`, up while `Visible`), drawn over the whole screen, so the
+whole-screen rule dropped it and a won level showed nothing in the headset. `VrPanes` reports three
+panes: `WinFlagL` and `WinFlagR` (`FLAGS/LEFT`, `FLAGS/RIGHT`: the trumpets and flags, `AlignUI` at
+the screen's edges), each with its own root and keyed see-through like the title's logo (`SoftKey`),
+which the plugin holds in VIEW space 1.2 m out, up to 1 x 1.6 m, looked at only, turned in from the view's edge so that each one's outer end reaches 46 degrees (`kFlagEdge`, from its width)
+(`viewFixed`, `winFlag`); and `WinScreen`, everything else (the congratulation, results, "Main menu",
+"Next zone"), rooted at the win screen, a `fixedWindow` of at most 0.9 x 0.6 m with the level title's
+rounded translucent card (`roundedMenu`) that opens in the middle of the view (`placeFixed`) and then
+stays in space, its buttons taking the ray. The panel is measured and drawn without `FLAGS`
+(`measureSkip`; every render but the flag panes' own hides `WinFlagParts`, whether or not those
+panes are reported, and the panel is always drawn apart: cut from the shared picture it showed the
+trumpets), without Besiege's backdrop (`BG`, anything larger than 0.8 of the
+screen, material `DarkBG*`, the banners beside "SUCCESS!": `WinBackdrops`, hidden for the render)
+and without parts Besiege keeps off the screen (the unused figures above it). "Main menu" and "Next zone"
+(`returnToMenuGO`, `nextLevelGO`) are really moved every frame to sit centred under the rest of
+the panel, centred on the screen, middles on one line, 360 px apart so they read as two (`TuckButtons`; colliders move with them, so the ray
+hits what is drawn), and never below the screen: placed under a tall panel they fell off it and
+showed nowhere. They are drawn twice as large, whole (`ScaleButtons`, set every frame from
+Besiege's scale), and scale and place are put back when the screen closes or VR stops. They are
+measured at rest (`CollectGrown`, `AtRest`) and the panel without them, joined at rest with room
+for a hovered one: measured grown, the panel moved and changed size whenever the pointer crossed
+a button. The hovered one is grown about its middle by 1.2, by Besiege's `ScaleOnMouseOver` where
+that reaches all it draws ("Main menu"), else by the mod ("Next zone", whose text stays at rest
+beside its growing arrow); both at once drew it 1.4 times larger. The panel is a window
+(`VrPanes.IsWindow`): in the game window it lies over the fanned bars, whose colliders took the
+pointer in its middle, and it is left out of the generic raised hover (its arrow rose on a dark tile).
+That rectangle is big and covers the tools the bars keep while simulating, so a window's rectangle
+mutes the bars only while no ray is on a bar: the plugin sets bit 18 of the pose answer's flags
+(`kFlagOnBar`) while a ray is on `TopBar`, `BottomBar` or a part raised from them; without it the
+tools could not be clicked once the win screen came up. The
+panel's rectangle is the content joined with them and the stray-hiding leaves them be (`IsWinButton`). "Time taken" and "blocks
+used" are drawn three times as large and the headers twice, each group enlarged as a whole about its own
+middle (`EnlargeWinText`: scales and positions, so labels and values keep their layout; scales undone when VR
+stops). The gaps in the screen's layout are closed by moving its parts up under each other (`CompactWin`:
+renderers sorted into four bands in Besiege's own order, the figures bar, the stamp, "Zone conquered",
+then "SUCCESS!", which is the bottom bar's (`BOTTOM TRIUMPHANT`, with the buttons), not the stamp's;
+the first 70 px below the screen's top, each next under the one above, each centred across the screen;
+"time taken" and "blocks used" are two columns 220 px apart, each value centred under its label:
+`AlignFigures`), the card 56 px round it, and the flag panes both run from their
+screen edge to the longer inner end, so they mirror each other. Rectangles are top-left: `ToRect` flips. `LogWin` logs the
+buttons' state and every part of the panel with its rectangle every 4 s. `BESIEGEVR_TEST_WIN=<seconds>` wins the level for real: it clicks the play button (`PlayButton.OnClicked`;
+`Play()` only swaps its icon) and then sets `WinCondition.currentObjsCompleted` to the objective count
+every frame, so Besiege's own `WinCondition.Update` runs its win (stamp, figures, buttons); `Visible`
+is forced on only if nothing came up in 20 s (layout only, nothing animates). When it comes up `VrConfetti` rains 900 paper quads
 (one dynamic mesh, `Sprites/Default`, Default layer, drawn by the main camera into both eyes) round
 the player for 8 s. `WinScreen` is looked up by the mod, in scenes with a `HUD`, every 3 s while
 none: `SingleInstanceFindOnly<WinScreen>.Instance` searches the scene on every call while there is

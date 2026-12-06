@@ -863,6 +863,11 @@ struct XrHelper::Impl {
             for (const auto& lv : live)
                 if (lv.first != name && modalWindow(lv.first) && frameCount - lv.second.lastSeen < 5)
                     dist = std::max(0.35f, dist - 0.15f);
+        // The win screen's panel: in the middle of the view, at the flags' distance.
+        if (name == "WinScreen" && !square) {
+            pitch = 0;
+            dist = kWinPanelDistance;
+        }
         V3 pos = add(h, ahead(yaw, pitch, dist));
         if (name == "Mod_List") pos.y += kModListRise * dist;
         s.view = false;
@@ -1540,25 +1545,37 @@ struct XrHelper::Impl {
     // A level's opening name and description (LevelTitle) has no background of its own: the
     // translucent floor every menu gets is its card, so it gets round corners like the fanned
     // tiles' (16 of 64), and no blur behind it, which would show a square corner.
-    static bool roundedMenu(const std::string& name) { return name == "LevelTitle"; }
+    static bool roundedMenu(const std::string& name) { return name == "LevelTitle" || name == "WinScreen"; }
 
     // The time knob's dial (VRTimeKnob, the mod's): shown while the left grip turns it, in the
     // middle of the view a little below the line of sight, fixed to the head. No handles, no clicks.
     static bool knobDial(const std::string& name) { return name == "VRTimeKnob"; }
     static constexpr float kDialPitch = -0.26f;   // radians below straight ahead (15 degrees)
     static constexpr float kDialDistance = 0.6f;  // metres
-    // Besiege's win screen (the mod's WinScreen pane: fanfare, flags and trumpets, results):
-    // a frame held straight ahead, fixed to the head, while it is up.
+    // Besiege's win screen is split by the mod in three: the trumpets and flags (WinFlagL, WinFlagR)
+    // held at the left and right edges of the view, and the rest (WinScreen: the congratulation,
+    // the results, "Main menu" and "Next zone") as one smaller panel. The panel is a fixedWindow:
+    // it opens in the middle of the view and then stays where it is in space.
     static bool winScreen(const std::string& name) { return name == "WinScreen"; }
-    static constexpr float kWinDistance = 1.2f;   // metres
-    static constexpr float kWinWidth = 1.3f;      // metres across (about 57 degrees)
-    static constexpr float kWinHeight = 0.85f;    // metres at most
-    // Menus held in the view by name: the dial and the win screen. No handles, never in space.
-    static bool viewFixed(const std::string& name) { return knobDial(name) || winScreen(name); }
-    static PaneState viewFixedState(const std::string& name, PaneState s) {
+    static bool winFlag(const std::string& name) { return name == "WinFlagL" || name == "WinFlagR"; }
+    static constexpr float kWinDistance = 1.2f;   // metres: the flags
+    static constexpr float kWinPanelDistance = 0.75f;  // the panel, once placed
+    static constexpr float kWinWidth = 0.9f;      // the panel: metres across at most
+    static constexpr float kWinHeight = 0.6f;     // metres high at most
+    // The flags stand so that their outer ends reach this far left and right of ahead: the edge of
+    // the headset's display (the G2's is about 50 degrees; some margin).
+    static constexpr float kFlagEdge = 46.0f * kPi / 180.0f;
+    mutable std::unordered_map<std::string, float> flagYaw;  // each flag's centre yaw, from its size (set where the targets are sized)
+    static constexpr float kFlagWidth = 1.0f;     // a flag group: metres across at most
+    static constexpr float kFlagHeight = 1.6f;    // metres high at most
+    // Menus held in the view by name: the dial and the win screen's flags. No handles, never in space.
+    static bool viewFixed(const std::string& name) { return knobDial(name) || winFlag(name); }
+    PaneState viewFixedState(const std::string& name, PaneState s) const {
         s.view = true;
         s.hand = -1;
-        s.yaw = 0;
+        auto fy = flagYaw.find(name);
+        const float yaw = fy != flagYaw.end() ? fy->second : kFlagEdge - 0.4f;
+        s.yaw = name == "WinFlagL" ? -yaw : name == "WinFlagR" ? yaw : 0.0f;
         s.pitch = knobDial(name) ? kDialPitch : 0.0f;
         s.dist = knobDial(name) ? kDialDistance : kWinDistance;
         return s;
@@ -1734,6 +1751,15 @@ struct XrHelper::Impl {
             if (viewFixed(p.name)) {
                 // Pinned to the view (the dial straight ahead and a little low, so the turning wrist
                 // need not be watched); submitted in VIEW space, it holds still against the head.
+                if (winFlag(p.name) && l->second.rect.w > 0 && l->second.rect.h > 0) {
+                    // Its width as it will be sized below; its middle is turned in from the edge by
+                    // half of that, seen from the head.
+                    float w = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
+                    float h = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
+                    const float k = std::min(kFlagWidth / w, kFlagHeight / h);
+                    w *= k;
+                    flagYaw[p.name] = std::max(0.0f, kFlagEdge - std::atan(w * 0.5f / kWinDistance));
+                }
                 t.pose = localPose(viewFixedState(p.name, s->second));
                 t.back = false;
                 t.noHit = knobDial(p.name);
@@ -1753,10 +1779,12 @@ struct XrHelper::Impl {
                     t.pose.position = xr(add(h, mul(c, nd / length(c))));
                 }
             }
-            if (winScreen(p.name) && t.width > 0 && t.height > 0) {
-                const float k = std::min(kWinWidth / t.width, kWinHeight / t.height);
+            if ((winScreen(p.name) || winFlag(p.name)) && t.width > 0 && t.height > 0) {
+                const bool flag = winFlag(p.name);
+                const float k = std::min((flag ? kFlagWidth : kWinWidth) / t.width, (flag ? kFlagHeight : kWinHeight) / t.height);
                 t.width *= k;
                 t.height *= k;
+                t.noHit = flag;   // trumpets and flags: to look at
             }
             // The dial is cut out by its own key (5) but is no translucent menu (no blur behind):
             // submitted without alpha it was a black square round the disc.
@@ -2241,9 +2269,16 @@ struct XrHelper::Impl {
         }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
         const float walk[2] = {result.walkX, result.walkY};
+        // A ray on a fanned bar: the bars lie under windows in the game window (the win screen over
+        // the tools while simulating), and the mouse's pixel alone does not say which the ray is on.
+        bool onBar = false;
+        for (int h = 0; h < 2; h++) {
+            const std::string& n = result.hovered[h];
+            if (n == "TopBar" || n == "BottomBar" || n.rfind("UpTopBar", 0) == 0 || n.rfind("UpBottomBar", 0) == 0) onBar = true;
+        }
         const float orbit[2] = {result.orbitX, 0};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

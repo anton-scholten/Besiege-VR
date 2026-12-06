@@ -474,8 +474,29 @@ namespace BesiegeVR
             if (!round) return;
             float mid = (rIn + rOut) * 0.5f, cap = (rOut - rIn) * 0.5f;
             float ar = a * Mathf.Deg2Rad, br = b * Mathf.Deg2Rad;
-            AddDisc(p, new Vector2(Mathf.Cos(ar), Mathf.Sin(ar)) * mid, cap, c);
-            AddDisc(p, new Vector2(Mathf.Cos(br), Mathf.Sin(br)) * mid, cap, c);
+            // Half discs out past each end, not whole ones: a whole disc lay over the band's end too,
+            // and the two translucent layers there drew a dark spot on each end.
+            float dir = Mathf.Sign(b - a);
+            AddHalfDisc(p, ar, mid, cap, -dir, c);
+            AddHalfDisc(p, br, mid, cap, dir, c);
+        }
+
+        // A half disc at angle `t` on radius `mid`, from the band's outer edge round to its inner
+        // edge, bulging along the circle's tangent towards increasing angle times `side`.
+        static void AddHalfDisc(Part p, float t, float mid, float r, float side, Color c)
+        {
+            const int n = 12;
+            Vector2 radial = new Vector2(Mathf.Cos(t), Mathf.Sin(t));
+            Vector2 outward = new Vector2(-radial.y, radial.x) * side;
+            Vector2 at = radial * mid;
+            int k = p.V.Count;
+            Add(p, at, c);
+            for (int i = 0; i <= n; i++)
+            {
+                float f = i * Mathf.PI / n;
+                Add(p, at + (radial * Mathf.Cos(f) + outward * Mathf.Sin(f)) * r, c);
+            }
+            for (int i = 0; i < n; i++) Tri(p, k, k + 1 + i, k + 2 + i);
         }
 
         static void AddTick(Part p, float rIn, float rOut, float angle, float width, Color c)

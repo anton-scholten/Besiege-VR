@@ -19,6 +19,7 @@ inline constexpr uint32_t kFlagOrbit = 32;     // the right stick at offset 204 
 inline constexpr uint32_t kFlagKnob = 64;      // the left grip holds the time knob, turned (degrees) at offset 212
 inline constexpr uint32_t kFlagLeftAim = 65536; // left controller's aim pose at offset 216: its ray is on no menu
 inline constexpr uint32_t kFlagRightAim = 131072; // right controller's aim pose at offset 244: its ray is on no menu
+inline constexpr uint32_t kFlagOnBar = 262144;  // a ray is on a fanned bar (TopBar, BottomBar) or a part raised from one
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -65,7 +66,8 @@ inline bool fixedWindow(const std::string& name) {
     return name == "Mod_List" || name == "Title_OptionsMenu" || name == "OptionsMenu" ||
            name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
            name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice" ||
-           name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS";
+           name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS" ||
+           name == "WinScreen";   // the win screen's panel: appears in front, then stays
 }
 
 inline bool translucentMenu(const Pane& p) {

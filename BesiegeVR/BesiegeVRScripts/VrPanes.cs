@@ -191,7 +191,22 @@ namespace BesiegeVR
                 if (GameObject.Find("HUD") != null) winScreen = Object.FindObjectOfType<WinScreen>();
             }
             WinScreen win = winScreen;
+            // BESIEGEVR_TEST_WIN=<seconds>: that many seconds after the scene's start, tries to win
+            // the level as Besiege does, one way every 6 s until its win screen is up (logged), the
+            // last forcing Visible (layout only).
+            if (win != null && testWinAt > 0f) TestWin(win);
             WinShowing = win != null && win.Visible && win.gameObject.activeInHierarchy;
+            if (!WinShowing)
+            {
+                WinBackdrops.Clear();
+                if (textScaled.Count > 0) UndoWinText();
+                if (buttonTexts.Count > 0) UndoButtonText();
+                if (buttonScaled.Count > 0) UndoButtons();
+                WinFlagParts.Clear();
+                WinFlags = null;
+                if (movedParts.Count > 0) UndoCompact();
+                winButtons.Clear();
+            }
             if (WinShowing)
             {
                 winRoot = win.transform;
@@ -200,8 +215,78 @@ namespace BesiegeVR
                     winLogged = true;
                     VrLog.Info("win screen: " + VrCommands.PathOf(winRoot));
                 }
+                // Three panes: the trumpets and flags at each edge (FLAGS/LEFT, FLAGS/RIGHT, held to
+                // the head by the plugin, each drawn alone: their own roots) and everything else as
+                // one compact panel (the plugin places it once, in front of the player, then leaves
+                // it in space), drawn without the flags and without Besiege's backdrop.
                 Rect wr;
-                if (MeshRect(winRoot, clip, out wr)) Add(WinPane, Pad(wr, 24f), clip, winRoot);
+                Transform flags = winRoot.Find("FLAGS");
+                WinFlags = flags;
+                Transform flagL = flags != null ? flags.Find("LEFT") : null;
+                Transform flagR = flags != null ? flags.Find("RIGHT") : null;
+                winButtons.Clear();
+                AddButton(win.returnToMenuGO);
+                AddButton(win.nextLevelGO);
+                AddButton(win.closeWinScreenGO);
+                EnlargeWinText(win);
+                CompactWin(winRoot, flags, clip, win);
+                TuckButtons(win, flags, clip);
+                LogWin(win, flags, clip);
+                // Each flag group runs from the screen's edge it stands at to the inner end of the
+                // longer of the two, the same on both sides and as tall as the taller: the right
+                // group's own measure ended short of the edge, and the pair now mirror each other.
+                Rect rl = new Rect(), rr2 = new Rect();
+                bool hl = flagL != null && flagL.gameObject.activeInHierarchy && MeasureTrumpets(flagL, clip, out rl);
+                bool hr = flagR != null && flagR.gameObject.activeInHierarchy && MeasureTrumpets(flagR, clip, out rr2);
+                if (hl || hr)
+                {
+                    float span = Mathf.Max(hl ? rl.xMax - clip.xMin : 0f, hr ? clip.xMax - rr2.xMin : 0f) + 8f;
+                    float top = Mathf.Min(hl ? rl.yMin : 1e9f, hr ? rr2.yMin : 1e9f) - 8f;
+                    float bottom = Mathf.Max(hl ? rl.yMax : -1e9f, hr ? rr2.yMax : -1e9f) + 8f;
+                    if (hl)
+                    {
+                        VrPane fl = Add(WinFlagLeft, new Rect(clip.xMin, top, span, bottom - top), clip, flagL);
+                        if (fl != null) { fl.SeeThrough = true; fl.SoftKey = true; }
+                    }
+                    if (hr)
+                    {
+                        VrPane fr = Add(WinFlagRight, new Rect(clip.xMax - span, top, span, bottom - top), clip, flagR);
+                        if (fr != null) { fr.SeeThrough = true; fr.SoftKey = true; }
+                    }
+                }
+                measureSkip = flags;
+                WinBackdrops.Clear();
+                collectBackdrops = WinBackdrops;
+                // Without the buttons: joined below at rest, so the hovered one, drawn larger, does
+                // not widen the panel (it moved and changed size on hover).
+                skipMore.Clear();
+                skipMore.AddRange(winButtons);
+                bool panel = MeshRect(winRoot, clip, out wr);
+                skipMore.Clear();
+                collectBackdrops = null;
+                measureSkip = null;
+                // The buttons hang elsewhere in the scene than the win screen's root: the panel is
+                // the content and the buttons together.
+                if (panel && winGroupValid) wr = UnionRect(wr, winGroup);
+                if (panel)
+                {
+                    VrPane wp = Add(WinPane, Pad(wr, WinBorder), clip, winRoot);
+                    // Logged when it changes: it must hold still while the pointer crosses it.
+                    if (wp != null && (wp.Rect != lastWinRect || winHover != lastWinHover))
+                    {
+                        lastWinRect = wp.Rect;
+                        lastWinHover = winHover;
+                        VrLog.Info("win panel rect " + wp.Rect + ", button hovered " + winHover + ", mouse " + Input.mousePosition);
+                    }
+                }
+                // What the panel's render hides besides the other menus: everything under FLAGS
+                // (drawn at the view's edges only, even while their panes are not reported) and the
+                // banners beside "SUCCESS!" and the dark bars, whatever their fade.
+                WinFlagParts.Clear();
+                if (flags != null) flags.GetComponentsInChildren<Renderer>(false, WinFlagParts);
+                winRoot.GetComponentsInChildren<Renderer>(false, measured);
+                foreach (Renderer r in measured)
+                    if (IsWinBackdropPart(r) && !WinBackdrops.Contains(r)) WinBackdrops.Add(r);
             }
 
             VrProf.Mark("d.win");
@@ -443,12 +528,29 @@ namespace BesiegeVR
                 // A tip is not the menu: it rises in front of it on its own (VrFanUi.FindRaised).
                 // Counted in, the level editor's list grew sideways whenever a tip showed.
                 if (!r.enabled || Transparent(r) || InTooltip(r.transform, root)) continue;
+                if (measureSkip != null && r.transform.IsChildOf(measureSkip)) continue;
+                if (skipMore.Count > 0 && InAny(r.transform, skipMore)) continue;
                 // The level's opening title stamps dust (a particle system 14 m in front of it):
                 // counted in, its card stood three times the height of its text.
                 if (r is ParticleSystemRenderer && VrName.Of(root) == "LevelTitle") continue;
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
-                if (one.Area(clip) >= backdrop) continue;
+                if (collectBackdrops != null && IsWinBackdropPart(r))
+                {
+                    collectBackdrops.Add(r);
+                    continue;
+                }
+                if (collectBackdrops != null && r is ParticleSystemRenderer) continue;   // the stamp's dust: no part of the card
+                // Win screen parts Besiege keeps off the screen (the unused figures above it) are no
+                // part of the card: counted in, the panel reached the screen's top, empty.
+                Rect offTest;
+                if (collectBackdrops != null && one.ToRect(out offTest)
+                    && (offTest.yMax < clip.yMin || offTest.yMin > clip.yMax || offTest.xMax < clip.xMin || offTest.xMin > clip.xMax)) continue;
+                if (one.Area(clip) >= backdrop)
+                {
+                    if (collectBackdrops != null) collectBackdrops.Add(r);
+                    continue;
+                }
                 if (r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil")) one.Clip(masks);
                 // An empty text mesh (LevelTitle's r_title_3 with no text) is a point far off the
                 // screen; clipped, it stretched the title's rectangle to the top of the screen.
@@ -474,7 +576,8 @@ namespace BesiegeVR
                    name == "LEVEL SETTINGS" || name == "LEVEL_SETTINGS" ||
                    name == VrLinkNotice.Pane ||
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
-                   IsAchievements(name);   // the achievements, from the title or the Home menu
+                   IsAchievements(name) ||   // the achievements, from the title or the Home menu
+                   name == WinPane;   // over the fanned bars in the window: their colliders took its middle
         }
 
         static bool IsFanMenu(string name)
@@ -777,8 +880,711 @@ namespace BesiegeVR
             return best;
         }
 
-        /// <summary>The win screen's pane, held in front of the eyes by the plugin.</summary>
+        static bool InAny(Transform t, List<Transform> roots)
+        {
+            for (int i = 0; i < roots.Count; i++)
+                if (roots[i] != null && t.IsChildOf(roots[i])) return true;
+            return false;
+        }
+
+        // A trumpet or flag group, measured on its own (the panel's skip does not apply).
+        static bool MeasureTrumpets(Transform t, Rect clip, out Rect r)
+        {
+            Transform keep = measureSkip;
+            measureSkip = null;
+            bool ok = MeshRect(t, clip, out r);
+            measureSkip = keep;
+            return ok;
+        }
+
+        static readonly List<Transform> winButtons = new List<Transform>();
+        static Rect winGroup;       // the buttons, where they are drawn (top-left screen pixels)
+        static bool winGroupValid;
+        static float nextWinLog;
+
+        /// <summary>A renderer of "Main menu" or "Next zone": drawn with the win panel wherever it hangs in the scene.</summary>
+        public static bool IsWinButton(Renderer r)
+        {
+            return winButtons.Count > 0 && InAny(r.transform, winButtons);
+        }
+
+        static Rect UnionRect(Rect a, Rect b)
+        {
+            float xMin = Mathf.Min(a.xMin, b.xMin), yMin = Mathf.Min(a.yMin, b.yMin);
+            return new Rect(xMin, yMin, Mathf.Max(a.xMax, b.xMax) - xMin, Mathf.Max(a.yMax, b.yMax) - yMin);
+        }
+
+        // Moves a transform on the screen by `dy` pixels (down is positive, as the rectangles count)
+        // and `dx`, as seen by the camera that draws it. Its world move is returned.
+        static Vector3 ScreenMove(Camera cam, Vector3 at, float dx, float dy)
+        {
+            Vector3 s = cam.WorldToScreenPoint(at);
+            return cam.ScreenToWorldPoint(new Vector3(s.x + dx, s.y - dy, s.z)) - at;
+        }
+
+        /// <summary>What the panel holds, for the log: each button's state, then every part of the panel with its rectangle.</summary>
+        static void LogWin(WinScreen win, Transform flags, Rect clip)
+        {
+            if (Time.unscaledTime < nextWinLog) return;
+            nextWinLog = Time.unscaledTime + (winLogCount < 3 ? 1f : 4f);
+            winLogCount++;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder("win panel:");
+            GameObject[] gs = new GameObject[] { win.returnToMenuGO, win.nextLevelGO, win.closeWinScreenGO };
+            string[] names = new string[] { "returnToMenuGO", "nextLevelGO", "closeWinScreenGO" };
+            for (int i = 0; i < gs.Length; i++)
+            {
+                sb.Append("\n  ").Append(names[i]).Append(": ");
+                if (gs[i] == null) { sb.Append("null"); continue; }
+                Transform t = gs[i].transform;
+                int n = 0;
+                Bounds2 box = new Bounds2();
+                Camera cam = null;
+                foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+                    if (r.enabled) { n++; if (cam == null) cam = CameraFor(r.gameObject.layer); AddRenderer(r, ref box); }
+                Rect rr;
+                sb.Append(VrCommands.PathOf(t)).Append(" self=").Append(gs[i].activeSelf).Append(" inHierarchy=").Append(gs[i].activeInHierarchy)
+                  .Append(" renderers=").Append(n).Append(" under win root=").Append(t.IsChildOf(win.transform))
+                  .Append(" layer=").Append(gs[i].layer).Append(" camera=").Append(cam != null ? cam.name : "none")
+                  .Append(" rect=").Append(box.ToRect(out rr) ? rr.ToString() : "none");
+            }
+            sb.Append("\n  tucked group: ").Append(winGroupValid ? winGroup.ToString() : "none");
+            Renderer[] all = win.GetComponentsInChildren<Renderer>(false);
+            int shown = 0;
+            foreach (Renderer r in all)
+            {
+                if (!r.enabled || Transparent(r) || InAny(r.transform, winButtons) || (flags != null && r.transform.IsChildOf(flags))) continue;
+                Bounds2 one = new Bounds2();
+                AddRenderer(r, ref one);
+                Rect rr;
+                if (!one.ToRect(out rr) || rr.width < 0.5f || rr.height < 0.5f) continue;
+                if (shown++ < 40)
+                    sb.Append("\n  ").Append(r.GetType().Name).Append(' ').Append(VrCommands.PathOf(r.transform)).Append(' ').Append(rr)
+                      .Append(one.Area(clip) >= clip.width * clip.height * BackdropShare ? " (backdrop)" : "");
+            }
+            sb.Append("\n  ").Append(shown).Append(" parts");
+            VrLog.Info(sb.ToString());
+        }
+
+        static int winLogCount;
+        static float nextButtonLog;
+
+        /// <summary>
+        /// Besiege lays the win screen out over the whole screen, with large gaps. In VR the parts
+        /// are moved up to close them: the screen's renderers (not the buttons, flags or backdrops)
+        /// are sorted into horizontal bands, and each band is moved up under the one above, a
+        /// small gap between. Really moved, every frame (what Besiege's alignment puts back is
+        /// moved again), colliders with them: the ray hits what is drawn.
+        /// </summary>
+        const float WinBandGap = 24f;   // pixels left between bands
+        const float WinTopMargin = 70f; // pixels from the screen's top to the first part
+        const float WinBandJoin = 70f;  // parts closer than this are one band
+        static readonly List<Renderer> bandParts = new List<Renderer>();
+        static readonly List<Rect> bandRects = new List<Rect>();
+        static readonly Dictionary<Transform, Vector3> bandMoved = new Dictionary<Transform, Vector3>();
+        // Where each moved part was left and by how much, so the next frame can start from Besiege's
+        // own place for it (animated parts, the stamp, are rewritten by the game every frame; static
+        // ones are not, and would be moved again from where they were left).
+        static readonly List<Transform> movedParts = new List<Transform>();
+        static readonly List<Vector3> movedAt = new List<Vector3>();
+        static readonly List<Vector3> movedBy = new List<Vector3>();
+
+        static void UndoCompact()
+        {
+            // Deepest first: a part under a moved one is still where it was left.
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = movedParts.Count - 1; i >= 0; i--)
+                {
+                    Transform t = movedParts[i];
+                    if (t == null) continue;
+                    if ((t.position - movedAt[i]).sqrMagnitude < 1e-8f) t.position -= movedBy[i];
+                    movedParts[i] = null;
+                }
+            movedParts.Clear();
+            movedAt.Clear();
+            movedBy.Clear();
+        }
+
+        // "Time taken" and "blocks used" as two columns, each value centred under its label, the two
+        // side by side about the screen's middle (WinColumnGap apart). Moves recorded as CompactWin's.
+        const float WinColumnGap = 220f;
+
+        static void AlignFigures(WinScreen win, Rect clip)
+        {
+            Transform[] labels = new Transform[2], values = new Transform[2];
+            if (win.timeTaken != null) { values[0] = win.timeTaken.transform; labels[0] = LabelOf(values[0]); }
+            if (win.blocksUsed != null) { values[1] = win.blocksUsed.transform; labels[1] = LabelOf(values[1]); }
+            Rect[] lr = new Rect[2], vr = new Rect[2];
+            bool[] ok = new bool[2];
+            Camera cam = null;
+            for (int i = 0; i < 2; i++)
+            {
+                if (labels[i] == null || values[i] == null) continue;
+                Renderer l = labels[i].GetComponent<Renderer>(), v = values[i].GetComponent<Renderer>();
+                if (l == null || v == null || !l.enabled || !v.enabled) continue;
+                Bounds2 bl = new Bounds2(), bv = new Bounds2();
+                AddRenderer(l, ref bl);
+                AddRenderer(v, ref bv);
+                ok[i] = bl.ToRect(out lr[i]) && bv.ToRect(out vr[i]);
+                if (ok[i] && cam == null) cam = CameraFor(l.gameObject.layer);
+            }
+            if (cam == null) return;
+            float[] w = new float[2];
+            float total = 0f;
+            int shown = 0;
+            for (int i = 0; i < 2; i++)
+                if (ok[i]) { w[i] = Mathf.Max(lr[i].width, vr[i].width); total += w[i]; shown++; }
+            total += WinColumnGap * Mathf.Max(0, shown - 1);
+            float x = clip.center.x - total / 2f;
+            for (int i = 0; i < 2; i++)
+            {
+                if (!ok[i]) continue;
+                float centre = x + w[i] / 2f;
+                MoveRecorded(cam, labels[i], centre - lr[i].center.x);
+                MoveRecorded(cam, values[i], centre - vr[i].center.x);
+                x += w[i] + WinColumnGap;
+            }
+        }
+
+        static void MoveRecorded(Camera cam, Transform t, float dx)
+        {
+            if (Mathf.Abs(dx) < 0.5f) return;
+            Vector3 by = ScreenMove(cam, t.position, dx, 0f);
+            t.position += by;
+            movedParts.Add(t);
+            movedAt.Add(t.position);
+            movedBy.Add(by);
+        }
+
+        static void CompactWin(Transform root, Transform flags, Rect clip, WinScreen win)
+        {
+            UndoCompact();
+            AlignFigures(win, clip);
+            bandParts.Clear();
+            bandRects.Clear();
+            float backdrop = clip.width * clip.height * BackdropShare;
+            root.GetComponentsInChildren<Renderer>(false, measured);
+            foreach (Renderer r in measured)
+            {
+                if (!r.enabled || r is ParticleSystemRenderer || Transparent(r) || InAny(r.transform, winButtons)) continue;
+                if (flags != null && r.transform.IsChildOf(flags)) continue;
+                if (IsWinBackdropPart(r)) continue;
+                Bounds2 one = new Bounds2();
+                AddRenderer(r, ref one);
+                Rect rr;
+                if (one.Area(clip) >= backdrop || !one.ToRect(out rr) || rr.width < 0.5f || rr.height < 0.5f) continue;
+                // Off the screen (the HUD keeps whole strips there) is no part of what is shown.
+                if (rr.yMax < 0f || rr.yMin > clip.height || rr.xMax < 0f || rr.xMin > clip.width) continue;
+                bandParts.Add(r);
+                bandRects.Add(rr);
+            }
+            if (bandParts.Count < 2) return;
+            // Besiege's own bands, top to bottom as it lays them out: the figures bar (0), the stamp
+            // (1), "Zone conquered" (2), then the bottom bar's "SUCCESS!" (3), whose row also holds
+            // the buttons (placed under it by TuckButtons). Each band moves as one, so what Besiege
+            // overlaps on purpose stays so and what the enlarged texts push into each other is
+            // pulled apart.
+            const int Bands = 4;
+            float[] top = new float[Bands], bottom = new float[Bands], bandShift = new float[Bands];
+            // Each band centred across the screen, so the panel's parts stand centred in its card.
+            float[] left = new float[Bands], right = new float[Bands], bandShiftX = new float[Bands];
+            bool[] has = new bool[Bands];
+            int[] id = new int[bandParts.Count];
+            for (int i = 0; i < bandParts.Count; i++)
+            {
+                id[i] = WinBandOf(bandParts[i].transform);
+                if (VrName.Of(bandParts[i].transform).StartsWith("DropShadow")) continue;   // wider than its text
+                Rect rr = bandRects[i];
+                int k0 = id[i];
+                if (!has[k0]) { top[k0] = rr.y; bottom[k0] = rr.yMax; left[k0] = rr.x; right[k0] = rr.xMax; has[k0] = true; }
+                else
+                {
+                    top[k0] = Mathf.Min(top[k0], rr.y); bottom[k0] = Mathf.Max(bottom[k0], rr.yMax);
+                    left[k0] = Mathf.Min(left[k0], rr.x); right[k0] = Mathf.Max(right[k0], rr.xMax);
+                }
+            }
+            float prevBottom = 0f;
+            bool firstBand = true;
+            for (int k = 0; k < Bands; k++)
+            {
+                if (!has[k]) continue;
+                // The first goes WinTopMargin below the screen's top, the rest under it: the whole
+                // panel, buttons too, must fit in the screen (below it they were cut off).
+                float target = firstBand ? WinTopMargin : prevBottom + WinBandGap;
+                bandShift[k] = target - top[k];
+                bandShiftX[k] = clip.center.x - (left[k] + right[k]) / 2f;
+                prevBottom = bottom[k] + bandShift[k];
+                firstBand = false;
+            }
+            bandMoved.Clear();
+            Camera cam = CameraFor(bandParts[0].gameObject.layer);
+            if (cam == null) return;
+            // Depth first: a part under another moved part is moved by the difference.
+            List<int> order = new List<int>();
+            float[] shifts = new float[bandParts.Count], shiftsX = new float[bandParts.Count];
+            for (int i = 0; i < bandParts.Count; i++)
+            {
+                shifts[i] = bandShift[id[i]];
+                shiftsX[i] = bandShiftX[id[i]];
+                order.Add(i);
+            }
+            order.Sort(delegate(int a, int b) { return Depth(bandParts[a].transform).CompareTo(Depth(bandParts[b].transform)); });
+            foreach (int i in order)
+            {
+                if (Mathf.Abs(shifts[i]) < 1f && Mathf.Abs(shiftsX[i]) < 1f && bandMoved.Count == 0) continue;
+                Transform t = bandParts[i].transform;
+                if (bandMoved.ContainsKey(t)) continue;
+                Vector3 want = ScreenMove(cam, t.position, shiftsX[i], shifts[i]);
+                Vector3 inherited = Vector3.zero;
+                for (Transform a = t.parent; a != null; a = a.parent)
+                {
+                    Vector3 v;
+                    if (bandMoved.TryGetValue(a, out v)) { inherited = v; break; }
+                }
+                bandMoved[t] = want;
+                if ((want - inherited).sqrMagnitude > 1e-10f)
+                {
+                    t.position += want - inherited;
+                    movedParts.Add(t);
+                    movedAt.Add(t.position);
+                    movedBy.Add(want - inherited);
+                }
+            }
+        }
+
+        // 0 the figures bar, 2 "Zone conquered" with its symbols, 3 the bottom bar ("SUCCESS!"), 1 the rest (the stamp).
+        static int WinBandOf(Transform t)
+        {
+            for (Transform a = t; a != null; a = a.parent)
+            {
+                string n = VrName.Of(a);
+                if (n == "TOP TRIUMPHANT") return 0;
+                if (n == "BOTTOM TRIUMPHANT") return 3;
+                if (n == "Zone Conquered" || n == "LeftSymbol" || n == "RightSymbol") return 2;
+                if (n == "ZONE COMPLETE") break;
+            }
+            return 1;
+        }
+
+        static int Depth(Transform t)
+        {
+            int d = 0;
+            for (; t != null; t = t.parent) d++;
+            return d;
+        }
+
+        /// <summary>
+        /// "Main menu" and "Next zone" hang along the bottom of the screen (and not under the win
+        /// screen's root); in VR they are moved up under the rest of the panel, centred, a gap
+        /// below it. Moved with their colliders, every frame.
+        /// </summary>
+        static void TuckButtons(WinScreen win, Transform flags, Rect clip)
+        {
+            winButtons.Clear();
+            AddButton(win.returnToMenuGO);
+            AddButton(win.nextLevelGO);
+            AddButton(win.closeWinScreenGO);
+            winGroupValid = false;
+            if (winButtons.Count == 0) return;
+            skipMore.Clear();
+            skipMore.AddRange(winButtons);
+            measureSkip = flags;
+            WinBackdrops.Clear();
+            collectBackdrops = WinBackdrops;   // left out of the content, as of the panel
+            Rect content;
+            bool haveContent = MeshRect(win.transform, clip, out content);
+            collectBackdrops = null;
+            measureSkip = null;
+            skipMore.Clear();
+            if (!haveContent) return;
+            // Each button's rectangle now; Besiege leaves them at the screen's two far edges. Measured
+            // at rest: ScaleOnMouseOver grows the hovered one's collider or arrow, and measured grown
+            // the buttons moved and the panel changed size on hover.
+            int n = winButtons.Count;
+            Rect[] rects = new Rect[n];
+            Camera cam = null;
+            bool[] has = new bool[n];
+            bool[] hovered = new bool[n];
+            bool selfGrown = false;
+            float total = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                grown.Clear();
+                shrinkBy.Clear();
+                hovered[i] = CollectGrown(winButtons[i]);
+                // Besiege's own growth may already show ("Main menu"'s text, by about 1.2): grown here
+                // too only if some of what it draws is left at rest ("Next zone"'s text, beside its
+                // growing arrow). Both at once drew it 1.4 times larger.
+                if (hovered[i])
+                {
+                    bool restLeft = false;
+                    foreach (Renderer r in winButtons[i].GetComponentsInChildren<Renderer>(false))
+                        if (r.enabled && AtRest(r.transform, Vector3.one) == Vector3.one) restLeft = true;
+                    if (!restLeft) { hovered[i] = false; selfGrown = true; }
+                }
+                Bounds2 box = new Bounds2();
+                foreach (Renderer r in winButtons[i].GetComponentsInChildren<Renderer>(false))
+                {
+                    if (!r.enabled) continue;
+                    if (cam == null) cam = CameraFor(r.gameObject.layer);
+                    AddRenderer(r, ref box);
+                }
+                has[i] = box.ToRect(out rects[i]);
+                if (has[i]) total += rects[i].width;
+            }
+            grown.Clear();
+            shrinkBy.Clear();
+            if (cam == null) return;
+            // Left to right as Besiege has them, side by side under the content, centred.
+            int[] order = new int[n];
+            for (int i = 0; i < n; i++) order[i] = i;
+            System.Array.Sort(order, delegate(int a, int b) { return rects[a].x.CompareTo(rects[b].x); });
+            int shown = 0;
+            for (int i = 0; i < n; i++) if (has[i]) shown++;
+            total += WinButtonGap * Mathf.Max(0, shown - 1);
+            float x = clip.center.x - total / 2f;   // the bands are centred on the screen too
+            float top = content.yMax + WinButtonsBelow;
+            // Never below the screen: there they were cut off the panel and could not be seen.
+            float tallest = 0f;
+            for (int i = 0; i < n; i++) if (has[i]) tallest = Mathf.Max(tallest, rects[i].height);
+            top = Mathf.Min(top, clip.yMax - tallest - 8f);
+            bool any = false;
+            Rect union = new Rect();
+            foreach (int i in order)
+            {
+                if (!has[i]) continue;
+                // Middles on one line: "Next zone" is taller (its arrow), and top-aligned its text sat lower.
+                float dx = x - rects[i].x, dy = top + (tallest - rects[i].height) / 2f - rects[i].y;
+                if (Mathf.Abs(dx) >= 1f || Mathf.Abs(dy) >= 1f)
+                    winButtons[i].position += ScreenMove(cam, winButtons[i].position, dx, dy);
+                Rect placed = new Rect(x, top + (tallest - rects[i].height) / 2f, rects[i].width, rects[i].height);
+                // The hovered one drawn larger, about its own middle; the panel keeps the place and
+                // size it has at rest (the card's border takes the growth).
+                if (hovered[i])
+                {
+                    Transform b = winButtons[i];
+                    float depth = cam.WorldToScreenPoint(b.position).z;
+                    Vector3 c = cam.ScreenToWorldPoint(new Vector3(placed.center.x, Screen.height - placed.center.y, depth));
+                    b.localScale = b.localScale * WinButtonHover;
+                    b.position = c + (b.position - c) * WinButtonHover;
+                    if (!lastWinHover)
+                    {
+                        Bounds2 hb = new Bounds2();
+                        foreach (Renderer r in b.GetComponentsInChildren<Renderer>(false)) if (r.enabled) AddRenderer(r, ref hb);
+                        Rect hr;
+                        if (hb.ToRect(out hr)) VrLog.Info("win button hovered: rest " + placed + " drawn " + hr);
+                    }
+                }
+                // The panel keeps room round each button for it hovered (Besiege's 1.2 or ours).
+                float grow = (WinButtonRoom - 1f) / 2f;
+                placed = new Rect(placed.x - placed.width * grow, placed.y - placed.height * grow,
+                                  placed.width * (1f + 2f * grow), placed.height * (1f + 2f * grow));
+                union = any ? UnionRect(union, placed) : placed;
+                any = true;
+                x += rects[i].width + WinButtonGap;
+            }
+            winGroup = union;
+            winGroupValid = any;
+            winHover = selfGrown;
+            for (int i = 0; i < n; i++) if (hovered[i]) winHover = true;
+            if (!winTucked && any)
+            {
+                winTucked = true;
+                VrLog.Info("win screen: buttons placed under " + content + " at " + union);
+            }
+        }
+
+        static Rect lastWinRect;
+        static bool winHover, lastWinHover;
+        const float WinButtonHover = 1.2f;   // the hovered button, larger by this, as Besiege's own
+        const float WinButtonRoom = 1.25f;   // room kept round a button for it hovered
+
+        // ScaleOnMouseOver behaviours in `button` whose object is grown (the mouse on it), into
+        // grown / shrinkBy for AddRenderer's at-rest measure. True if any is.
+        static bool CollectGrown(Transform button)
+        {
+            if (restScale == null) return false;
+            button.GetComponentsInChildren<ScaleOnMouseOver>(false, scalers);
+            foreach (ScaleOnMouseOver s in scalers)
+            {
+                if (s.objToScale == null) continue;
+                Vector3 rest = (Vector3)restScale.GetValue(s);
+                float now = Mathf.Abs(s.objToScale.localScale.x);
+                if (rest == Vector3.zero || now < 1e-6f || Mathf.Abs(Mathf.Abs(rest.x) - now) < 1e-4f) continue;
+                grown.Add(s.objToScale);
+                shrinkBy.Add(Mathf.Abs(rest.x) / now);
+            }
+            return grown.Count > 0;
+        }
+
+        const float WinButtonGap = 360f;   // pixels between the buttons: closer, they read as one line
+        const float WinButtonsBelow = 56f; // pixels between the panel's parts and the buttons
+
+        static bool winTucked;
+
+        // The win screen's figures and headers drawn larger in VR: "time taken" and "blocks used"
+        // three times, the headers twice. A group is enlarged as a whole about its own middle
+        // (positions and scales both), so labels and values keep their layout. Done again whenever
+        // Besiege has written a scale since (its stamp animation).
+        static readonly List<Transform> textScaled = new List<Transform>();
+        static readonly List<Vector3> textApplied = new List<Vector3>();
+        static readonly List<float> textFactor = new List<float>();
+
+        static void UndoWinText()
+        {
+            for (int i = 0; i < textScaled.Count; i++)
+            {
+                Transform t = textScaled[i];
+                if (t != null && (t.localScale - textApplied[i]).sqrMagnitude < 1e-8f)
+                    t.localScale = textApplied[i] / textFactor[i];
+            }
+            textScaled.Clear();
+            textApplied.Clear();
+            textFactor.Clear();
+        }
+
+        static bool AppliedAlready(Transform t)
+        {
+            for (int i = 0; i < textScaled.Count; i++)
+                if (textScaled[i] == t) return (t.localScale - textApplied[i]).sqrMagnitude < 1e-8f;
+            return false;
+        }
+
+        static readonly List<Transform> group = new List<Transform>();
+
+        static void Enlarge(float factor, bool aboutMiddle = true)
+        {
+            // Dropped: nothing, gone, or inside another of the group (it moves with it).
+            for (int i = group.Count - 1; i >= 0; i--)
+            {
+                bool drop = group[i] == null || !group[i].gameObject.activeInHierarchy;
+                for (int j = 0; j < group.Count && !drop; j++)
+                    if (j != i && group[j] != null && group[i] != group[j] && group[i].IsChildOf(group[j])) drop = true;
+                if (drop) group.RemoveAt(i);
+            }
+            if (group.Count == 0) return;
+            bool fresh = false;
+            foreach (Transform t in group)
+                if (!AppliedAlready(t)) fresh = true;
+            if (!fresh) return;
+            // The group's middle: the mean of its parts' bounds.
+            Vector3 sum = Vector3.zero;
+            int n = 0;
+            foreach (Transform t in group)
+                foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+                {
+                    sum += r.bounds.center;
+                    n++;
+                }
+            Vector3 c = n > 0 ? sum / n : group[0].position;
+            foreach (Transform t in group)
+            {
+                if (AppliedAlready(t)) continue;
+                int at = textScaled.IndexOf(t);
+                if (at >= 0)
+                {
+                    textScaled.RemoveAt(at);
+                    textApplied.RemoveAt(at);
+                    textFactor.RemoveAt(at);
+                }
+                // Besiege's texts keep their own scale (LocalisationChild resets it), so their size
+                // is the TextMesh's characterSize; anything else is scaled.
+                if (!ScaleTexts(t, factor)) t.localScale = t.localScale * factor;
+                if (aboutMiddle && !positioned.Contains(t))
+                {
+                    positioned.Add(t);
+                    t.position = c + (t.position - c) * factor;
+                }
+                textScaled.Add(t);
+                textApplied.Add(t.localScale);
+                textFactor.Add(factor);
+            }
+        }
+
+        // A value's label: "r_TIME TAKEN Number" is labelled by its sibling "TIME TAKEN".
+        static Transform LabelOf(Transform value)
+        {
+            string n = VrName.Of(value);
+            if (value.parent == null || !n.StartsWith("r_") || !n.EndsWith(" Number")) return null;
+            return value.parent.Find(n.Substring(2, n.Length - 9));
+        }
+
+        // Texts enlarged through their TextMesh (original sizes kept), and what has been moved about
+        // the middle of its group (once each: Besiege may reset a scale, never a place we chose).
+        static readonly List<TextMesh> buttonTexts = new List<TextMesh>();
+        static readonly List<float> buttonTextSize = new List<float>();
+        static readonly List<Transform> positioned = new List<Transform>();
+
+        static bool ScaleTexts(Transform t, float factor)
+        {
+            bool any = false;
+            foreach (TextMesh tm in t.GetComponentsInChildren<TextMesh>(false))
+            {
+                any = true;
+                if (buttonTexts.Contains(tm)) continue;
+                buttonTexts.Add(tm);
+                buttonTextSize.Add(tm.characterSize);
+                tm.characterSize = tm.characterSize * factor;
+            }
+            return any;
+        }
+
+        static void UndoButtonText()
+        {
+            for (int i = 0; i < buttonTexts.Count; i++)
+                if (buttonTexts[i] != null) buttonTexts[i].characterSize = buttonTextSize[i];
+            buttonTexts.Clear();
+            buttonTextSize.Clear();
+            positioned.Clear();
+        }
+
+        static void EnlargeWinText(WinScreen win)
+        {
+            group.Clear();
+            if (win.timeTaken != null) { group.Add(win.timeTaken.transform); group.Add(LabelOf(win.timeTaken.transform)); }
+            if (win.blocksUsed != null) { group.Add(win.blocksUsed.transform); group.Add(LabelOf(win.blocksUsed.transform)); }
+            group.RemoveAll(delegate(Transform t) { return t == null; });
+            Enlarge(3f);
+            group.Clear();
+            if (win.victoryHeader != null) group.Add(win.victoryHeader.transform);
+            if (win.victorySubHeader != null) group.Add(win.victorySubHeader.transform);
+            if (win.succesSubHeader != null) group.Add(win.succesSubHeader.transform);
+            if (win.newSubHeader != null) group.Add(win.newSubHeader.transform);
+            Enlarge(2f);
+            group.Clear();
+            ScaleButtons(2f);
+            if (Time.unscaledTime >= nextButtonLog)
+            {
+                nextButtonLog = Time.unscaledTime + 3f;
+                foreach (Transform b in winButtons)
+                    VrLog.Info("win button " + VrName.Of(b) + " local " + b.localScale + " lossy " + b.lossyScale + " tracked " + textScaled.Contains(b));
+            }
+            group.Clear();
+        }
+
+        // "Main menu" and "Next zone" drawn twice as large, whole (text, arrow and click area): their
+        // scale set every frame from the one Besiege gave them, and that and their place put back
+        // when the screen closes or VR stops (TuckButtons moves them).
+        static readonly List<Transform> buttonScaled = new List<Transform>();
+        static readonly List<Vector3> buttonScale = new List<Vector3>();
+        static readonly List<Vector3> buttonPlace = new List<Vector3>();
+
+        static void ScaleButtons(float factor)
+        {
+            foreach (Transform b in winButtons)
+            {
+                int at = buttonScaled.IndexOf(b);
+                if (at < 0)
+                {
+                    buttonScaled.Add(b);
+                    buttonScale.Add(b.localScale);
+                    buttonPlace.Add(b.localPosition);
+                    at = buttonScaled.Count - 1;
+                }
+                b.localScale = buttonScale[at] * factor;
+            }
+        }
+
+        static void UndoButtons()
+        {
+            for (int i = 0; i < buttonScaled.Count; i++)
+            {
+                Transform t = buttonScaled[i];
+                if (t == null) continue;
+                t.localScale = buttonScale[i];
+                t.localPosition = buttonPlace[i];
+            }
+            buttonScaled.Clear();
+            buttonScale.Clear();
+            buttonPlace.Clear();
+        }
+
+        static void AddButton(GameObject g)
+        {
+            if (g == null || !g.activeInHierarchy) return;
+            // One that sits inside another is moved with it.
+            foreach (Transform t in winButtons)
+                if (g.transform.IsChildOf(t)) return;
+            winButtons.Add(g.transform);
+        }
+
+        /// <summary>The win screen's scale changes put back (VR stopped, or the screen closed).</summary>
+        public static void RestoreWin()
+        {
+            UndoButtons();
+            UndoButtonText();
+            UndoCompact();
+            UndoWinText();
+            WinBackdrops.Clear();
+        }
+
+        /// <summary>The win screen's panel (all but the flags), placed in front of the player by the plugin.</summary>
         public const string WinPane = "WinScreen";
+        /// <summary>The win screen's trumpets and flags, one pane at each edge, held to the head.</summary>
+        public const string WinFlagLeft = "WinFlagL", WinFlagRight = "WinFlagR";
+        // A subtree MeasureMeshes leaves out (the win screen's flags, measured on their own).
+        static Transform measureSkip;
+        // Renderers MeasureMeshes took for backdrops (larger than most of the screen, or Besiege's
+        // "DarkBG" material) while collectBackdrops is set: hidden when the panel is drawn.
+        static List<Renderer> collectBackdrops;
+        public static readonly List<Renderer> WinBackdrops = new List<Renderer>();
+        /// <summary>The win screen's trumpets and flags (under FLAGS): hidden in every render but their own panes'.</summary>
+        public static readonly List<Renderer> WinFlagParts = new List<Renderer>();
+        /// <summary>The trumpets and flags' parent, while the win screen shows.</summary>
+        public static Transform WinFlags;
+        const float WinBorder = 56f;   // pixels of card round the panel's parts
+        // Subtrees MeasureMeshes leaves out besides measureSkip (the win screen's buttons).
+        static readonly List<Transform> skipMore = new List<Transform>();
+        /// <summary>
+        /// Parts of the win screen drawn on its own bars that the card replaces or that stand at
+        /// the view's edges instead: the dark bars behind it ("BACKGROUND", the "DarkBG" material)
+        /// and the flags beside "SUCCESS!" (FlagL, FlagR).
+        /// </summary>
+        static bool IsWinBackdropPart(Renderer r)
+        {
+            if (r.sharedMaterial != null && r.sharedMaterial.name.StartsWith("DarkBG")) return true;
+            string n = VrName.Of(r.transform);
+            return n == "BACKGROUND" || n == "FlagL" || n == "FlagR";
+        }
+
+        static int testWinStage;
+        static float testWinNext;
+
+        // Wins the level as a player does: starts the simulation (the play button), then reports
+        // every objective met, so Besiege's own WinCondition.Update shows its win screen with the
+        // stamp, the figures and the buttons. Visible forced on only if that has not come up in 20 s.
+        static void TestWin(WinScreen win)
+        {
+            if (win.Visible || Time.timeSinceLevelLoad < testWinAt) return;
+            try
+            {
+                WinCondition wc = WinCondition.Instance != null ? WinCondition.Instance : Object.FindObjectOfType<WinCondition>();
+                if (testWinStage == 0)
+                {
+                    testWinStage = 1;
+                    testWinNext = Time.timeSinceLevelLoad + 20f;
+                    PlayButton play = Object.FindObjectOfType<PlayButton>();
+                    VrLog.Info("test: win: play button " + (play != null) + ", win condition " + (wc != null) + (wc != null ? ", objectives " + wc.objectiveObjectCount : ""));
+                    // Its click (OnActivation) starts the simulation; Play() only swaps the icon.
+                    if (play != null) { play.OnClicked(); play.OnClickReleased(); }
+                    return;
+                }
+                if (testWinStage == 1 && wc != null) WinCondition.currentObjsCompleted = wc.objectiveObjectCount;
+                if (testWinStage == 1 && Time.timeSinceLevelLoad >= testWinNext)
+                {
+                    testWinStage = 2;
+                    VrLog.Info("test: win: no win screen after 20 s (simulating " + StatMaster.levelSimulating + "), forcing Visible");
+                    const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                    typeof(WinScreen).GetProperty("Visible", all).GetSetMethod(true).Invoke(win, new object[] { true });
+                }
+            }
+            catch (System.Exception e)
+            {
+                testWinStage = 3;
+                VrLog.Info("test: win attempt failed: " + e);
+            }
+        }
+
+        static readonly float testWinAt = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_WIN") ?? "", 0f);
 
         /// <summary>Besiege's win screen is up this frame (the level won, or lost in multiplayer).</summary>
         public static bool WinShowing;

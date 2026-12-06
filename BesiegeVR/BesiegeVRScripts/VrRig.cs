@@ -691,13 +691,15 @@ namespace BesiegeVR
                 fanUi.ClearHoverMenus();
                 foreach (VrPane p in panes)
                 {
-                    if (VrPanes.IsWindow(p.Name)) fanUi.Windows.Add(p.Rect);
+                    // Not while a ray is on a bar (flag from the plugin): the win screen covers the tools
+                    // in the game window, and its rectangle took their clicks away while simulating.
+                    if (VrPanes.IsWindow(p.Name) && (Link.Flags & VrLink.FlagOnBar) == 0) fanUi.Windows.Add(p.Rect);
                     // Every other Besiege mesh menu (the level editor, options, the title's corners):
                     // its button under the mouse rises too.
                     // Not the level settings: Besiege lights its rows itself, and risen on a card the
                     // last of its rules (a masked, scrolling list) showed the wrong row.
                     if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name) &&
-                        p.Name != "LEVEL_SETTINGS")
+                        p.Name != "LEVEL_SETTINGS" && p.Name != VrPanes.WinPane)   // its buttons grow in place (VrPanes.TuckButtons)
                         fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
                 }
                 VrProf.Mark("hovermenus");
@@ -1044,6 +1046,7 @@ namespace BesiegeVR
             linkNotice.Restore();
             noDrag.Restore();
             VrPanes.RestoreBacks();
+            VrPanes.RestoreWin();
             pointer.Release();
             hands.Destroy();
             confetti.Destroy();
@@ -1641,7 +1644,9 @@ namespace BesiegeVR
             // every menu is drawn apart, without them: they leave a gap they rise from.
             raisedKeep.Clear();
             foreach (VrFanUi.Raised r in fanUi.RaisedParts) Kept(r, raisedKeep);
-            if (apartMenus.Count < 2 && raisedKeep.Count == 0 && !unpacked) return;
+            // The win screen's panel is always drawn apart: cut from the shared picture it showed the
+            // trumpets and Besiege's dark backdrop.
+            if (apartMenus.Count < 2 && raisedKeep.Count == 0 && !unpacked && !VrPanes.WinShowing) return;
             EnsureApartTexture();
             // The HUD's other children, reported as no menu, are drawn in none: one of them left a
             // dark band along the bottom of the block bar's picture.
@@ -1658,7 +1663,7 @@ namespace BesiegeVR
                 foreach (Transform child in parent)
                     if (!apartMenus.Contains(child))
                         foreach (Renderer r in child.GetComponentsInChildren<Renderer>(false))
-                            if (r.enabled) strays.Add(r);
+                            if (r.enabled && !VrPanes.IsWinButton(r)) strays.Add(r);
             foreach (Transform menu in apartMenus)
             {
                 hiddenMenus.Clear();
@@ -1684,7 +1689,10 @@ namespace BesiegeVR
                     if (other == menu || other == null) continue;
                     foreach (Renderer r in other.GetComponentsInChildren<Renderer>(false))
                     {
-                        if (!r.enabled) continue;
+                        // The win screen's flags are menus of their own inside its root: the flags
+                        // are drawn without the panel and the panel without them, but each is
+                        // drawn with its own parts.
+                        if (!r.enabled || (menu.IsChildOf(other) && r.transform.IsChildOf(menu))) continue;
                         r.enabled = false;
                         hiddenMenus.Add(r);
                     }
@@ -1692,6 +1700,21 @@ namespace BesiegeVR
                 foreach (Renderer r in raisedKeep)
                 {
                     if (r == null || !r.enabled) continue;
+                    r.enabled = false;
+                    hiddenMenus.Add(r);
+                }
+                // The win screen's backdrop, dark over the whole screen, is no part of its panel.
+                foreach (Renderer r in VrPanes.WinBackdrops)
+                {
+                    if (r == null || !r.enabled) continue;
+                    r.enabled = false;
+                    hiddenMenus.Add(r);
+                }
+                // Its trumpets and flags are drawn only in their own panes at the view's edges.
+                bool flagPane = VrPanes.WinFlags != null && menu.IsChildOf(VrPanes.WinFlags);
+                foreach (Renderer r in VrPanes.WinFlagParts)
+                {
+                    if (r == null || !r.enabled || (flagPane && r.transform.IsChildOf(menu))) continue;
                     r.enabled = false;
                     hiddenMenus.Add(r);
                 }

@@ -28,6 +28,7 @@ namespace BesiegeVR
         public const uint FlagKnob = 64u;
         public const uint FlagLeftAim = 65536u;
         public const uint FlagRightAim = 131072u;
+        public const uint FlagOnBar = 262144u;   // a ray is on a fanned bar or a part raised from one
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
         public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last
 

@@ -54,7 +54,7 @@ Answer `200`, 272 bytes, little-endian:
 | --- | --- | --- |
 | 0 | u32 | magic `0x31525642` ("BVR1") |
 | 4 | u32 | pose id, increments every headset frame |
-| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15) |
+| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15); bit 18 = a ray is on a fanned bar (`TopBar`, `BottomBar`) or a part raised from one: the bars keep their clicks though the mouse's pixel lies in a window's rectangle too |
 | 12 | u32 | runtime's recommended eye width |
 | 16 | u32 | recommended eye height |
 | 20 | f32 | display refresh, Hz |

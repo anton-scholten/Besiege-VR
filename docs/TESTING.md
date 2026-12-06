@@ -30,6 +30,8 @@ that way: `BESIEGEVR_CLICK_ISLAND=LevelSelect2 BESIEGEVR_AIM_AT=Surrounded`, the
 click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). Its opening title
 (`LevelTitle`) shows for about 3 s from 2 s after the click.
 
+`BESIEGEVR_TEST_WIN=<seconds>` wins the level that long after it loads: it starts the simulation and reports every objective met, so Besiege runs its own win screen (stamp, figures, buttons), with no machine and no controllers. Cottage, through `BESIEGEVR_CLICK_ISLAND=LevelSelect BESIEGEVR_CLICK_LEVEL=Cottage`, shows it about 75 s after launch.
+
 `BESIEGEVR_TRACE_HOVER=1` logs every 2 s the block under the mouse (`AddPiece.HoveredBlock`),
 whether Besiege thinks the interface covers it (`hudOccluding`, `IsPointerOverGameObject`) and the
 mouse, Besiege's progress bar and win condition (`progress: …`), on the title what the eye is
