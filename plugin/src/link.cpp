@@ -106,6 +106,12 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
         } else if (k == "rh") {
             float d = float(atof(v.c_str()));
             l.worldHit = d > 0 ? d : 0;
+        } else if (k == "ra") {
+            float a = 0, b = 0;
+            if (sscanf(v.c_str(), "%f,%f", &a, &b) == 2) {
+                l.handHit[0] = a > 0 ? a : 0;
+                l.handHit[1] = b > 0 ? b : 0;
+            }
         } else if (k == "mb") {
             l.menuBlur = v == "1";
         } else if (k == "u") {
@@ -124,7 +130,7 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                          const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
-                   const float* orbit, const float* knob) {
+                   const float* orbit, const float* knob, const WirePose* const* aims) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -149,6 +155,12 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
     if (knob) {
         flags |= kFlagKnob;
         putF(p + 212, knob[0]);
+    }
+    for (int h = 0; h < 2; h++) {
+        if (!aims || !aims[h]) continue;
+        flags |= h == 0 ? kFlagLeftAim : kFlagRightAim;
+        for (int k = 0; k < 3; k++) putF(p + 216 + 28 * h + 4 * k, aims[h]->pos[k]);
+        for (int k = 0; k < 4; k++) putF(p + 228 + 28 * h + 4 * k, aims[h]->ori[k]);
     }
     put32(p + 8, flags);
     if (aim) {

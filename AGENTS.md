@@ -211,8 +211,11 @@ each camera's mask; with every mask 0 no handle could be grabbed.
 The pointing hand's ray ends on what it meets: before the masks are taken the mod casts the same
 ray against the main (or title) camera's mask, triggers and Ignore Raycast left out (the islands'
 hit boxes stand in the air), and sends the distance in play-space metres (`rh=`); the plugin draws
-that hand's ray no longer. It ran 30 m on through planets and blocks. The other hand's ray, which
-picks nothing in the world, keeps its length.
+that hand's ray no longer. It ran 30 m on through planets and blocks. The other hand's ray, on no
+menu, ends on what it meets as well: the plugin sends each such hand's aim (offsets 216 and 244)
+and the mod answers with both distances (`ra=`). The title's own hit boxes (the expansions, the
+black hole) end a ray although they are triggers: the water world is drawn metres off its collider,
+and the ray went through it.
 
 **The hovered block's outline is drawn from each eye** (`VrOutline`). Besiege outlines the block
 or level object under the mouse with cakeslice's `OutlineEffect`: in LateUpdate a child camera of

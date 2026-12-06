@@ -745,22 +745,46 @@ namespace BesiegeVR
         /// planet instead of running 30 m on through it. Triggers (zones, the islands' hit boxes,
         /// which stand in the air over a level) and Ignore Raycast are left out. Called before the
         /// pointer takes the masks.</summary>
-        float WorldHit()
+        float WorldHit(Vector3 aimLocal, Quaternion aimTurn)
         {
             float best = 0f;
-            for (int i = 0; i < stack.Count && i < aimOrigins.Count; i++)
+            for (int i = 0; i < stack.Count && i < camAnchorPos.Count; i++)
             {
                 Camera c = stack[i];
                 if (c == null || !(c.CompareTag("MainCamera") || c == titleCamera) || camScale[i] <= 0f) continue;
                 float reach = Mathf.Max(c.farClipPlane, titleCamera == c ? TitleFar : 0f);
-                RaycastHit hit;
-                if (!Physics.Raycast(aimOrigins[i], aimRotations[i] * Vector3.forward, out hit, reach,
-                                     c.cullingMask & ~(1 << 2), QueryTriggerInteraction.Ignore)) continue;
-                float metres = hit.distance / camScale[i];
-                if (best <= 0f || metres < best) best = metres;
+                Vector3 from = camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]);
+                Vector3 along = camAnchorRot[i] * aimTurn * Vector3.forward;
+                float metres = RayHit(from, along, reach, c.cullingMask & ~(1 << 2)) / camScale[i];
+                if (metres > 0f && (best <= 0f || metres < best)) best = metres;
             }
             return best;
         }
+
+        /// <summary>
+        /// World units to the first solid collider, or to one of the mod's own hit boxes (title
+        /// expansions: triggers round where they are drawn, the water planet metres off its
+        /// collider); 0 for nothing. Other triggers are left out: the islands' level boxes
+        /// stand in the air over the buildings.
+        /// </summary>
+        static float RayHit(Vector3 from, Vector3 along, float reach, int mask)
+        {
+            RaycastHit hit;
+            float best = Physics.Raycast(from, along, out hit, reach, mask, QueryTriggerInteraction.Ignore) ? hit.distance : 0f;
+            if (VrTitleFx.TitleBoxCount > 0)
+            {
+                int n = Physics.RaycastNonAlloc(from, along, triggerHits, best > 0f ? best : reach, mask, QueryTriggerInteraction.Collide);
+                for (int k = 0; k < n; k++)
+                    if (triggerHits[k].collider != null && triggerHits[k].collider.isTrigger && VrTitleFx.IsTitleBox(triggerHits[k].collider)
+                        && (best <= 0f || triggerHits[k].distance < best))
+                        best = triggerHits[k].distance;
+            }
+            return best;
+        }
+        static readonly RaycastHit[] triggerHits = new RaycastHit[16];
+
+        /// <summary>Per hand (0 left, 1 right): metres along its ray on no menu to the world, 0 for nothing.</summary>
+        readonly float[] handHits = new float[2];
 
         /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
         string BuildQuery()
@@ -772,6 +796,9 @@ namespace BesiegeVR
                    + "&o=" + VrSettings.MenuOpacity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + (VrSettings.MenuBlur ? "&mb=1" : "")
                    + (worldHit > 0f ? "&rh=" + worldHit.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
+                   + (handHits[0] > 0f || handHits[1] > 0f
+                      ? "&ra=" + handHits[0].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ","
+                        + handHits[1].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
                    + arrange.TakeQuery();
         }
 
@@ -1110,6 +1137,10 @@ namespace BesiegeVR
 
             // For the next frame's picking: the controller ray, mapped into the world the
             // same way the eyes were.
+            // Each hand's ray on no menu ends on what it meets as well, not only the pointing one's.
+            for (int h = 0; h < 2; h++)
+                handHits[h] = Link.HandAimActive[h]
+                    ? WorldHit(unturn * (Link.HandAimPos[h] - originPosition), unturn * Link.HandAimRot[h]) : 0f;
             worldHit = 0f;
             if (Pointing())
             {
@@ -1136,7 +1167,7 @@ namespace BesiegeVR
                     aimOrigins.Add(camAnchorPos[i] + camAnchorRot[i] * (aimLocal * camScale[i]));
                     aimRotations.Add(camAnchorRot[i] * aimTurn);
                 }
-                worldHit = WorldHit();
+                worldHit = WorldHit(aimLocal, aimTurn);
                 pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
                 if (aimAt != null && Time.unscaledTime >= nextAimLog)
                 {

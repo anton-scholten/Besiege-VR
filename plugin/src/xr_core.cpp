@@ -195,6 +195,7 @@ struct XrHelper::Impl {
     Swapchain spinnerSc;
     bool modalLogged = false;
     bool gameLoading = false;  // the mod says a scene is loading (b=1): Besiege's are asynchronous
+    float handHit[2] = {0, 0}; // ra=: the same for each hand's ray on no menu
     float worldHit = 0;        // the mod's rh=: metres to what the world pointer's ray meets, 0 for nothing
     bool stalled() const {
         if (gameLoading) return true;
@@ -2107,6 +2108,8 @@ struct XrHelper::Impl {
         if (input && latest.valid()) input->gameSize(latest.winW, latest.winH);
         gameLoading = latest.loading;
         worldHit = latest.worldHit;
+        handHit[0] = latest.handHit[0];
+        handHit[1] = latest.handHit[1];
         bool nowArranging = latest.arrange;
         if (nowArranging != arrange) {
             arrange = nowArranging;
@@ -2168,11 +2171,23 @@ struct XrHelper::Impl {
             handWire[h].ori[2] = g.orientation.z, handWire[h].ori[3] = g.orientation.w;
             hands[h] = &handWire[h];
         }
+        // Each hand whose ray is on no menu: its aim, so the mod can say where that ray meets the
+        // world (ra=); the world pointer's own hand comes as rh= as well.
+        WirePose aimHandWire[2];
+        const WirePose* aimHands[2] = {nullptr, nullptr};
+        for (int h = 0; h < 2 && haveControllers; h++) {
+            XrPosef a;
+            if (!result.ray[h] || result.rayLength[h] < kLaserLength || !controllers.aim(h, eyeTime, local, a)) continue;
+            aimHandWire[h].pos[0] = a.position.x, aimHandWire[h].pos[1] = a.position.y, aimHandWire[h].pos[2] = a.position.z;
+            aimHandWire[h].ori[0] = a.orientation.x, aimHandWire[h].ori[1] = a.orientation.y;
+            aimHandWire[h].ori[2] = a.orientation.z, aimHandWire[h].ori[3] = a.orientation.w;
+            aimHands[h] = &aimHandWire[h];
+        }
         float hz = frame.predictedDisplayPeriod > 0 ? 1e9f / float(frame.predictedDisplayPeriod) : 0;
         const float walk[2] = {result.walkX, result.walkY};
         const float orbit[2] = {result.orbitX, 0};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;
@@ -2287,6 +2302,8 @@ struct XrHelper::Impl {
             // Into the world, the ray ends on what the game's picking meets (the mod's raycast
             // along the same ray, a game frame old): a block, a level object, a planet.
             if (h == result.worldHand && worldHit > 0) len = std::max(0.02f, std::min(len, worldHit));
+            // The other hand's ray, on no menu, ends on what it meets too (ra=).
+            else if (result.rayLength[h] >= kLaserLength && handHit[h] > 0) len = std::max(0.02f, std::min(len, handHit[h]));
             V3 along = rotate(handPose.orientation, {0, 0, -1});
             V3 origin = of(handPose.position);
             V3 toHead = sub(of(head.position), origin);

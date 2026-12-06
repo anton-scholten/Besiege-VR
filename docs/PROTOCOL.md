@@ -41,19 +41,20 @@ Optional parameters, all about Besiege's menus:
 | `z` | `1` | Arrange mode: put every menu back in its default place. |
 | `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
 | `rh` | metres | How far along the world pointer's ray (play space) the first collider the game would pick lies; the plugin ends that hand's drawn ray there. Absent: nothing hit, full length. |
+| `ra` | `left,right` metres | The same for each hand's aim ray sent at offsets 216 and 244 (a ray on no menu), 0 for a hand with nothing hit or no aim; the plugin ends the other hand's drawn ray there too. Absent: neither hit. |
 | `o` | 0-1 | How opaque menus' dark backgrounds are (`menuOpacity`, the VR MOD options tab): menus other than the game view are keyed by brightness with at least this alpha. 0: no background, only what Besiege draws bright; 1: opaque. Default 0.72. |
 
 `d`, `t` and `z` are events: each request carries only what happened since the one
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 216 bytes, little-endian:
+Answer `200`, 272 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
 | 0 | u32 | magic `0x31525642` ("BVR1") |
 | 4 | u32 | pose id, increments every headset frame |
-| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes |
+| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15) |
 | 12 | u32 | runtime's recommended eye width |
 | 16 | u32 | recommended eye height |
 | 20 | f32 | display refresh, Hz |
@@ -65,6 +66,8 @@ Answer `200`, 216 bytes, little-endian:
 | 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
 | 204 | 2 × f32 | right thumbstick (x right, y unused, 0), if flags bit 5: the game camera orbits round its target, 90° a second at full tilt |
 | 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed with the left ray on no menu); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
+| 216 | 28 bytes | left controller's aim pose, if flags bit 16: its ray is on no menu (the mod answers with `ra`) |
+| 244 | 28 bytes | right controller's aim pose, if flags bit 17 |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -90,7 +93,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 216 bytes:
+does, Monado does not), the answer continues after the 272 bytes:
 
 | Size | Field |
 | --- | --- |
