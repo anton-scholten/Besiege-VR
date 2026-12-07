@@ -61,8 +61,8 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
 | | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
-| | Right stick up/down / left/right | Zoom / orbit the camera round what it looks at |
-| | Right stick click | Middle click: centre the camera on what you point at |
+| | Right stick up/down / left/right | Move yourself up / down; orbit the camera round what it looks at (push left, the view turns left). Up/down scrolls a menu the ray is on |
+| | Right stick click | Middle click: centre the camera on what you point at (and undo your walking and rising) |
 | | Right A / B | `Space` (simulate) / `Escape` |
 | `Alt+V` | | VR on / off |
 | `Alt+R` | Left X | Recentre |
@@ -150,7 +150,8 @@ the page is in your browser on the desktop.
 they also circle it slowly by themselves. Point at a continent or planet and what it is stands
 under the Besiege logo. The expansions' two worlds and the multiverse stand near you on the left,
 as the sandboxes' statue does on the right; they and the multiverse's black hole are clicked
-anywhere on what you see of them.
+anywhere on what you see of them. Without the expansions the others circle all the same. Turn
+round: a black sheep floats behind you.
 
 **A world's islands** (click a continent on the title's planet) are seen level from above; turn
 round them with the right stick and walk over them with the left; the sea runs to the horizon. A level is picked anywhere

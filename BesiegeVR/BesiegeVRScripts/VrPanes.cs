@@ -21,6 +21,7 @@ namespace BesiegeVR
         public bool SeeThrough;  // drawn over black, black see-through in VR (the fanned bars, raised parts)
         public bool OwnPicture;  // drawn alone into a picture of its own (VrRig.RenderRaised)
         public int EyeOnly;      // 1 left, 2 right: one eye's half of the hovered item's model (VrPreview)
+        public Vector2 Anchor = new Vector2(-1f, -1f);   // a popup: where the plugin grows it from (VrFanUi.Raised.Anchor)
     }
 
     /// <summary>

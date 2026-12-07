@@ -1800,6 +1800,16 @@ namespace BesiegeVR
                 {
                     Renderer own;
                     if (!selectedLook.TryGetValue(m.T, out own)) own = OwnBacking(m);
+                    // The skins tool shows itself selected by a red square inside its own backing
+                    // (BG/Active, MenuPinkRed): drawn deeper than the rounded tile, it was hidden
+                    // behind it. Showing, it is the tile's look, and is hidden for drawing too.
+                    Renderer inner = own != null ? ShownInside(own) : null;
+                    if (inner != null)
+                    {
+                        own.enabled = false;
+                        drawHidden.Add(own);
+                        own = inner;
+                    }
                     Material material = own != null ? own.sharedMaterial : (m.Block ? null : backingMaterial);
                     // A selected tool's red is the game's per-renderer colour over a dark material.
                     if (own != null) own.GetPropertyBlock(block);
@@ -1813,6 +1823,25 @@ namespace BesiegeVR
                     }
                     PlaceBacking(m, material);
                 }
+        }
+
+        // A child of a button's own backing drawing over the same square, switched on (a selected look).
+        static Renderer ShownInside(Renderer own)
+        {
+            Transform t = own.transform;
+            Bounds ob = own.bounds;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform child = t.GetChild(i);
+                if (!child.gameObject.activeInHierarchy) continue;
+                Renderer r = child.GetComponent<Renderer>();
+                if (r == null || !r.enabled || r.GetComponent<MeshFilter>() == null) continue;
+                Bounds b = r.bounds;
+                if (Mathf.Abs(b.size.x - ob.size.x) > ob.size.x * 0.3f || Mathf.Abs(b.size.y - ob.size.y) > ob.size.y * 0.3f) continue;
+                if (!b.Contains(new Vector3(ob.center.x, ob.center.y, b.center.z))) continue;
+                return r;
+            }
+            return null;
         }
 
         // A direct child drawing a plain square about the button's own size, behind it.
@@ -2150,6 +2179,7 @@ namespace BesiegeVR
             public Rect Rect;
             public Rect Content;     // what it draws, measured where it is drawn; Rect is rounded up (Settle)
             public Vector2 Shift;    // window pixels (y down) it is moved by for its own render: Besiege put it partly off screen
+            public Vector2 Anchor = new Vector2(-1f, -1f);   // a popup: its tool's edge facing it, window pixels (y down); the plugin grows it from there
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -2252,6 +2282,20 @@ namespace BesiegeVR
             return r;
         }
 
+        // The middle of the tool's edge that faces its popup: the plugin shows popups larger,
+        // grown from there, so they stay on their tool. Grown from the popup's own bottom edge,
+        // symmetry's stood off its tool (its rectangle takes in a square behind the tool).
+        static void AnchorAt(Raised up, Transform tool)
+        {
+            Rect b;
+            if (up == null || !VrPanes.ColliderRect(tool, out b)) return;
+            Vector2 d = up.Rect.center - b.center;
+            if (Mathf.Abs(d.y) * b.width >= Mathf.Abs(d.x) * b.height)
+                up.Anchor = new Vector2(b.center.x, d.y < 0f ? b.yMin : b.yMax);
+            else
+                up.Anchor = new Vector2(d.x < 0f ? b.xMin : b.xMax, b.center.y);
+        }
+
         bool Open(Transform t, float minW, float minH, out Rect r)
         {
             return t != null && t.gameObject.activeInHierarchy && DrawnRect(t, out r) && r.width >= minW && r.height >= minH
@@ -2313,13 +2357,13 @@ namespace BesiegeVR
                     Rect capRect, c;
                     if (cap != null && ColliderLocal(m.T, out c) && LocalRect(cap.GetComponent<Renderer>(), m.T, out capRect)
                         && capRect.center.y <= c.center.y + c.height * 0.03f && Open(child, 30f, 30f, out r))
-                        AddRaised(menu, 2, "drop", child, r);
+                        AnchorAt(AddRaised(menu, 2, "drop", child, r), m.T);
                     if (child.name == "BG")
                         foreach (Transform options in child)
                             if (options.name.StartsWith("Advanced") && Open(options, 30f, 30f, out r))
-                                AddRaised(menu, 2, "drop", options, r);
+                                AnchorAt(AddRaised(menu, 2, "drop", options, r), m.T);
                     // A fold-out open below its button (more, info).
-                    if (IsFoldOut(child) && Open(child, m.W * 0.5f, m.H * 1.5f, out r)) AddRaised(menu, 2, "fold", child, r);
+                    if (IsFoldOut(child) && Open(child, m.W * 0.5f, m.H * 1.5f, out r)) AnchorAt(AddRaised(menu, 2, "fold", child, r), m.T);
                 }
             }
             // Settings' panel, a window of its own in VR: in front of the player, not on the bar.

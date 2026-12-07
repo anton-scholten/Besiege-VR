@@ -124,7 +124,9 @@ namespace BesiegeVR
                 if (p.Group.Length > 0 || keyed) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
                 if (keyed) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
                 int flags = (p.SoftKey ? 1 : 0) | (p.EyeOnly == 1 ? 2 : p.EyeOnly == 2 ? 4 : 0);
-                if (keyed && flags != 0) sb.Append(',').Append(flags);
+                bool anchored = keyed && p.Anchor.x >= 0f && p.Anchor.y >= 0f;
+                if (keyed && (flags != 0 || anchored)) sb.Append(',').Append(flags);
+                if (anchored) sb.Append(',').Append((int)p.Anchor.x).Append(',').Append((int)p.Anchor.y);
             }
             return sb.ToString();
         }

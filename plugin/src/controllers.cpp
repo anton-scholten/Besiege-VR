@@ -679,10 +679,11 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         out.walkY = left.y;
     }
 
-    // Right stick up/down zooms, a notch every few frames while held; sideways orbits the camera
-    // (the mod turns Besiege's MouseOrbit when sideways leads); its click is a middle click where
-    // the ray points, which in Besiege centres the camera on the block or object under it. Both
-    // axes go to the mod as they are: on the title they turn the planet and its worlds.
+    // The right stick orbits the camera (the mod turns Besiege's MouseOrbit: sideways round,
+    // up and down over what it orbits); its click is a middle click where the ray points, which
+    // in Besiege centres the camera on the block or object under it. Both axes go to the mod as
+    // they are: on the title they turn the planet and its worlds. Up and down is the mouse wheel
+    // only with a ray on a menu, to scroll its list; in the world the wheel zoomed the camera.
     XrVector2f right = m.getStick(kRight);
     if (!m.barHeld(kRight) && (std::fabs(right.x) > kStickDead || std::fabs(right.y) > kStickDead)) {
         out.orbit = true;
@@ -690,7 +691,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         out.orbitY = right.y;
     }
     if (!arrange) m.setButton(m.middleDown, 2, m.getBool(m.arrangeToggle, kRight));
-    if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight)) {
+    if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight) && onMenu >= 0) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;
     } else {

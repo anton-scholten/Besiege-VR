@@ -207,11 +207,79 @@ namespace BesiegeVR
             return null;
         }
 
+        // The Broken Beyond's sun (SPACE DLC/Sun) has two LookAtCamera quads: its glow, 0.8 m
+        // behind the sun along Besiege's flat camera, and a rim at its middle. Seen from the
+        // headset the glow stood off the sun to one side and both were planes at a slant. For the
+        // eyes' render each stands on the line from the head through the sun, as far behind it
+        // as it was along the title camera, and faces the head; put back after.
+        readonly List<Transform> sunQuads = new List<Transform>();
+        readonly List<Vector3> sunQuadPos = new List<Vector3>();
+        readonly List<Quaternion> sunQuadRot = new List<Quaternion>();
+        Transform sun;
+        int sunScene = -1;
+        bool sunTurned;
+
+        void FaceSun(Camera title, Vector3 head)
+        {
+            if (sunScene != Application.loadedLevel)
+            {
+                sunScene = Application.loadedLevel;
+                GameObject g = GameObject.Find("Mover/MAIN/DLCS/SPACE DLC/Sun");
+                sun = g != null ? g.transform : null;
+                sunQuads.Clear();
+                if (sun != null)
+                    for (int i = 0; i < sun.childCount; i++)
+                        if (sun.GetChild(i).GetComponent<LookAtCamera>() != null) sunQuads.Add(sun.GetChild(i));
+            }
+            if (sun == null || !sun.gameObject.activeInHierarchy || sunQuads.Count == 0) return;
+            Vector3 c = sun.position, away = c - head;
+            if (away.sqrMagnitude < 1e-6f) return;
+            away.Normalize();
+            sunQuadPos.Clear();
+            sunQuadRot.Clear();
+            Vector3 forward = title.transform.forward;
+            foreach (Transform q in sunQuads)
+            {
+                if (q == null)
+                {
+                    sunQuadPos.Add(Vector3.zero);
+                    sunQuadRot.Add(Quaternion.identity);
+                    continue;
+                }
+                sunQuadPos.Add(q.position);
+                sunQuadRot.Add(q.rotation);
+                q.position = c + away * Vector3.Dot(q.position - c, forward);
+                q.rotation = Quaternion.LookRotation(-away, title.transform.up);
+            }
+            sunTurned = true;
+        }
+
+        void UnfaceSun()
+        {
+            if (!sunTurned) return;
+            sunTurned = false;
+            for (int i = 0; i < sunQuads.Count && i < sunQuadPos.Count; i++)
+                if (sunQuads[i] != null)
+                {
+                    sunQuads[i].position = sunQuadPos[i];
+                    sunQuads[i].rotation = sunQuadRot[i];
+                }
+        }
+
+        int blackHoleScene = -1;
+
+        readonly VrBlackSheep sheep = new VrBlackSheep();
+
         public void FaceHead(Camera title, Vector3 head)
         {
             if (title == null) return;
+            FaceSun(title, head);
+            sheep.Update(VrRig.Leveled(title.transform) ? null : title, head, title.transform.forward);
             if (blackHole == null)
             {
+                // Looked for once a scene: a search of every script, and with no black hole every frame.
+                if (blackHoleScene == Application.loadedLevel) return;
+                blackHoleScene = Application.loadedLevel;
                 blackHole = FindBlackHole();
                 if (blackHole == null) return;
             }
@@ -240,6 +308,7 @@ namespace BesiegeVR
 
         public void UnfaceHead()
         {
+            UnfaceSun();
             if (!blackHoleTurned) return;
             blackHoleTurned = false;
             if (blackHole != null) blackHole.rotation = blackHoleKept;
@@ -607,6 +676,7 @@ namespace BesiegeVR
             if (comBody != null) comBody.centerOfMass = comRest;
             comBody = null;
             stars.Destroy();
+            sheep.Destroy();
             foreach (Renderer r in hidden)
                 if (r != null) r.enabled = true;
             hidden.Clear();
@@ -804,7 +874,15 @@ namespace BesiegeVR
         {
             Transform space = main.Find("DLCS/SPACE DLC"), water = main.Find("DLCS/WATER DLC");
             Transform hole = FindBlackHole();
-            if (space == null || water == null) return false;
+            // Either expansion may be missing (not owned: Besiege destroys it, DestroyOnMissingDlc);
+            // the others circle all the same. Requiring both left a player without them no orbits.
+            if (System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_NODLC") != null)
+            {
+                // As if neither were installed, for a test.
+                if (space != null) Object.DestroyImmediate(space.gameObject);
+                if (water != null) Object.DestroyImmediate(water.gameObject);
+                space = water = null;
+            }
             planet = FindPlanet(main);
             VrLog.Info("title: the worlds circle " + (planet != null ? planet.name : "MAIN's origin"));
             placed.Clear();
@@ -1483,6 +1561,149 @@ namespace BesiegeVR
             t.SetPixels(px);
             t.Apply(true);
             return t;
+        }
+    }
+}
+
+namespace BesiegeVR
+{
+    /// <summary>
+    /// A black sheep floating behind the player on the title: opposite the logo through the
+    /// player, at eye height, turning and bobbing slowly, so it is there when the player turns
+    /// round. A copy of Besiege's own sheep (the level prefab SheepV2, in memory from the start:
+    /// its sheep/Vis mesh and SheepBody material) with the wool of its texture painted black: the
+    /// light, unsaturated pixels darkened, the face and feet kept. The texture is not readable:
+    /// it is copied through a RenderTexture. Drawn by the title camera on the planet's layer;
+    /// destroyed when the title is left.
+    /// </summary>
+    public class VrBlackSheep
+    {
+        const float DistanceMetres = 3f;   // from the player, as the logo stands in front
+        const float LengthMetres = 1.1f;   // nose to tail
+        const float BobMetres = 0.08f, BobSeconds = 7f, TurnDegreesPerSecond = 7f;
+
+        GameObject root;
+        Material material;
+        Texture2D wool;
+        bool failed;
+        float size = 1f;   // the copy's length in its own units
+        static readonly bool inFront = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SHEEP") == "front";
+
+        public void Update(Camera title, Vector3 head, Vector3 forward)
+        {
+            if (title == null)
+            {
+                Destroy();
+                return;
+            }
+            if (root == null && !failed) Make(title);
+            if (root == null) return;
+            Vector3 flat = new Vector3(forward.x, 0f, forward.z);
+            if (flat.sqrMagnitude < 1e-6f) flat = Vector3.forward;
+            flat.Normalize();
+            if (inFront) flat = -flat;   // BESIEGEVR_TEST_SHEEP=front: for a test with a still head
+            float scale = VrRig.TitleScale, t = Time.unscaledTime;
+            float bob = Mathf.Sin(t * 2f * Mathf.PI / BobSeconds) * BobMetres;
+            root.transform.position = head - flat * (DistanceMetres * scale) + Vector3.up * (bob * scale);
+            root.transform.rotation = Quaternion.AngleAxis(t * TurnDegreesPerSecond, Vector3.up)
+                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.37f) * 12f, Vector3.right)
+                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.23f) * 9f, Vector3.forward);
+            root.transform.localScale = Vector3.one * (LengthMetres * scale / size);
+        }
+
+        void Make(Camera title)
+        {
+            failed = true;   // until it is made: one try a title
+            GameObject prefab = null;
+            foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
+                if (go.name == "SheepV2" && !go.scene.IsValid()) { prefab = go; break; }
+            Transform vis = prefab != null ? prefab.transform.Find("sheep/Vis") : null;
+            MeshFilter mf = vis != null ? vis.GetComponent<MeshFilter>() : null;
+            MeshRenderer mr = vis != null ? vis.GetComponent<MeshRenderer>() : null;
+            if (mf == null || mr == null || mf.sharedMesh == null || mr.sharedMaterial == null)
+            {
+                VrLog.Info("title: no black sheep (SheepV2 not loaded)");
+                return;
+            }
+            GameObject planet = GameObject.Find("Mover/MAIN/Planet");
+            int layer = planet != null ? planet.layer : 0;
+            if ((title.cullingMask & (1 << layer)) == 0)
+            {
+                VrLog.Info("title: no black sheep (layer " + layer + " not drawn)");
+                return;
+            }
+            material = new Material(mr.sharedMaterial);
+            Texture source = mr.sharedMaterial.mainTexture;
+            wool = source != null ? Blacken(source) : null;
+            if (wool != null) material.mainTexture = wool;
+            else material.color = new Color(0.12f, 0.12f, 0.13f, 1f);
+
+            root = new GameObject("BesiegeVR BlackSheep");
+            root.layer = layer;
+            GameObject body = new GameObject("Vis");
+            body.layer = layer;
+            body.transform.SetParent(root.transform, false);
+            // As the prefab has it (lying on its side in the mesh's own axes), about the middle.
+            body.transform.localRotation = vis.localRotation;
+            body.transform.localScale = vis.lossyScale;
+            Bounds b = mf.sharedMesh.bounds;
+            body.transform.localPosition = -(body.transform.localRotation * Vector3.Scale(b.center, body.transform.localScale));
+            body.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            MeshRenderer r = body.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            Vector3 extent = body.transform.localRotation * Vector3.Scale(b.size, body.transform.localScale);
+            size = Mathf.Max(Mathf.Abs(extent.x), Mathf.Max(Mathf.Abs(extent.y), Mathf.Abs(extent.z)));
+            if (size < 1e-4f) size = 1f;
+            failed = false;
+            VrLog.Info("title: black sheep made (mesh " + mf.sharedMesh.name + ", texture " + (source != null ? source.name : "none") + (wool != null ? " painted" : " tinted") + ")");
+        }
+
+        // The texture with its wool black: light grey and white pixels darkened to charcoal, their
+        // shading kept; coloured or dark ones (face, feet, eyes) as they are.
+        static Texture2D Blacken(Texture source)
+        {
+            int w = source.width, h = source.height;
+            if (w <= 0 || h <= 0) return null;
+            RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+            RenderTexture was = RenderTexture.active;
+            Texture2D copy = new Texture2D(w, h, TextureFormat.RGBA32, true);
+            try
+            {
+                Graphics.Blit(source, rt);
+                RenderTexture.active = rt;
+                copy.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            }
+            finally
+            {
+                RenderTexture.active = was;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+            Color32[] px = copy.GetPixels32();
+            for (int i = 0; i < px.Length; i++)
+            {
+                Color32 c = px[i];
+                int max = Mathf.Max(c.r, Mathf.Max(c.g, c.b)), min = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
+                if (max < 120 || max - min > 40) continue;
+                float k = 0.16f;
+                px[i] = new Color32((byte)(c.r * k), (byte)(c.g * k), (byte)(c.b * k + 2), c.a);
+            }
+            copy.SetPixels32(px);
+            copy.Apply(true);
+            copy.name = "BesiegeVR BlackWool";
+            return copy;
+        }
+
+        public void Destroy()
+        {
+            if (root != null) Object.Destroy(root);
+            root = null;
+            if (material != null) Object.Destroy(material);
+            material = null;
+            if (wool != null) Object.Destroy(wool);
+            wool = null;
+            failed = false;
         }
     }
 }

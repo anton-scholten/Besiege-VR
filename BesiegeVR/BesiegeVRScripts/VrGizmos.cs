@@ -19,6 +19,45 @@ namespace BesiegeVR
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         readonly List<ScaleRelativeToCamera> found = new List<ScaleRelativeToCamera>();
+        // What Unity's mouse events saw the button go down on (SendMouseEvents.m_MouseDownHit,
+        // private): the handle being dragged, without searching the scene.
+        static readonly System.Reflection.FieldInfo downHit = DownHitField();
+        static System.Reflection.FieldInfo hitTarget;
+
+        static System.Reflection.FieldInfo DownHitField()
+        {
+            System.Type sme = typeof(Camera).Assembly.GetType("UnityEngine.SendMouseEvents");
+            return sme != null ? sme.GetField("m_MouseDownHit", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) : null;
+        }
+
+        TransformTool HeldTool()
+        {
+            if (dragging != null && dragging.isActiveAndEnabled && (bool)wasClicked.GetValue(dragging)) return dragging;
+            System.Array hits = downHit != null ? downHit.GetValue(null) as System.Array : null;
+            if (hits == null) return null;
+            foreach (object info in hits)
+            {
+                if (hitTarget == null) hitTarget = info.GetType().GetField("target");
+                GameObject go = hitTarget != null ? hitTarget.GetValue(info) as GameObject : null;
+                if (go == null) continue;
+                TransformTool t = go.GetComponentInParent<TransformTool>();
+                if (t != null && t.isActiveAndEnabled && (bool)wasClicked.GetValue(t)) return t;
+            }
+            return null;
+        }
+
+        const System.Reflection.BindingFlags Own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        static readonly System.Reflection.FieldInfo wasClicked = typeof(TransformTool).GetField("wasClicked", Own);
+        static readonly System.Reflection.FieldInfo lastMove = typeof(TransformTool).GetField("lastMove", Own);
+        static readonly System.Reflection.FieldInfo clickOffset = typeof(TransformTool).GetField("clickOffset", Own);
+        static readonly System.Reflection.FieldInfo deltaAngle = typeof(TransformTool).GetField("deltaAngle", Own);
+        static readonly System.Reflection.FieldInfo localDir = typeof(TransformTool).GetField("localDir", Own);
+        static readonly System.Reflection.MethodInfo mouseOffset = typeof(TransformTool).GetMethod("GetMouseOffset", Own);
+
+        TransformTool dragging;
+        Vector3 dragFacing, lastRing;
+        bool haveRing;
+        float nextDragLog;
         float nextScan;
         int scanScene = -1;
 
@@ -44,6 +83,97 @@ namespace BesiegeVR
                 float d = plane.GetDistanceToPoint(s.transform.position) * s.objectScale * VrSettings.GizmoScale;
                 Vector3 v = rest * d;
                 s.transform.localScale = new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
+            }
+        }
+    
+        /// <summary>
+        /// A handle held in the world follows the controller ray. Besiege drags its handles in the
+        /// tool's LateUpdate (TransformTool.OnClickDrag) only when the cursor has moved a pixel, and
+        /// the pointer's pixel stands still while the ray moves (VrPointer): the drag ran only on
+        /// stray pixel moves, and then all at once. Moving: the ray meets a plane through the handle
+        /// facing Camera.main's transform, which is Besiege's camera, not the ray; seen from the
+        /// player (on the table above all) that plane lay almost along the ray, and a small turn of
+        /// the hand threw the block far. Turning: the angle is the mouse's travel (Mouse X/Y), and
+        /// the mouse does not travel.
+        /// So right after the pointer is aimed for the next frame, the held handle is dragged here:
+        /// moving with Besiege's camera turned for the call to face along the ray as it was when the
+        /// drag began, the offset of the grab taken again on that plane; turning by the angle the
+        /// ray swept round the ring (its hit on the ring's plane about the handle's middle), added to
+        /// the tool's own angle. Besiege's own call that frame then sees no cursor move and returns.
+        /// </summary>
+        public void Drag(Vector3 origin, Vector3 direction)
+        {
+            TransformTool held = null;
+            if (wasClicked != null && lastMove != null && InputManager.LeftMouseButtonHeld()) held = HeldTool();
+            if (held == null)
+            {
+                dragging = null;
+                return;
+            }
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            bool turning = held is BlockRotateTool || held is EntityRotateTool;
+            bool begun = held != dragging;
+            if (begun)
+            {
+                dragging = held;
+                dragFacing = direction;
+                haveRing = false;
+            }
+            Transform ct = cam.transform;
+            Quaternion keep = ct.rotation;
+            try
+            {
+                if (turning)
+                {
+                    Vector3 n = held.transform.up, c = held.GizmoPosition;
+                    Plane ring = new Plane(n, c);
+                    Ray ray = new Ray(origin, direction);
+                    float d;
+                    if (ring.Raycast(ray, out d))
+                    {
+                        Vector3 v = Vector3.ProjectOnPlane(ray.GetPoint(d) - c, n);
+                        if (v.sqrMagnitude > 1e-8f)
+                        {
+                            if (haveRing && deltaAngle != null && localDir != null)
+                            {
+                                float a = Mathf.Atan2(Vector3.Dot(Vector3.Cross(lastRing, v), n), Vector3.Dot(lastRing, v)) * Mathf.Rad2Deg;
+                                held.RotateGizmoAround(c, n, a);
+                                deltaAngle.SetValue(held, (float)deltaAngle.GetValue(held) + a);
+                                localDir.SetValue(held, held.InverseGizmoDirection(held.transform.up));
+                            }
+                            lastRing = v;
+                            haveRing = true;
+                        }
+                    }
+                }
+                else
+                {
+                    ct.rotation = Quaternion.LookRotation(dragFacing, keep * Vector3.up);
+                    if (begun && clickOffset != null)
+                    {
+                        // The translate tools have a private GetMouseOffset of their own (across the
+                        // surface's normal), not an override: take the tool's own first.
+                        System.Reflection.MethodInfo m = held.GetType().GetMethod("GetMouseOffset", Own);
+                        if (m == null) m = mouseOffset;
+                        if (m != null)
+                        {
+                            clickOffset.SetValue(held, Vector3.zero);
+                            clickOffset.SetValue(held, m.Invoke(held, null));
+                        }
+                    }
+                }
+                lastMove.SetValue(held, new Vector2(-1f, -1f));
+                held.OnClickDrag();
+            }
+            finally
+            {
+                ct.rotation = keep;
+            }
+            if (Time.unscaledTime >= nextDragLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                nextDragLog = Time.unscaledTime + 1f;
+                VrLog.Info("gizmo drag: " + held.GetType().FullName + (turning ? " turned " + (deltaAngle != null ? ((float)deltaAngle.GetValue(held)).ToString("F1") : "?") : " at " + held.GizmoPosition.ToString("F2")));
             }
         }
     }

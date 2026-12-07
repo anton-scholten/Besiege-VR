@@ -562,6 +562,20 @@ namespace BesiegeVR
                         }
                         continue;
                     }
+                    if (root.StartsWith("asset:"))
+                    {
+                        // Loaded objects of that name, scene or not (prefabs in memory).
+                        string want = root.Substring(6);
+                        int n = 0;
+                        foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
+                            if (go.name == want && n++ < 3)
+                            {
+                                VrLog.Info("dump: asset " + want + " scene=" + go.scene.IsValid() + " parent=" + (go.transform.parent != null ? go.transform.parent.name : "-"));
+                                VrCommands.DumpTree(go.transform, "");
+                            }
+                        if (n == 0) VrLog.Info("dump: no asset " + want);
+                        continue;
+                    }
                     if (root.StartsWith("type:"))
                     {
                         // Every object carrying a behaviour of that type (no loader, no blacklist).
@@ -994,7 +1008,8 @@ namespace BesiegeVR
 
         // The right stick sideways turns Besiege's own camera round what it orbits (the machine,
         // or the block centred by a middle click), as dragging with the right mouse button does.
-        /// <summary>The right stick sideways, only while sideways leads: up and down is the zoom.</summary>
+        // Up and down moves the player up and down instead (Rise).
+        /// <summary>The right stick sideways, only while sideways leads.</summary>
         float SidewaysStick()
         {
             return Mathf.Abs(Link.Orbit) > Mathf.Abs(Link.OrbitY) ? Link.Orbit : 0f;
@@ -1003,19 +1018,37 @@ namespace BesiegeVR
         void Orbit()
         {
             float stick = SidewaysStick();
+            if (TestStick().Length == 2) stick = Mathf.Abs(testStick[0]) > Mathf.Abs(testStick[1]) ? testStick[0] : 0f;
             if (Mathf.Abs(stick) < 0.01f) return;
             // On the table the anchor keeps its own heading (tableYaw), so the game camera's
             // turning showed nothing: the stick turns the table instead, about what it orbits.
             if (VrSettings.Mode == VrSettings.ModeTable)
             {
-                if (tableYawSet) tableYaw = Mathf.Repeat(tableYaw + stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+                if (tableYawSet) tableYaw = Mathf.Repeat(tableYaw - stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
                 return;
             }
             MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
             if (orbit == null) orbit = Object.FindObjectOfType<MouseOrbit>();
             if (orbit == null || !orbit.isActive) return;
-            orbit.x += stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime;
+            // Stick left turns the view left: the camera goes round the other way.
+            orbit.x -= stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime;
         }
+
+        // The right stick up and down moves the player straight up and down: part of the walk
+        // (walked.y), at the walk's speed, so recentring, a new scene and a middle click undo it.
+        void Rise(float scale)
+        {
+            float up = Mathf.Abs(Link.OrbitY) > Mathf.Abs(Link.Orbit) ? Link.OrbitY : 0f;
+            if (TestStick().Length == 2) up = Mathf.Abs(testStick[1]) > Mathf.Abs(testStick[0]) ? testStick[1] : 0f;
+            if (Mathf.Abs(up) < 0.1f) return;
+            walked.y += up * WalkUnitsPerSecond(scale) * Time.unscaledDeltaTime;
+            if (Time.unscaledTime >= nextRiseLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                nextRiseLog = Time.unscaledTime + 2f;
+                VrLog.Info("rise: stick " + up.ToString("F2") + ", walked " + walked.ToString("F1"));
+            }
+        }
+        float nextRiseLog;
 
         void Walk(Quaternion anchorRotation, float scale)
         {
@@ -1032,6 +1065,24 @@ namespace BesiegeVR
             Vector3 step = heading * new Vector3(stick.x, 0f, stick.y);
             if (step.sqrMagnitude > 1f) step.Normalize();
             walked += step * (WalkUnitsPerSecond(scale) * Time.unscaledDeltaTime);
+        }
+
+        // A middle click (the right stick's click) is Besiege's focus: the camera's orbit moves to
+        // the point under the pointer at the same distance (MouseOrbit.GetTarget, on release). The
+        // walk is the mod's own and would keep the player off the camera, so it eases back to
+        // nothing over a quarter second, while Besiege's camera glides to its new centre.
+        float walkReturnUntil = -1f;
+
+        void ReturnOnFocus()
+        {
+            if (Input.GetMouseButtonUp(2)) walkReturnUntil = Time.unscaledTime + 0.6f;
+            if (Time.unscaledTime >= walkReturnUntil) return;
+            walked = Vector3.Lerp(walked, Vector3.zero, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
+            if (walked.sqrMagnitude < 1e-6f)
+            {
+                walked = Vector3.zero;
+                walkReturnUntil = -1f;
+            }
         }
 
         public void Recenter()
@@ -1212,6 +1263,8 @@ namespace BesiegeVR
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
                 Walk(anchorRotation, scale);
+                Rise(scale);
+                ReturnOnFocus();
                 Orbit();
                 anchorPosition += walked;
                 foreach (Camera c in stack)
@@ -1290,6 +1343,12 @@ namespace BesiegeVR
                 worldHit = WorldHit(aimLocal, aimTurn);
                 IslandPickCheck();
                 pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
+                // A handle held: dragged here along the ray, with the pointer aimed (VrGizmos.Drag).
+                if (titleCamera == null)
+                {
+                    int mi = stack.IndexOf(Camera.main);
+                    if (mi >= 0) gizmos.Drag(aimOrigins[mi], aimRotations[mi] * Vector3.forward);
+                }
                 if (aimAt != null && Time.unscaledTime >= nextAimLog)
                 {
                     nextAimLog = Time.unscaledTime + 2f;
@@ -1452,6 +1511,7 @@ namespace BesiegeVR
                 p.Rect = r.Rect;
                 p.Lift = r.Lift;
                 p.Parent = r.Parent;
+                p.Anchor = r.Anchor;
                 p.SeeThrough = true;
                 p.OwnPicture = true;
                 panes.Add(p);

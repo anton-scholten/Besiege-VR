@@ -1726,6 +1726,8 @@ struct XrHelper::Impl {
     }
 
     // The menus on show this frame, placed, for controllers and layers.
+    static constexpr float kPopupScale = 1.6f;  // popups on the bars, shown larger (targets())
+
     std::vector<PaneTarget> targets() const {
         std::vector<PaneTarget> out;
         float mpp = metresPerPixel();
@@ -1746,8 +1748,39 @@ struct XrHelper::Impl {
                 if (parent->back && parent->noHit && p.lift != 4) continue;
                 float k = parent->width / float(parent->rect.w);
                 const Rect& r = l->second.rect;
-                float lx = ((r.x + r.w * 0.5f) - (parent->rect.x + parent->rect.w * 0.5f)) * k;
-                float ly = -((r.y + r.h * 0.5f) - (parent->rect.y + parent->rect.h * 0.5f)) * k;
+                float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, grow = 1;
+                // Popups (a tool's options, symmetry, the skins panel) are shown kPopupScale times
+                // their size, grown from the edge of the tool that opened them (sent by the mod; the
+                // middle of the popup's bottom edge without one), so a popup stays on its tool and
+                // grows away from it: at their size on the bar their toggles were hard to hit.
+                // Grown from its own bottom edge, symmetry's stood off its tool: its rectangle takes
+                // in a square behind the tool, hidden. Parts raised wholly inside one and much
+                // smaller (its hovered toggle, its tips) go with it; nothing else does (hovered tools
+                // whose middle fell in a popup's rectangle moved and grew).
+                const float pmx = parent->rect.x + parent->rect.w * 0.5f, pmy = parent->rect.y + parent->rect.h * 0.5f;
+                for (const Pane& q : shownPanes) {
+                    if (q.lift != 2 || q.parent != p.parent) continue;
+                    auto ql = live.find(q.name);
+                    if (ql == live.end()) continue;
+                    const Rect& qr = ql->second.rect;
+                    if (qr.w <= 0 || qr.h <= 0) continue;
+                    const bool self = q.name == p.name;
+                    if (!self && (p.lift == 2 || r.x < qr.x || r.y < qr.y || r.x + r.w > qr.x + qr.w || r.y + r.h > qr.y + qr.h ||
+                                  float(r.w) * r.h > 0.5f * float(qr.w) * qr.h))
+                        continue;
+                    const bool anchored = q.anchorX >= 0 && q.anchorY >= 0;
+                    const float ax = anchored ? q.anchorX : qr.x + qr.w * 0.5f, ay = anchored ? q.anchorY : float(qr.y + qr.h);
+                    cx = ax + (cx - ax) * kPopupScale;
+                    cy = ay + (cy - ay) * kPopupScale;
+                    grow = kPopupScale;
+                    // Over (or under) its tool: centred on it across. Besiege put symmetry's options
+                    // off to one side of the tool, and grown they stood further off.
+                    const float qcx = qr.x + qr.w * 0.5f;
+                    if (anchored && ax > qr.x + 2 && ax < qr.x + qr.w - 2) cx += ax - (ax + (qcx - ax) * kPopupScale);
+                    break;
+                }
+                float lx = (cx - pmx) * k;
+                float ly = -(cy - pmy) * k;
                 PaneTarget t;
                 t.name = p.name;
                 t.raised = true;
@@ -1757,8 +1790,8 @@ struct XrHelper::Impl {
                 t.noHit = p.lift >= 3;
                 t.eyeOnly = p.eyeOnly;
                 t.pose = paneSurfacePose(*parent, lx, ly, p.lift == 4 ? 0.03f : p.lift == 3 ? 0.02f : p.lift == 2 ? 0.015f : 0.0075f);
-                t.width = r.w * k;
-                t.height = r.h * k;
+                t.width = r.w * k * grow;
+                t.height = r.h * k * grow;
                 t.rect = r;
                 t.modal = parent->modal;
                 out.push_back(t);

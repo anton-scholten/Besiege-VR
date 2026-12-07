@@ -54,6 +54,7 @@ struct Pane {
     bool softKey = false;     // keyed, alpha from brightness (title text): sent as ",lift,parent,1"
     bool keyed = false;       // drawn over black, black see-through (sent with ",lift,parent")
     int eyeOnly = 0;          // 1 left, 2 right: shown to that eye only (",lift,parent,2|4": a model's stereo half)
+    float anchorX = -1, anchorY = -1;  // a popup: the edge of the button that opened it, facing it (",flags,ax,ay")
 };
 
 // A whole menu shown translucent, as Besiege draws its menus over the game; not the game's whole

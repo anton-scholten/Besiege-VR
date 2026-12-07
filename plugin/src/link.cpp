@@ -56,6 +56,13 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                         int flags = softAt != std::string::npos ? atoi(item.c_str() + softAt + 1) : 0;
                         p.softKey = (flags & 1) != 0;
                         p.eyeOnly = (flags & 2) ? 1 : (flags & 4) ? 2 : 0;
+                        // Then optionally ",ax,ay": a popup's anchor, the point it grows from.
+                        size_t axAt = softAt == std::string::npos ? std::string::npos : item.find(',', softAt + 1);
+                        size_t ayAt = axAt == std::string::npos ? std::string::npos : item.find(',', axAt + 1);
+                        if (ayAt != std::string::npos) {
+                            p.anchorX = float(atof(item.c_str() + axAt + 1));
+                            p.anchorY = float(atof(item.c_str() + ayAt + 1));
+                        }
                     }
                 }
             }

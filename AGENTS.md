@@ -57,7 +57,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrOutline.cs              the hovered block's or level object's outline drawn from each eye
     VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit,
                               expansions statue nearer, the star field round the player (VrStars),
-                              hit boxes round the islands' levels
+                              hit boxes round the islands' levels, the black sheep behind the player (VrBlackSheep)
     VrMeshUi.cs               buttons and windows in Besiege's mesh style; drag-scrolling lists (VrDragScroll)
     VrOptionsTab.cs           the "VR MOD" tab in Besiege's options window
     VrUpdate.cs               updates from GitHub releases (VrVersion is the mod's version)
@@ -703,7 +703,19 @@ nearest swung-in expansion or sandbox world, else the planet; `VrRig.titleShift`
 stands straight ahead under the logo. The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
 eyes' render it is turned to the head (`FaceHead`, +Z at it) and put back after (`UnfaceHead`).
-It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null.
+It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null. The Broken Beyond's sun (`SPACE DLC/Sun`) has two `LookAtCamera` quads, its glow 0.8 units
+behind the sun along the flat camera and a rim at its middle; seen from the headset the glow stood off
+the sun. For the eyes' render each stands on the line from the head through the sun, as far behind it
+as it was along the title camera, facing the head (`FaceSun`, put back with `UnfaceHead`).
+Either expansion may be missing (Besiege destroys a world not owned, `DestroyOnMissingDlc`): the orbits
+are set up with whatever is left, and every lookup of an expansion, the sun or the black hole is
+null-safe and done once a scene. `BESIEGEVR_TEST_NODLC` removes both expansions on the title.
+**A black sheep floats behind the player on the title** (`VrBlackSheep`): opposite the logo through the
+head, 3 m out at eye height, 1.1 m long, bobbing and turning slowly. It is Besiege's own sheep
+(`SheepV2`, a level prefab already in memory at the title: `sheep/Vis`, `SheepBody`) with its
+texture's wool painted black: the texture is not readable, so it is copied through a RenderTexture and
+its light unsaturated pixels darkened. On the planet's layer, destroyed with the title effects, never on
+the islands. `BESIEGEVR_TEST_SHEEP=front` puts it in front, for a test with a still head.
 
 **The mod updates itself from GitHub releases** (`VrUpdate`). At start, unless `checkUpdates` is
 off, it asks the GitHub API for the latest release; a tag above `VrVersion.Current` carrying the
@@ -721,12 +733,44 @@ builds its pages from data, so a copy of the CONTROLS tab button and a fifth ent
 name). Saved to settings.txt half a second after the last change.
 
 **The right stick orbits the camera; its click is a middle click.** Right stick sideways (flag 32,
-offset 204) turns `MouseOrbit.x` 90° a second; pressing the stick is the middle mouse button,
-which in Besiege centres the camera on what the pointer is on. On the title both axes turn the
+offset 204) turns `MouseOrbit.x` 90° a second, the stick's way round (pushed left, the view turns left: `orbit.x -=`; the other sign felt backwards). Up and down (offset 208) moves the player
+straight up and down at the walk's speed (`VrRig.Rise`, `walked.y`), so recentring, a new scene and a
+middle click undo it like the walk; Besiege's camera is untouched. Up and down was the mouse wheel
+(Besiege's zoom); the plugin now sends the wheel only with a ray on a menu, to scroll it. Turning
+`MouseOrbit.y` raised the player over the machine round an orbit, and tilting the view about the
+head was tried too; neither was what players wanted. Pressing the stick is the middle mouse button,
+which in Besiege centres the camera on what the pointer is on (`MouseOrbit.GetTarget` on release:
+the orbit's centre moves to the hit point, the distance stays). The walk, the mod's own, would keep
+the player off that camera, so a middle click eases it back to nothing (`ReturnOnFocus`). On the title both axes turn the
 planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
 sideways about the camera's up, up/down about its right; the plugin sends y at offset 208; their
 own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
 heading of its own (`tableYaw`), so `MouseOrbit.x` showed nothing: there the stick turns `tableYaw`.
+
+**Held handles follow the ray** (`VrGizmos.Drag`). Besiege drags its move, turn and scale handles in
+`TransformTool.OnClickDrag` (LateUpdate), which returns unless the cursor moved a pixel; the pointer's
+pixel stands still while the ray moves, so drags ran only on stray pixel moves, then all at once. Moving,
+it meets the ray with a plane through the handle facing `Camera.main`'s transform, Besiege's camera, not
+the ray: from the player, on the table above all, that plane lay almost along the ray and a small turn
+of the hand threw the block far. Turning, the angle is the mouse's travel (`Mouse X/Y`), and the mouse
+does not travel. So right after the pointer is aimed (end of frame), the held handle (found through
+`SendMouseEvents.m_MouseDownHit`, no scene search) is dragged by the mod: moving with Besiege's camera
+turned for the call to face along the ray as it was when the drag began, the grab's offset taken again on
+that plane; turning by the angle the ray sweeps round the ring about the handle's middle, added to the
+tool's `deltaAngle`. Its `lastMove` is set off the cursor so the call runs; Besiege's own call then
+returns. The same `TransformTool` drives the level editor's handles (`Entity*Tool`). Mirroring is a
+click (`UseDragTool` false), no drag.
+
+**Popups on the bars are shown 1.6 times their size** (`kPopupScale`, `targets()` in `xr_core.cpp`):
+a tool's options, symmetry, the skins panel; grown from the middle of the opening tool's edge that
+faces them (`VrFanUi.AnchorAt`, sent as `,ax,ay` after the flags) and centred across on that tool:
+grown from their own bottom edge, symmetry's stood off its tool (its rectangle takes in a hidden square
+behind the tool), and Besiege has it off to one side. Grown from a corner they went sideways. What
+rises inside one (its hovered toggle, its tips: wholly inside and under half its area) goes with it,
+nothing else: hovered tools whose middle fell in a popup's rectangle moved and grew. The ray maps
+through the target's width, so clicks land where they are drawn. A selected
+look drawn inside a button's own backing (the skins tool's `BG/Active`, red) is the rounded tile's
+look (`VrFanUi.ShownInside`): drawn deeper than the tile, it was hidden behind it.
 
 **The right grip deletes in the world.** Pointing into the world, the right grip holds `Delete`
 (`HeldKeys deleteKeys`), Besiege's delete key for blocks and level objects, which keeps deleting

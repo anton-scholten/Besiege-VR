@@ -151,7 +151,7 @@ namespace BesiegeVR
             foreach (Component c in t.GetComponents<Component>())
                 if (c != null && !(c is Transform)) parts += c.GetType().ToString().Replace("UnityEngine.", "") + " ";
             if (parts.Length > 0) what += " {" + parts + "}";
-            what += " lp=" + t.localPosition.ToString("F2") + " ls=" + t.localScale.ToString("F2");
+            what += " lp=" + t.localPosition.ToString("F2") + " ls=" + t.localScale.ToString("F2") + " wp=" + t.position.ToString("F2") + " wr=" + t.eulerAngles.ToString("F0");
             RectTransform rt = t as RectTransform;
             if (rt != null) what += " rect=" + rt.rect.ToString("F0") + " anchors=" + rt.anchorMin.ToString("F2") + rt.anchorMax.ToString("F2");
             UnityEngine.UI.Graphic gr = t.GetComponent<UnityEngine.UI.Graphic>();
