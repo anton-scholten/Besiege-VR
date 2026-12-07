@@ -680,12 +680,14 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
 
     // Right stick up/down zooms, a notch every few frames while held; sideways orbits the camera
-    // (the mod turns Besiege's MouseOrbit); its click is a middle click where the ray points,
-    // which in Besiege centres the camera on the block or object under it.
+    // (the mod turns Besiege's MouseOrbit when sideways leads); its click is a middle click where
+    // the ray points, which in Besiege centres the camera on the block or object under it. Both
+    // axes go to the mod as they are: on the title they turn the planet and its worlds.
     XrVector2f right = m.getStick(kRight);
-    if (!m.barHeld(kRight) && std::fabs(right.x) > kStickDead && std::fabs(right.x) > std::fabs(right.y)) {
+    if (!m.barHeld(kRight) && (std::fabs(right.x) > kStickDead || std::fabs(right.y) > kStickDead)) {
         out.orbit = true;
         out.orbitX = right.x;
+        out.orbitY = right.y;
     }
     if (!arrange) m.setButton(m.middleDown, 2, m.getBool(m.arrangeToggle, kRight));
     if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight)) {

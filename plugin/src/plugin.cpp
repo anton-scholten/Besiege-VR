@@ -134,6 +134,10 @@ void readOptions(XrOptions& o) {
         else if (w == "no-runtime-models") o.runtimeModels = false;
         else if (w == "runtime-models") o.runtimeModels = true;
         else if (w == "test-pointer") o.testPointer = true;
+        else if (w == "test-sway") o.testSway = true;
+        else if (w.compare(0, 9, "eye-size=") == 0) {
+            if (sscanf(w.c_str() + 9, "%dx%d", &o.eyeWidth, &o.eyeHeight) != 2) o.eyeWidth = o.eyeHeight = 0;
+        }
         else if (w.compare(0, 11, "latency-ms=") == 0) o.latencyMs = atoi(w.c_str() + 11);
         else {
             fprintf(stderr, "[vr] BESIEGEVR_OPTIONS: unknown %s\n", w.c_str());

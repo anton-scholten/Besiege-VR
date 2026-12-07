@@ -30,7 +30,11 @@ that way: `BESIEGEVR_CLICK_ISLAND=LevelSelect2 BESIEGEVR_AIM_AT=Surrounded`, the
 click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). Its opening title
 (`LevelTitle`) shows for about 3 s from 2 s after the click.
 
-`BESIEGEVR_TEST_WIN=<seconds>` wins the level that long after it loads: it starts the simulation and reports every objective met, so Besiege runs its own win screen (stamp, figures, buttons), with no machine and no controllers. Cottage, through `BESIEGEVR_CLICK_ISLAND=LevelSelect BESIEGEVR_CLICK_LEVEL=Cottage`, shows it about 75 s after launch.
+`BESIEGEVR_TEST_WIN=<seconds>` wins the level that long after it loads: it starts the simulation and reports every objective met, so Besiege runs its own win screen (stamp, figures, buttons), with no machine and no controllers. Cottage, through `BESIEGEVR_CLICK_ISLAND=LevelSelect BESIEGEVR_CLICK_LEVEL=Cottage`, shows it about 75 s after launch. `BESIEGEVR_TEST_WIN_AGAIN=<n>` then stops the simulation 8 s after each win and wins again 4 s later, n more times: the panel's rectangles (`win panel rect`) and the figures' places (`LogWin`) must repeat win for win.
+
+`BESIEGEVR_TEST_STICK=x,y` holds the right stick on the title (both from -1 to 1): the planet and the worlds on their orbits turn together, at one size; on a world's islands y zooms on the island's middle.
+
+`BESIEGEVR_CLICK_UI=ACHIEVEMENTS` (with `BESIEGEVR_CLICK_AT=<seconds>`) opens the achievements on the title. Variables for a test script are best passed through `env`: an expanded `$VARS` before the command is not taken as assignments, and the game does not start.
 
 `BESIEGEVR_TRACE_HOVER=1` logs every 2 s the block under the mouse (`AddPiece.HoveredBlock`),
 whether Besiege thinks the interface covers it (`hudOccluding`, `IsPointerOverGameObject`) and the
@@ -132,11 +136,19 @@ wins over `/etc/xdg`, and without `BESIEGEVR_RUNTIME` the plugin waits for Steam
 manifest, not `monado`, which finds a self-built Monado first.
 
 `XRT_COMPOSITOR_NULL=1` instead of `XRT_COMPOSITOR_FORCE_XCB=1` runs the same with no
-window. Put things back afterwards:
+window, but at 20 Hz whatever is asked: no use for frame timing. For a 90 Hz headset add
+`XRT_COMPOSITOR_DEFAULT_FRAMERATE=90` to the xcb compositor. Monado's simulated eye is
+896 × 1007; `BESIEGEVR_OPTIONS=eye-size=2332x2284` makes the plugin ask for the G2's size
+instead (Monado takes swapchains larger than its own maximum). `test-sway` in the same variable
+turns the head 20 degrees each way every 4 s by itself: with Monado's still head the world must stay
+put while the eye quads' edges swing, and a jump in a capture of Monado's window is a picture shown
+at a pose it was not rendered with. The plugin's stats line counts `repeated eyes` (headset frames
+that showed the last eyes again: the stutter when the head moves) and `waits uneven` (xrWaitFrame
+returns more than half a period off). Put things back afterwards:
 
 ```sh
 systemctl --user stop monado.service
-systemctl --user unset-environment SIMULATED_ENABLE XRT_COMPOSITOR_FORCE_XCB XRT_COMPOSITOR_NULL
+systemctl --user unset-environment SIMULATED_ENABLE XRT_COMPOSITOR_FORCE_XCB XRT_COMPOSITOR_NULL XRT_COMPOSITOR_DEFAULT_FRAMERATE
 ```
 
 `vr.log` has headset fps, game fps, requests, pose age, and copy/upload milliseconds every

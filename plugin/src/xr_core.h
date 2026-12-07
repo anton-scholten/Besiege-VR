@@ -14,6 +14,7 @@
 namespace bvr {
 
 struct XrOptions {
+    int eyeWidth = 0, eyeHeight = 0;  // eye-size=WxH: render eyes this size instead of the runtime's (measuring)
     int latencyMs = -1;          // how far ahead the game's pose is predicted; -1 = one display period, -2 = as far as measured
     float panelDistance = 1.1f;  // metres in front of the LOCAL origin
     float panelDrop = 0.35f;     // metres below it
@@ -21,6 +22,7 @@ struct XrOptions {
     float panelTilt = 20.0f;     // degrees, top leaning away
     std::string windowMatch = "besiege";
     bool controllers = true;     // tracked controllers drive the mouse and keys
+    bool testSway = false;       // test: the head turns to and fro by itself (locate)
     bool testPointer = false;    // no controllers: point into the world where the head looks
     bool menus = true;           // capture menu tiles (off: eyes only, for measuring)
     // Ask the runtime for its controller models (XR_EXT_render_model). Off by default: the mod

@@ -656,26 +656,54 @@ namespace BesiegeVR
             public Quaternion HomeRot;     // localRotation as the game had it
             public Vector3 Centre;         // its drawn middle, in its own space
             public float Size;             // its drawn radius, title units
-            public float Radius;           // its orbit's, title units
-            public float Phase;            // degrees round its orbit, 0 to the planet's right
-            public float Speed;            // degrees a second
+            public float A;                // the orbit's semi-major axis, title units
+            public float E;                // its eccentricity (the planet at a focus)
+            public Quaternion Plane;       // turns the level plane (x right, z towards the eye) into the orbit's, periapsis along x
+            public float Phase;            // degrees from periapsis
+            public float Mean;             // degrees a second at mean motion
             public Placed Follow;          // moved with another (the multiverse's statue with its hole)
         }
         readonly List<Placed> placed = new List<Placed>();
         bool placedReady;
         Transform planet;                  // Mover/MAIN/Planet collider: its Rigidbody turns
-        const float OrbitTilt = 20f;       // degrees the orbits' plane leans back, its top towards the player
-        const float InnerDegreesPerSecond = 4f;   // the innermost orbit; further out slower (Kepler)
-        const float OrbitGap = 0.25f;      // planet radii between neighbours' edges, at least
+        Quaternion planetRest;             // its world rotation when the orbits were set up
+        Quaternion levelRest;              // the title camera's axes then: x right, y up, z forward
+        const float InnerDegreesPerSecond = 6f;   // the innermost orbit's mean motion; further out slower (Kepler)
+        const float OrbitGap = 0.1f;       // planet radii between neighbours' nearest and furthest reach, at least
+        const float PlanetGap = 0.5f;      // planet radii between the drawn planet and the innermost world's nearest reach
+        // A world's drawn radius against its bounding box's largest half-side: round worlds and
+        // the hole's quads at angles fill much less than the box.
+        const float SizeOfBox = 0.7f;
+        // Each orbit in turn, innermost first: tilt from level (degrees), the line it tilts about
+        // (degrees round the planet), eccentricity, and where its nearest point lies (degrees in
+        // its plane). All near level, none alike.
+        static readonly float[] Tilts = { 7f, -11f, 15f, -5f, 9f };
+        static readonly float[] Nodes = { 20f, 115f, 205f, 290f, 60f };
+        static readonly float[] Eccs = { 0.04f, 0.09f, 0.02f, 0.11f, 0.06f };
+        static readonly float[] Periapses = { 0f, 100f, 40f, 220f, 160f };
+
+        /// <summary>Title units from the planet's middle to the furthest any world reaches, for the
+        /// title's eye to stand clear of the orbits (VrRig.TitleAnchor); 0 before they are set up.</summary>
+        public float OrbitReach { get; private set; }
+        /// <summary>The planet's radius, title units.</summary>
+        public float PlanetRadius { get; private set; }
+        /// <summary>The planet's middle; it never moves, only turns.</summary>
+        public Vector3 PlanetCentreRest { get; private set; }
+
+        static float MaxExtent(Bounds b)
+        {
+            return Mathf.Max(b.extents.x, Mathf.Max(b.extents.y, b.extents.z));
+        }
 
         /// <summary>
         /// The sandboxes' statue, the multiverse's black hole (with its statue), the Broken Beyond
         /// (SPACE DLC) and the Splintered Sea (WATER DLC) circle the planet, each on an orbit of its
-        /// own, slowly, the further the slower. The planet stays where it is and only turns. The
-        /// orbits share one plane, the view's leaned back OrbitTilt degrees, and their radii are
-        /// kept apart by the worlds' sizes, so no two ever cross or touch. Each starts where
-        /// Besiege's flat title has it: same side of the planet, same angle, at least as far out.
-        /// Placed from each one's home every frame: nothing creeps.
+        /// own: near level, each tilted its own way, some a little elliptic, the planet at a focus
+        /// and the worlds faster near it (Kepler). Their nearest and furthest reaches are kept
+        /// apart by the worlds' sizes, so no two ever meet. Each starts on the side Besiege's flat
+        /// title has it. The whole system turns with the planet (the right stick, a right-button
+        /// drag): orbits are laid out in the planet's turn since they were set up. Placed from
+        /// each one's home every frame: nothing creeps.
         /// </summary>
         void PlaceExpansions(Camera title)
         {
@@ -685,10 +713,8 @@ namespace BesiegeVR
             if (main == null) return;
             if (!placedReady && !SetUpOrbits(main, statue, title)) return;
             Vector3 c = PlanetCentre(main);
-            Transform ct = title.transform;
-            float tilt = OrbitTilt * Mathf.Deg2Rad;
-            Vector3 across = ct.right;
-            Vector3 lean = (ct.up * Mathf.Cos(tilt) - ct.forward * Mathf.Sin(tilt)).normalized;
+            Quaternion turn = planet != null ? planet.rotation * Quaternion.Inverse(planetRest) : Quaternion.identity;
+            Quaternion frame = turn * levelRest;
             float dt = Time.unscaledDeltaTime;
             foreach (Placed q in placed)
             {
@@ -696,12 +722,25 @@ namespace BesiegeVR
                 q.T.localPosition = q.Home;
                 q.T.localRotation = q.HomeRot;
                 Placed o = q.Follow != null ? q.Follow : q;
-                if (q.Follow == null) q.Phase = Mathf.Repeat(q.Phase + q.Speed * dt, 360f);
-                float a = o.Phase * Mathf.Deg2Rad;
-                Vector3 want = c + (across * Mathf.Cos(a) + lean * Mathf.Sin(a)) * o.Radius;
+                if (q.Follow == null)
+                {
+                    // Kepler's second law: faster near the planet.
+                    float f = q.Phase * Mathf.Deg2Rad, k = 1f + q.E * Mathf.Cos(f);
+                    float rate = q.Mean * k * k / Mathf.Pow(1f - q.E * q.E, 1.5f);
+                    q.Phase = Mathf.Repeat(q.Phase + rate * dt, 360f);
+                }
+                Vector3 want = c + frame * (o.Plane * OrbitPoint(o));
                 q.T.position += want - q.T.TransformPoint(q.Centre);
             }
             nudgeSet[1] = statue.localPosition;   // Nudge takes it for its own setting
+        }
+
+        /// <summary>A point of its orbit in its own plane: periapsis along +x, the orbit in x-z.</summary>
+        static Vector3 OrbitPoint(Placed q)
+        {
+            float f = q.Phase * Mathf.Deg2Rad;
+            float r = q.A * (1f - q.E * q.E) / (1f + q.E * Mathf.Cos(f));
+            return new Vector3(Mathf.Cos(f), 0f, Mathf.Sin(f)) * r;
         }
 
         Vector3 PlanetCentre(Transform main)
@@ -743,6 +782,7 @@ namespace BesiegeVR
             if (hole != null)
             {
                 Placed h = Add(hole);
+                if (h != null) h.Size *= 0.7f;   // three quads at depths, mostly glow at their edges
                 // The multiverse's statue stands by the hole: moved with it, as far off it as now.
                 Transform multi = hole.parent != null ? hole.parent.Find("MULTIVERSE") : null;
                 Bounds mb, hb;
@@ -753,40 +793,79 @@ namespace BesiegeVR
                     {
                         m.Centre = multi.InverseTransformPoint(hb.center);
                         m.Follow = h;
+                        // The pair's reach from the hole's middle: the statue stands off it.
+                        h.Size = Mathf.Max(h.Size, Vector3.Distance(mb.center, hb.center) + m.Size);
                     }
                 }
             }
             if (placed.Count == 0) return false;
             Collider pc = planet != null ? planet.GetComponent<Collider>() : null;
             float r = pc != null ? Mathf.Max(pc.bounds.extents.x, Mathf.Max(pc.bounds.extents.y, pc.bounds.extents.z)) : 1f;
+            PlanetRadius = r;
             Vector3 c = PlanetCentre(main);
-            Transform ct = title.transform;
-            // Where Besiege has each: its angle and distance from the planet on the flat screen.
+            PlanetCentreRest = c;
+            // The planet as drawn (its towers stand above the collider: 1.66 radii for the box round
+            // it, about 1.4 for what it draws), and a clear gap beyond: the innermost world grazed it.
+            float inner = r;
+            Bounds pb;
+            if (planet != null && DrawnBounds(planet, out pb)) inner = Mathf.Max(inner, 0.85f * MaxExtent(pb));
+            // Where Besiege has each, seen from above: its bearing round the planet; inner first as
+            // Besiege has them, by distance.
             List<Placed> rings = new List<Placed>();
+            List<float> bearing = new List<float>();
             foreach (Placed q in placed)
             {
                 if (q.Follow != null) continue;
-                Vector3 v = q.T.TransformPoint(q.Centre) - c;
-                float x = Vector3.Dot(v, ct.right), y = Vector3.Dot(v, ct.up);
-                q.Phase = Mathf.Repeat(Mathf.Atan2(y, x) * Mathf.Rad2Deg, 360f);
-                q.Radius = Mathf.Sqrt(x * x + y * y);
+                Vector3 v = Quaternion.Inverse(levelRest) * (q.T.TransformPoint(q.Centre) - c);
+                q.A = Mathf.Sqrt(v.x * v.x + v.z * v.z);
                 int at = 0;
-                while (at < rings.Count && rings[at].Radius <= q.Radius) at++;
+                while (at < rings.Count && rings[at].A <= q.A) at++;
                 rings.Insert(at, q);
+                bearing.Insert(at, Mathf.Atan2(v.z, v.x) * Mathf.Rad2Deg);
             }
-            // Outwards, each clear of the one inside it.
-            float edge = r;
-            string log = "";
-            foreach (Placed q in rings)
+            // The black hole and its statue never innermost: there they swept past the planet.
+            if (rings.Count > 1 && hole != null && rings[0].T == hole)
             {
-                q.Radius = Mathf.Max(q.Radius, edge + OrbitGap * r + q.Size);
-                edge = q.Radius + q.Size;
-                q.Speed = InnerDegreesPerSecond * Mathf.Pow(rings[0].Radius / q.Radius, 1.5f);
-                log += " " + VrName.Of(q.T) + " (" + (q.Radius / r).ToString("F2") + " radii, from " + q.Phase.ToString("F0") + " degrees, "
-                       + q.Speed.ToString("F1") + " a second)";
+                Placed q0 = rings[0];
+                rings[0] = rings[1];
+                rings[1] = q0;
+                float b0 = bearing[0];
+                bearing[0] = bearing[1];
+                bearing[1] = b0;
             }
+            // Outwards, each one's nearest reach clear of the furthest of the one inside it, the
+            // first PlanetGap clear of the drawn planet.
+            float edge = inner + (PlanetGap - OrbitGap) * r;
+            string log = "";
+            for (int i = 0; i < rings.Count; i++)
+            {
+                Placed q = rings[i];
+                int k = i % Tilts.Length;
+                q.E = Eccs[k];
+                // Packed from the planet out: Besiege's own distances (the expansions far behind)
+                // would put the outer worlds behind the player.
+                q.A = (edge + OrbitGap * r + q.Size) / (1f - q.E);
+                edge = q.A * (1f + q.E) + q.Size;
+                Quaternion node = Quaternion.AngleAxis(Nodes[k], Vector3.up);
+                q.Plane = node * Quaternion.AngleAxis(Tilts[k], Vector3.right) * Quaternion.Inverse(node)
+                          * Quaternion.AngleAxis(-Periapses[k], Vector3.up);
+                // Start where Besiege has it: the phase whose bearing (seen from above) is its own.
+                float best = 0f, bestOff = float.MaxValue;
+                for (int d = 0; d < 360; d += 2)
+                {
+                    q.Phase = d;
+                    Vector3 p = q.Plane * OrbitPoint(q);
+                    float off = Mathf.Abs(Mathf.DeltaAngle(Mathf.Atan2(p.z, p.x) * Mathf.Rad2Deg, bearing[i]));
+                    if (off < bestOff) { bestOff = off; best = d; }
+                }
+                q.Phase = best;
+                q.Mean = InnerDegreesPerSecond * Mathf.Pow(rings[0].A / q.A, 1.5f);
+                log += " " + VrName.Of(q.T) + " (" + (q.A / r).ToString("F2") + " radii, e " + q.E.ToString("F2") + ", tilt "
+                       + Tilts[k].ToString("F0") + ", from " + q.Phase.ToString("F0") + " degrees, " + q.Mean.ToString("F1") + " a second)";
+            }
+            OrbitReach = edge;
             placedReady = true;
-            VrLog.Info("title: orbits round a planet of " + r.ToString("F2") + " units:" + log);
+            VrLog.Info("title: orbits round a planet of " + r.ToString("F2") + " units (drawn " + (inner / r).ToString("F2") + " radii), reaching " + (edge / r).ToString("F2") + " radii:" + log);
             return true;
         }
 
@@ -799,7 +878,7 @@ namespace BesiegeVR
             q.Home = t.localPosition;
             q.HomeRot = t.localRotation;
             q.Centre = t.InverseTransformPoint(b.center);
-            q.Size = Mathf.Max(b.extents.x, Mathf.Max(b.extents.y, b.extents.z));
+            q.Size = SizeOfBox * Mathf.Max(b.extents.x, Mathf.Max(b.extents.y, b.extents.z));
             placed.Add(q);
             return q;
         }
@@ -815,6 +894,7 @@ namespace BesiegeVR
             placed.Clear();
             placedReady = false;
             planet = null;
+            OrbitReach = 0f;
         }
 
         /// <summary>What a hierarchy draws, as BoxAround measures it.</summary>

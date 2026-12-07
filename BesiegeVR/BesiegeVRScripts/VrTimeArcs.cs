@@ -71,6 +71,16 @@ namespace BesiegeVR
         Part band, over;
         TextMesh label;
         MeshCollider catcher;
+
+        /// <summary>The time arc's click catcher off while the mouse is on a window (VrFanUi.AfterDraw):
+        /// in the game window the arc lies under the win screen, and took "Main menu"'s and "Next
+        /// zone"'s clicks wherever it crossed their text.</summary>
+        public void Mute(bool muted)
+        {
+            if (catcher == null) return;
+            bool on = !muted && catcherKey != -1 && catcher.sharedMesh != null;
+            if (catcher.enabled != on) catcher.enabled = on;
+        }
         int catcherKey = -1;
         // The dial.
         GameObject dial;
@@ -199,7 +209,7 @@ namespace BesiegeVR
             {
                 AddArc(band, rProgress - wProgress * 0.5f, rProgress + wProgress * 0.5f, a0, a0 - span, bandColour, true);
                 if (progress > 0.005f)
-                    AddArc(over, rProgress - wProgress * 0.3f, rProgress + wProgress * 0.3f, a0, a0 - span * Mathf.Clamp01(progress), Fill, true);
+                    AddArc(over, rProgress - wProgress * 0.3f, rProgress + wProgress * 0.3f, a0, a0 - span * Mathf.Clamp01(progress), Red, true);   // fills in Besiege's red
             }
             band.End();
             over.End();

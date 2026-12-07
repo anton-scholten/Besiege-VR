@@ -205,6 +205,7 @@ namespace BesiegeVR
                 WinFlagParts.Clear();
                 WinFlags = null;
                 if (movedParts.Count > 0) UndoCompact();
+                if (positioned.Count > 0) UndoPositions();
                 winButtons.Clear();
             }
             if (WinShowing)
@@ -228,6 +229,7 @@ namespace BesiegeVR
                 AddButton(win.returnToMenuGO);
                 AddButton(win.nextLevelGO);
                 AddButton(win.closeWinScreenGO);
+                UndoCompact();   // last frame's moves off first: the texts are spread from Besiege's places
                 EnlargeWinText(win);
                 CompactWin(winRoot, flags, clip, win);
                 TuckButtons(win, flags, clip);
@@ -996,7 +998,9 @@ namespace BesiegeVR
                 {
                     Transform t = movedParts[i];
                     if (t == null) continue;
-                    if ((t.position - movedAt[i]).sqrMagnitude < 1e-8f) t.position -= movedBy[i];
+                    // In the part's own space: Besiege slides the bars' parents in, and a world
+                    // position compared there left the move in place, to be taken for Besiege's own.
+                    if ((t.localPosition - movedAt[i]).sqrMagnitude < PlacedSame) t.localPosition -= movedBy[i];
                     movedParts[i] = null;
                 }
             movedParts.Clear();
@@ -1007,6 +1011,7 @@ namespace BesiegeVR
         // "Time taken" and "blocks used" as two columns, each value centred under its label, the two
         // side by side about the screen's middle (WinColumnGap apart). Moves recorded as CompactWin's.
         const float WinColumnGap = 220f;
+        const float WinFigureGap = 12f;   // pixels between a label and its value below
 
         static void AlignFigures(WinScreen win, Rect clip)
         {
@@ -1039,20 +1044,27 @@ namespace BesiegeVR
             {
                 if (!ok[i]) continue;
                 float centre = x + w[i] / 2f;
-                MoveRecorded(cam, labels[i], centre - lr[i].center.x);
-                MoveRecorded(cam, values[i], centre - vr[i].center.x);
+                MoveRecorded(cam, labels[i], centre - lr[i].center.x, 0f);
+                // Besiege has label and value on one line; the value goes under its label.
+                MoveRecorded(cam, values[i], centre - vr[i].center.x, lr[i].yMax + WinFigureGap - vr[i].yMin);
                 x += w[i] + WinColumnGap;
             }
         }
 
-        static void MoveRecorded(Camera cam, Transform t, float dx)
+        static void MoveRecorded(Camera cam, Transform t, float dx, float dy)
         {
-            if (Mathf.Abs(dx) < 0.5f) return;
-            Vector3 by = ScreenMove(cam, t.position, dx, 0f);
+            if (Mathf.Abs(dx) < 0.5f && Mathf.Abs(dy) < 0.5f) return;
+            MovePart(t, ScreenMove(cam, t.position, dx, dy));
+        }
+
+        // Moves a part in the world and records the move in its own space, for UndoCompact.
+        static void MovePart(Transform t, Vector3 by)
+        {
+            Vector3 before = t.localPosition;
             t.position += by;
             movedParts.Add(t);
-            movedAt.Add(t.position);
-            movedBy.Add(by);
+            movedAt.Add(t.localPosition);
+            movedBy.Add(t.localPosition - before);
         }
 
         static void CompactWin(Transform root, Transform flags, Rect clip, WinScreen win)
@@ -1065,15 +1077,27 @@ namespace BesiegeVR
             root.GetComponentsInChildren<Renderer>(false, measured);
             foreach (Renderer r in measured)
             {
-                if (!r.enabled || r is ParticleSystemRenderer || Transparent(r) || InAny(r.transform, winButtons)) continue;
+                if (!r.enabled || r is ParticleSystemRenderer || InAny(r.transform, winButtons)) continue;
                 if (flags != null && r.transform.IsChildOf(flags)) continue;
                 if (IsWinBackdropPart(r)) continue;
+                // The challenge icons' tips: moved with their band (they stay by their icon), never
+                // measured (shown, they rise in front of the panel, VrFanUi.TipsOnly).
+                if (InTooltip(r.transform, root))
+                {
+                    bandParts.Add(r);
+                    bandRects.Add(new Rect());
+                    continue;
+                }
+                if (Transparent(r)) continue;
                 Bounds2 one = new Bounds2();
                 AddRenderer(r, ref one);
                 Rect rr;
                 if (one.Area(clip) >= backdrop || !one.ToRect(out rr) || rr.width < 0.5f || rr.height < 0.5f) continue;
-                // Off the screen (the HUD keeps whole strips there) is no part of what is shown.
-                if (rr.yMax < 0f || rr.yMin > clip.height || rr.xMax < 0f || rr.xMin > clip.width) continue;
+                // Off the screen (the HUD keeps whole strips there) is no part of what is shown; but
+                // the figures bar (band 0) slides in from above, and a label still above the screen
+                // was left out of its band's move while its value was moved: stacked by accident in
+                // one win, on top of each other in the next.
+                if (WinBandOf(r.transform) != 0 && (rr.yMax < 0f || rr.yMin > clip.height || rr.xMax < 0f || rr.xMin > clip.width)) continue;
                 bandParts.Add(r);
                 bandRects.Add(rr);
             }
@@ -1093,6 +1117,7 @@ namespace BesiegeVR
             {
                 id[i] = WinBandOf(bandParts[i].transform);
                 if (VrName.Of(bandParts[i].transform).StartsWith("DropShadow")) continue;   // wider than its text
+                if (InTooltip(bandParts[i].transform, root)) continue;
                 Rect rr = bandRects[i];
                 int k0 = id[i];
                 if (!has[k0]) { top[k0] = rr.y; bottom[k0] = rr.yMax; left[k0] = rr.x; right[k0] = rr.xMax; has[k0] = true; }
@@ -1143,10 +1168,7 @@ namespace BesiegeVR
                 bandMoved[t] = want;
                 if ((want - inherited).sqrMagnitude > 1e-10f)
                 {
-                    t.position += want - inherited;
-                    movedParts.Add(t);
-                    movedAt.Add(t.position);
-                    movedBy.Add(want - inherited);
+                    MovePart(t, want - inherited);
                 }
             }
         }
@@ -1362,20 +1384,6 @@ namespace BesiegeVR
                 if (drop) group.RemoveAt(i);
             }
             if (group.Count == 0) return;
-            bool fresh = false;
-            foreach (Transform t in group)
-                if (!AppliedAlready(t)) fresh = true;
-            if (!fresh) return;
-            // The group's middle: the mean of its parts' bounds.
-            Vector3 sum = Vector3.zero;
-            int n = 0;
-            foreach (Transform t in group)
-                foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
-                {
-                    sum += r.bounds.center;
-                    n++;
-                }
-            Vector3 c = n > 0 ? sum / n : group[0].position;
             foreach (Transform t in group)
             {
                 if (AppliedAlready(t)) continue;
@@ -1388,16 +1396,54 @@ namespace BesiegeVR
                 }
                 // Besiege's texts keep their own scale (LocalisationChild resets it), so their size
                 // is the TextMesh's characterSize; anything else is scaled.
-                if (!ScaleTexts(t, factor)) t.localScale = t.localScale * factor;
-                if (aboutMiddle && !positioned.Contains(t))
-                {
-                    positioned.Add(t);
-                    t.position = c + (t.position - c) * factor;
-                }
+                // Texts are enlarged through characterSize (UndoButtonText puts it back), so their
+                // scale is untouched and undone by 1: divided by the factor at every close, the
+                // figures shrank threefold with each win until they showed nowhere.
+                bool byText = ScaleTexts(t, factor);
+                if (!byText) t.localScale = t.localScale * factor;
                 textScaled.Add(t);
                 textApplied.Add(t.localScale);
-                textFactor.Add(factor);
+                textFactor.Add(byText ? 1f : factor);
             }
+            if (!aboutMiddle) return;
+            // Placed afresh every frame from Besiege's own places: each part is put back where
+            // Besiege had it (or, if Besiege has placed it since, that is its place now), then the
+            // group is spread about its middle. Spread once and remembered, a second win (Besiege
+            // placing the texts again) left the values on top of their labels.
+            foreach (Transform t in group) AtRest(t);
+            Vector3 sum = Vector3.zero;
+            int n = 0;
+            foreach (Transform t in group)
+                foreach (Renderer r in t.GetComponentsInChildren<Renderer>(false))
+                {
+                    sum += r.bounds.center;
+                    n++;
+                }
+            Vector3 c = n > 0 ? sum / n : group[0].position;
+            foreach (Transform t in group)
+            {
+                t.position = c + (t.position - c) * factor;
+                positionedTo[positioned.IndexOf(t)] = t.localPosition;
+            }
+        }
+
+        // Within this (local units) of where the mod left it, a part has not been moved by Besiege;
+        // the moves undone on top (UndoCompact) leave float error.
+        const float PlacedSame = 1e-6f;
+
+        // Puts a part spread about its group's middle back at Besiege's place for it.
+        static void AtRest(Transform t)
+        {
+            int i = positioned.IndexOf(t);
+            if (i < 0)
+            {
+                positioned.Add(t);
+                positionedFrom.Add(t.localPosition);
+                positionedTo.Add(t.localPosition);
+                return;
+            }
+            if ((t.localPosition - positionedTo[i]).sqrMagnitude < PlacedSame) t.localPosition = positionedFrom[i];
+            else positionedFrom[i] = t.localPosition;
         }
 
         // A value's label: "r_TIME TAKEN Number" is labelled by its sibling "TIME TAKEN".
@@ -1413,6 +1459,21 @@ namespace BesiegeVR
         static readonly List<TextMesh> buttonTexts = new List<TextMesh>();
         static readonly List<float> buttonTextSize = new List<float>();
         static readonly List<Transform> positioned = new List<Transform>();
+        static readonly List<Vector3> positionedFrom = new List<Vector3>();
+        static readonly List<Vector3> positionedTo = new List<Vector3>();
+
+        // Put back where Besiege had them, once the screen closes (after UndoCompact, whose moves
+        // were made on top). Left moved, a second win in the same level moved them out from the
+        // middle again, and after a few the figures stood off the panel and showed nowhere.
+        static void UndoPositions()
+        {
+            for (int i = 0; i < positioned.Count; i++)
+                if (positioned[i] != null && (positioned[i].localPosition - positionedTo[i]).sqrMagnitude < PlacedSame)
+                    positioned[i].localPosition = positionedFrom[i];
+            positioned.Clear();
+            positionedFrom.Clear();
+            positionedTo.Clear();
+        }
 
         static bool ScaleTexts(Transform t, float factor)
         {
@@ -1434,7 +1495,6 @@ namespace BesiegeVR
                 if (buttonTexts[i] != null) buttonTexts[i].characterSize = buttonTextSize[i];
             buttonTexts.Clear();
             buttonTextSize.Clear();
-            positioned.Clear();
         }
 
         static void EnlargeWinText(WinScreen win)
@@ -1513,6 +1573,7 @@ namespace BesiegeVR
             UndoButtons();
             UndoButtonText();
             UndoCompact();
+            UndoPositions();
             UndoWinText();
             WinBackdrops.Clear();
         }
@@ -1547,6 +1608,8 @@ namespace BesiegeVR
         }
 
         static int testWinStage;
+        static float testWinShown = -1f, testWinResume;
+        static int testWinAgain = (int)VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_WIN_AGAIN") ?? "", 0f);
         static float testWinNext;
 
         // Wins the level as a player does: starts the simulation (the play button), then reports
@@ -1554,7 +1617,28 @@ namespace BesiegeVR
         // stamp, the figures and the buttons. Visible forced on only if that has not come up in 20 s.
         static void TestWin(WinScreen win)
         {
-            if (win.Visible || Time.timeSinceLevelLoad < testWinAt) return;
+            // BESIEGEVR_TEST_WIN_AGAIN=<n>: 8 s after each win the simulation is stopped (the play
+            // button again) and, 4 s later, won again, n more times: the screen must look the same.
+            if (win.Visible)
+            {
+                if (testWinShown < 0f)
+                {
+                    testWinShown = Time.unscaledTime;
+                    VrLog.Info("test: win: screen up (" + (testWinAgain + 1) + " left to go)");
+                }
+                if (testWinAgain > 0 && Time.unscaledTime > testWinShown + 8f)
+                {
+                    testWinAgain--;
+                    testWinShown = -1f;
+                    testWinStage = 0;
+                    testWinResume = Time.unscaledTime + 4f;
+                    PlayButton stop = Object.FindObjectOfType<PlayButton>();
+                    if (stop != null) { stop.OnClicked(); stop.OnClickReleased(); }
+                    VrLog.Info("test: win: stopped the simulation; visible now " + win.Visible);
+                }
+                return;
+            }
+            if (Time.timeSinceLevelLoad < testWinAt || Time.unscaledTime < testWinResume) return;
             try
             {
                 WinCondition wc = WinCondition.Instance != null ? WinCondition.Instance : Object.FindObjectOfType<WinCondition>();

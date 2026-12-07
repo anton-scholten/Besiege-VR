@@ -173,7 +173,9 @@ namespace BesiegeVR
         {
             // First noted wins: the bars under a window the mouse is on, hidden, then set
             // outright, then as drawn.
-            if (MouseOnWindow())
+            bool onWindow = MouseOnWindow();
+            Arcs.Mute(onWindow);
+            if (onWindow)
             {
                 GameObject hud = GameObject.Find("HUD");
                 if (hud != null)
@@ -2433,7 +2435,7 @@ namespace BesiegeVR
             // Windows floated flat in front (the mod list, options, the Home menu) show Besiege's own
             // hover where it is: raised, the mod list's close button drew as a broken square, and
             // its rows' buttons and scrollbar went wrong the same way.
-            if (menu < 0 || FlatWindow(hoverMenuNames[menu])) return;
+            if (menu < 0 || FlatWindow(hoverMenuNames[menu]) || TipsOnly(hoverMenuNames[menu])) return;
             // Its buttons found again twice a second, or when the mouse moves to another menu.
             if (hoverMenus[menu] != scannedMenu || Time.unscaledTime >= rescanAt)
             {
@@ -2453,6 +2455,14 @@ namespace BesiegeVR
                 hover = b;
             }
             if (hover != null) RaiseHover(hover, hoverMenuNames[menu]);
+        }
+
+        // Menus whose tips rise but not the button under the mouse: the win panel's buttons grow in
+        // place (VrPanes.TuckButtons), and its challenge icons' tips (No damage, Vanilla) rise in
+        // front of it instead of growing the panel.
+        static bool TipsOnly(string name)
+        {
+            return name == VrPanes.WinPane;
         }
 
         static bool FlatWindow(string name)

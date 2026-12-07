@@ -699,8 +699,8 @@ namespace BesiegeVR
                     // Not the level settings: Besiege lights its rows itself, and risen on a card the
                     // last of its rules (a masked, scrolling list) showed the wrong row.
                     if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name) &&
-                        p.Name != "LEVEL_SETTINGS" && p.Name != VrPanes.WinPane)   // its buttons grow in place (VrPanes.TuckButtons)
-                        fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);
+                        p.Name != "LEVEL_SETTINGS")
+                        fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);   // the win panel: its tips only (VrFanUi.TipsOnly)
                 }
                 VrProf.Mark("hovermenus");
                 if (!screenMode) AddRaisedPanes();
@@ -994,9 +994,15 @@ namespace BesiegeVR
 
         // The right stick sideways turns Besiege's own camera round what it orbits (the machine,
         // or the block centred by a middle click), as dragging with the right mouse button does.
+        /// <summary>The right stick sideways, only while sideways leads: up and down is the zoom.</summary>
+        float SidewaysStick()
+        {
+            return Mathf.Abs(Link.Orbit) > Mathf.Abs(Link.OrbitY) ? Link.Orbit : 0f;
+        }
+
         void Orbit()
         {
-            float stick = Link.Orbit;
+            float stick = SidewaysStick();
             if (Mathf.Abs(stick) < 0.01f) return;
             // On the table the anchor keeps its own heading (tableYaw), so the game camera's
             // turning showed nothing: the stick turns the table instead, about what it orbits.
@@ -1834,25 +1840,21 @@ namespace BesiegeVR
             foreach (VrPane p in panes)
                 if (p.Root == null && !p.OwnPicture && p.Atlas.width > 0f) ugui = true;
             if (!ugui) return;
-            foreach (Transform menu in apartMenus)
-            {
-                if (menu == null) continue;
-                foreach (Renderer r in menu.GetComponentsInChildren<Renderer>(false))
-                {
-                    if (!r.enabled) continue;
-                    r.enabled = false;
-                    hiddenMenus.Add(r);
-                }
-            }
+            // Only the Unity UI cameras, over a cleared picture: with the mesh cameras (every mesh
+            // menu hidden but those left unpacked) the title's logo, corner buttons and the
+            // planet's glow showed behind the achievements list.
+            EnsureApartTexture();
+            RenderTexture was = RenderTexture.active;
+            RenderTexture.active = apartTexture;
+            GL.Clear(true, true, Color.clear);
+            RenderTexture.active = was;
             foreach (Camera c in uiStack)
             {
+                if (!panel.IsUiCamera(c)) continue;
                 c.targetTexture = apartTexture;
                 c.Render();
                 c.targetTexture = null;
             }
-            foreach (Renderer r in hiddenMenus)
-                if (r != null) r.enabled = true;
-            hiddenMenus.Clear();
             // Into a picture of their own: copied into the shared one, they covered the mesh
             // menus under them (the top bar's tools).
             if (uguiTexture == null || uguiTexture.width != uiTexture.width || uguiTexture.height != uiTexture.height)
@@ -2104,8 +2106,12 @@ namespace BesiegeVR
             float size = planets ? VrSettings.TitleSize : VrSettings.MenuSize;
             float distance = planets ? VrSettings.TitleDistance : VrSettings.MenuDistance;
             if (planets) StepTitleView();
-            if (planets && !Leveled(t)) distance *= titlePush;
             scale = height / Mathf.Max(0.1f, size);
+            // The planets: far enough back that no orbiting world comes near the eye (15 % of
+            // the outermost reach beyond it).
+            if (planets && !Leveled(t) && titleFx.OrbitReach > 0f)
+                distance = Mathf.Max(distance, (titleFx.OrbitReach * 1.15f - titleFx.PlanetRadius) / scale);
+            if (planets && !Leveled(t)) distance *= titlePush;
             float back = distance * scale - titleDepth;   // negative: in front of the camera
             rotation = t.rotation;
             position = t.position - t.forward * back;
@@ -2115,10 +2121,18 @@ namespace BesiegeVR
                 // that view taken whole tilted the islands forward in the headset. Level, from
                 // the same place on the camera's line through them, turned about them by the
                 // right stick (islandYaw): the player looks down on level ground.
-                Vector3 target = t.position + t.forward * titleDepth;
+                // The view is the mod's own there, fixed when the islands are entered: the middle
+                // of the island's levels, Besiege's view direction and scale then. Besiege zooms
+                // its camera towards the mouse (the pointer's pixel, anywhere), which moved the
+                // view sideways on every island but Ipsilon; the right stick up and down moves the
+                // eye towards that middle and back instead (islandZoom).
+                IslandView(t, scale);
+                Vector3 target = islandTarget;
+                scale = islandScale;
                 Quaternion turn = Quaternion.Euler(0f, islandYaw, 0f);
-                rotation = Quaternion.Euler(0f, t.eulerAngles.y + islandYaw, 0f);
-                position = target - turn * t.forward * (distance * scale) + Vector3.up * (VrSettings.TitleLower * scale);
+                rotation = Quaternion.Euler(0f, islandForwardYaw + islandYaw, 0f);
+                position = target - turn * islandForward * (distance * scale * islandZoom) + Vector3.up * (VrSettings.TitleLower * scale);
+                back = Vector3.Dot(position - t.position, -t.forward);
                 // The sea copied out to the horizon (VrTitleFx.ExtendSea) is that far off.
                 back = Mathf.Max(back, VrTitleFx.SeaReach - c.farClipPlane);
             }
@@ -2184,6 +2198,9 @@ namespace BesiegeVR
             {
                 islandScene = Application.loadedLevelName;
                 islandYaw = 0f;
+                islandZoom = 1f;
+                islandViewSet = false;
+                walked = Vector3.zero;   // a world entered: its default view, wherever the player walked last time
             }
             if (titleCamera == null) return;
             if (!Leveled(titleCamera.transform))
@@ -2191,22 +2208,85 @@ namespace BesiegeVR
                 TurnPlanets();
                 return;
             }
-            islandYaw = Mathf.Repeat(islandYaw + Link.Orbit * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+            islandYaw = Mathf.Repeat(islandYaw + SidewaysStick() * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+            float up = Mathf.Abs(Link.OrbitY) > Mathf.Abs(Link.Orbit) ? Link.OrbitY : 0f;
+            if (TestStick().Length == 2) up = TestStick()[1];
+            if (Mathf.Abs(up) > 0.1f)
+                islandZoom = Mathf.Clamp(islandZoom * Mathf.Exp(-up * IslandZoomPerSecond * Time.unscaledDeltaTime), IslandZoomMin, IslandZoomMax);
+        }
+
+        // The islands' view, fixed when they are entered (TitleAnchor).
+        const float IslandZoomPerSecond = 0.9f;   // e-folds of the eye's distance a second, stick full up
+        const float IslandZoomMin = 0.3f, IslandZoomMax = 2.5f;
+        float islandZoom = 1f, islandScale = 1f, islandForwardYaw, islandSetAt = -1f;
+        Vector3 islandTarget, islandForward = Vector3.forward;
+        bool islandViewSet;
+
+        void IslandView(Transform t, float scale)
+        {
+            if (islandViewSet) return;
+            if (islandSetAt < 0f || Time.unscaledTime - islandSetAt > 5f) islandSetAt = Time.unscaledTime;
+            // Followed for the first second (the depth settles), then held.
+            islandScale = scale;
+            islandForward = t.forward;
+            islandForwardYaw = t.eulerAngles.y;
+            islandTarget = t.position + t.forward * titleDepth;
+            Vector3 sum = Vector3.zero;
+            int n = 0;
+            foreach (LoadALevel l in Object.FindObjectsOfType<LoadALevel>())
+            {
+                if (!l.gameObject.activeInHierarchy) continue;
+                sum += l.transform.position;
+                n++;
+            }
+            if (n > 0)
+            {
+                // The levels' middle, at the height the camera's line meets the ground.
+                Vector3 m = sum / n;
+                islandTarget = new Vector3(m.x, islandTarget.y, m.z);
+            }
+            if (Time.unscaledTime - islandSetAt > 1f)
+            {
+                islandViewSet = true;
+                islandSetAt = -1f;
+                VrLog.Info("islands: view on " + islandTarget + " (" + n + " levels), scale " + islandScale);
+            }
+        }
+
+        static float[] TestStick()
+        {
+            if (testStick == null)
+            {
+                testStick = new float[0];
+                string[] v = (System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_STICK") ?? "").Split(',');
+                if (v.Length == 2) testStick = new float[] { VrSettings.Parse(v[0], 0f), VrSettings.Parse(v[1], 0f) };
+            }
+            return testStick;
         }
 
         const float PlanetRadiansPerSecond = 1.5f;
         readonly List<Rigidbody> planets = new List<Rigidbody>();
+        static float[] testStick;
+        bool loggedPlanetBody;
         float nextPlanetScan;
 
         /// <summary>
-        /// On the title the right stick spins the planet, as dragging it with the right mouse
-        /// button does in Besiege (PlanetRotateMouse: torque on the planet's Rigidbody about the
-        /// world's up). Its own angular drag slows it once the stick is let go.
+        /// On the title the right stick turns the planet, and with it every world orbiting it
+        /// (VrTitleFx lays the orbits out in the planet's turn): sideways about the view's up, as
+        /// a right-button drag does in Besiege (PlanetRotateMouse), up and down about the view's
+        /// right, its near side going the stick's way. Set on the planet's Rigidbody; its own
+        /// angular drag slows it once the stick is let go.
         /// </summary>
         void TurnPlanets()
         {
-            float stick = Link.Orbit;
-            if (Mathf.Abs(stick) < 0.1f) return;
+            float stick = Link.Orbit, tilt = Link.OrbitY;
+            // BESIEGEVR_TEST_STICK=x,y: the right stick held there, for a test without controllers.
+            if (TestStick().Length == 2)
+            {
+                stick = testStick[0];
+                tilt = testStick[1];
+            }
+            if (Mathf.Abs(stick) < 0.1f && Mathf.Abs(tilt) < 0.1f) return;
             if (Time.unscaledTime >= nextPlanetScan)
             {
                 nextPlanetScan = Time.unscaledTime + 1f;
@@ -2214,15 +2294,22 @@ namespace BesiegeVR
                 foreach (PlanetRotateMouse p in Object.FindObjectsOfType<PlanetRotateMouse>())
                 {
                     Rigidbody rb = p.GetComponent<Rigidbody>();
-                    if (rb != null && !rb.isKinematic) planets.Add(rb);
+                    if (rb == null || rb.isKinematic) continue;
+                    planets.Add(rb);
+                    if (!loggedPlanetBody)
+                    {
+                        loggedPlanetBody = true;
+                        VrLog.Info("title: planet body " + p.name + " constraints " + rb.constraints + ", drag " + rb.angularDrag);
+                    }
                 }
             }
+            Transform view = titleCamera != null ? titleCamera.transform : null;
+            Vector3 up = view != null ? view.up : Vector3.up, right = view != null ? view.right : Vector3.right;
             foreach (Rigidbody rb in planets)
             {
                 if (rb == null) continue;
-                Vector3 av = rb.angularVelocity;
-                av.y = -stick * PlanetRadiansPerSecond;   // stick right turns it as a drag to the right does
-                rb.angularVelocity = av;
+                // Stick right: the near side goes right (as a drag to the right); up: it goes up.
+                rb.angularVelocity = (-up * stick + right * tilt) * PlanetRadiansPerSecond;
             }
         }
 
@@ -2247,6 +2334,7 @@ namespace BesiegeVR
             // hits brought the planet nearer and sent it back as they crossed in front of it.
             // Out of view (Besiege moved on to the expansions' worlds), whatever the rays meet.
             Collider planet = Leveled(t) ? null : titleFx.PlanetCollider();
+            bool onPlanet = false;
             for (int pass = planet != null ? 0 : 1; pass < 2 && best == float.MaxValue; pass++)
                 for (int gy = -1; gy <= 1; gy++)
                     for (int gx = -1; gx <= 1; gx++)
@@ -2254,8 +2342,12 @@ namespace BesiegeVR
                         Vector3 origin = t.position + t.right * (gx * 0.5f * size * aspect) + t.up * (gy * 0.5f * size);
                         bool met = pass == 0 ? planet.Raycast(new Ray(origin, t.forward), out hit, c.farClipPlane)
                                              : Physics.Raycast(origin, t.forward, out hit, c.farClipPlane, mask, QueryTriggerInteraction.Ignore);
-                        if (met && hit.distance < best) best = hit.distance;
+                        if (met && hit.distance < best) { best = hit.distance; onPlanet = pass == 0; }
                     }
+            // The planet in view: its depth from its middle and radius, not its surface. Turned by
+            // the stick, its towers and hills came nearer and went, and the whole title changed size.
+            if (onPlanet)
+                best = Mathf.Max(0.1f * titleFx.PlanetRadius, Vector3.Dot(titleFx.PlanetCentreRest - t.position, t.forward) - titleFx.PlanetRadius);
             if (best == float.MaxValue)
             {
                 if (titleDepth < 0f) titleDepth = size;   // nothing hit yet: about the view's half-height

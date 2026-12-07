@@ -68,7 +68,7 @@ struct ControllerResult {
     bool walk = false;
     // The right thumbstick pushed sideways: the game's camera orbits its target, x right (-1..1).
     bool orbit = false;
-    float orbitX = 0;
+    float orbitX = 0, orbitY = 0;   // y up
     // The left grip holds the time knob: turned this many degrees since it was taken, clockwise as
     // the player sees it down the controller.
     bool knob = false;

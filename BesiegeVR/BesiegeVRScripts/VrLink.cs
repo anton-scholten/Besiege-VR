@@ -46,6 +46,8 @@ namespace BesiegeVR
         public Vector2 Walk;
         /// <summary>The right thumbstick sideways (-1..1), zero at rest: Besiege's camera orbits.</summary>
         public float Orbit;
+        /// <summary>The right stick's up/down (up positive), sent with Orbit.</summary>
+        public float OrbitY;
         /// <summary>The left grip holds the time knob (FlagKnob); Knob: degrees turned since, clockwise.</summary>
         public bool KnobHeld;
         public float Knob;
@@ -174,6 +176,7 @@ namespace BesiegeVR
             Walk = walk ? new Vector2(F32(d, 196), F32(d, 200)) : Vector2.zero;
             bool orbit = (Flags & FlagOrbit) != 0 && d.Length >= SizeWithOrbit;
             Orbit = orbit ? F32(d, 204) : 0f;
+            OrbitY = orbit ? F32(d, 208) : 0f;
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
             for (int h = 0; h < 2; h++)

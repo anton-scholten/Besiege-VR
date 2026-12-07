@@ -146,7 +146,7 @@ void main() {
     if (key == 1) c.a = m > 2.5 / 255.0 ? icons : 0.0;   // black see-through (fanned bars, raised parts)
     if (key == 6) c.a = icons;               // a whole menu of icons
     if (key == 2) c.a = min(1.0, m * 3.0);  // premultiplied: over black, as drawn; edges soft
-    // Soft, over a grey card of its own (Krolmar's name: its picture has a translucent grey
+    // Soft, over a grey card of its own (Krolmar's island texts, islandText: their pictures have a translucent grey
     // background, up to 0.26 bright): what is no brighter than that goes.
     if (key == 7) {
         float a = clamp((m - 0.28) * 4.0, 0.0, 1.0);
@@ -160,6 +160,17 @@ void main() {
     color = c;
 }
 )";
+
+// A world's islands: the world's name, the back arrow, the objective counts and each level's name
+// (and their hovered copies). On Krolmar their pictures have a translucent grey background (up to
+// 0.26 bright) that soft keying made a card, and the hovered copies' black key an opaque one: keyed
+// from 0.28 (key 7). The title's own planet tips (" TOOLTIP_TT") are not.
+static bool islandText(const Pane& p) {
+    const std::string& n = p.lift > 0 ? p.parent : p.name;
+    if (n == "Title_KingdomName" || n == "Title_BackArrow" || n == "Title_OBJECTIVES") return true;
+    return n.rfind("Title_", 0) == 0 && n.size() > 9 && n.compare(n.size() - 3, 3, "_TT") == 0 &&
+           n.find(" TOOLTIP") == std::string::npos;
+}
 
 // Blur behind a menu: each menu's quad as the eye saw it (its corners in normalised device
 // coordinates, a triangle strip), filled from a quarter-size copy of that eye's picture, softened
@@ -764,7 +775,7 @@ struct UnityGlBackend::Impl {
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
             // The time knob's dial (VRTimeKnob) is a disc of the fanned bars' tile on black: keyed as they are.
-            glUniform1i(keyAt, p.softKey ? (p.name == "Title_KingdomName" ? 7 : 2) : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) ? 5 : p.keyed || p.name == "VRTimeKnob" ? 1
+            glUniform1i(keyAt, (p.softKey || p.keyed) && islandText(p) ? 7 : p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) ? 5 : p.keyed || p.name == "VRTimeKnob" ? 1
                                    : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }

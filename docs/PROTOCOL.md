@@ -64,7 +64,7 @@ Answer `200`, 272 bytes, little-endian:
 | 140 | 28 bytes | left controller's grip pose, if flags bit 2 |
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
 | 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
-| 204 | 2 × f32 | right thumbstick (x right, y unused, 0), if flags bit 5: the game camera orbits round its target, 90° a second at full tilt |
+| 204 | 2 × f32 | right thumbstick (x right, y up), if flags bit 5 (either axis past the dead zone): where sideways leads the game camera orbits round its target, 90° a second at full tilt; on the title both axes turn the planet and its worlds |
 | 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed with the left ray on no menu); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
 | 216 | 28 bytes | left controller's aim pose, if flags bit 16: its ray is on no menu (the mod answers with `ra`) |
 | 244 | 28 bytes | right controller's aim pose, if flags bit 17 |

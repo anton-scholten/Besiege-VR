@@ -134,6 +134,12 @@ block pop-ups:
 - swapchain back-off;
 - a larger preview quad.
 
+**Later finding (2026-12-06):** the jump was the patch's other-hand flag `kFlagRightAim = 256`,
+bit 8, inside the recentre count (bits 8-15): every time the right ray crossed a menu edge the mod
+recentred. Fixed by task 2's bits 16 and 17. The pacing pieces were not shown to cause it. The
+ranked list of what to bring back, with measurements at `65cab0a`, is in STUTTER.md, "Where things
+stand".
+
 Do not apply the patch whole. Take pieces from it one at a time, starting with the plugin-only
 swapchain back-off, and have the user test each on the G2 for the ray jump as well as stutter.
 

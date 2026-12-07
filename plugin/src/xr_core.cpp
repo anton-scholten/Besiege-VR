@@ -233,6 +233,10 @@ struct XrHelper::Impl {
     Clock::time_point statsStart = Clock::now();
     int gameFrames = 0, xrFrames = 0;
     int missedFrames = 0;     // display periods the loop let pass without a frame
+    int staleFrames = 0;      // display frames that showed the last eyes again (no new game frame)
+    Clock::time_point lastWake;
+    double wakeMax = 0;       // longest time between xrWaitFrame returns since the last stats
+    int wakeUneven = 0;       // returns more than half a period early or late
     XrTime lastDisplayTime = 0;
     double slowestMs = 0;     // longest frame-loop pass since the last report, wait excluded
     double uploadMs = 0, ageFrames = 0;
@@ -352,6 +356,12 @@ struct XrHelper::Impl {
             return false;
         recW = views[0].recommendedImageRectWidth;
         recH = views[0].recommendedImageRectHeight;
+        // eye-size= (measuring): another headset's load on this runtime. Past the runtime's
+        // maximum too: Monado's simulated headset allows 1280 x 1440 but takes larger swapchains.
+        if (opt.eyeWidth > 0 && opt.eyeHeight > 0) {
+            recW = uint32_t(opt.eyeWidth);
+            recH = uint32_t(opt.eyeHeight);
+        }
 
         uint32_t count = 0;
         xrEnumerateEnvironmentBlendModes(instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &count, nullptr);
@@ -667,6 +677,23 @@ struct XrHelper::Impl {
         XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
         uint32_t n = 0;
         if (XR_FAILED(xrLocateViews(session, &li, &state, 2, &n, views)) || n < 2) return false;
+        if (opt.testSway) {
+            // A head turning 20 degrees each way every 4 s, from the display time: with a still
+            // simulated head, a world that stays put shows the eyes submitted at the pose they
+            // were rendered with; a jump shows a mismatch.
+            const double t = double(time) * 1e-9;
+            const float yaw = float(0.35 * std::sin(t * 2.0 * 3.14159265 / 4.0));
+            const XrQuaternionf turn{0.0f, std::sin(yaw / 2), 0.0f, std::cos(yaw / 2)};
+            const V3 mid = mul(add(V3{views[0].pose.position.x, views[0].pose.position.y, views[0].pose.position.z},
+                                   V3{views[1].pose.position.x, views[1].pose.position.y, views[1].pose.position.z}), 0.5f);
+            for (int e = 0; e < 2; e++) {
+                XrPosef& p = views[e].pose;
+                V3 rel = add(V3{p.position.x, p.position.y, p.position.z}, mul(mid, -1.0f));
+                XrPosef turned = compose(XrPosef{turn, xr(V3{0, 0, 0})}, XrPosef{p.orientation, xr(rel)});
+                p.orientation = turned.orientation;
+                p.position = xr(add(mid, V3{turned.position.x, turned.position.y, turned.position.z}));
+            }
+        }
         for (int e = 0; e < 2; e++) {
             const XrPosef& p = views[e].pose;
             EyeView& v = record.eye[e];
@@ -1312,6 +1339,7 @@ struct XrHelper::Impl {
         uint32_t id = 0;
         Layout l;
         auto t0 = Clock::now();
+        bool took = false;
         if (takeNewEyes && backend.takeEyes(id, l) && ring[id % kRing].id == id) {
             std::vector<std::array<float, 8>> blur[2];
             if (l.menuBlur)
@@ -1331,11 +1359,15 @@ struct XrHelper::Impl {
                 shown = ring[id % kRing];
                 shownFocus = l.focus;
                 eyesReady = true;
+                took = true;
                 gameFrames++;
                 ageFrames += double(nextId - id);
                 seenAge += (double(nextId - id) - seenAge) * 0.05;
             }
         }
+        // A display frame with no new eyes shows the last ones again: with the head moving, the
+        // world stands still for a frame and then jumps (the stutter). Counted for the stats.
+        if (takeNewEyes && eyesReady && !took) staleFrames++;
 
         Layout panelLayout;
         if (!backend.takePanel(panelLayout)) return;
@@ -1904,12 +1936,13 @@ struct XrHelper::Impl {
         if (!profilesLogged) logProfiles();
         profilesLogged = true;
         fprintf(stderr,
-                "[vr] %.0f headset fps, %d missed, slowest pass %.1f ms (xrEndFrame %.1f ms, at most %.1f), %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, menus %.1f ms, %zu menus, %zu groups%s%s\n",
-                xrFrames / seconds, missedFrames, slowestMs, xrFrames ? endFrameMs / xrFrames : 0.0, endFrameMax, gameFrames / seconds, double(requests - lastRequests) / seconds,
+                "[vr] %.0f headset fps, %d missed, %d repeated eyes, waits uneven %d (longest %.1f ms), slowest pass %.1f ms (xrEndFrame %.1f ms, at most %.1f), %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, menus %.1f ms, %zu menus, %zu groups%s%s\n",
+                xrFrames / seconds, missedFrames, staleFrames, wakeUneven, wakeMax, slowestMs, xrFrames ? endFrameMs / xrFrames : 0.0, endFrameMax, gameFrames / seconds, double(requests - lastRequests) / seconds,
                 gameFrames ? ageFrames / gameFrames : 0.0, lastExtraMs, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
                 gameFrames ? menusMs / gameFrames : 0.0, shownPanes.size(), shownGroups.size(), arrange ? ", arranging" : "", backend.captureStats().c_str());
         statsStart = Clock::now();
-        xrFrames = gameFrames = missedFrames = 0;
+        xrFrames = gameFrames = missedFrames = staleFrames = wakeUneven = 0;
+        wakeMax = 0;
         slowestMs = 0;
         uploadMs = ageFrames = 0;
         endFrameMs = endFrameMax = menusMs = 0;
@@ -2276,7 +2309,7 @@ struct XrHelper::Impl {
             const std::string& n = result.hovered[h];
             if (n == "TopBar" || n == "BottomBar" || n.rfind("UpTopBar", 0) == 0 || n.rfind("UpBottomBar", 0) == 0) onBar = true;
         }
-        const float orbit[2] = {result.orbitX, 0};
+        const float orbit[2] = {result.orbitX, result.orbitY};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
                      result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar);
         {
@@ -2480,6 +2513,17 @@ void XrHelper::run(Link& http, const std::atomic<bool>& quit) {
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frame{XR_TYPE_FRAME_STATE};
         if (!m.check(xrWaitFrame(m.session, &wait, &frame), "xrWaitFrame")) break;
+        {
+            // How evenly the runtime lets the loop go.
+            auto woke = Clock::now();
+            if (m.lastWake.time_since_epoch().count() && frame.predictedDisplayPeriod > 0) {
+                double ms = std::chrono::duration<double, std::milli>(woke - m.lastWake).count();
+                double period = double(frame.predictedDisplayPeriod) / 1e6;
+                m.wakeMax = std::max(m.wakeMax, ms);
+                if (ms > period * 1.5 || ms < period * 0.5) m.wakeUneven++;
+            }
+            m.lastWake = woke;
+        }
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
         if (!m.check(xrBeginFrame(m.session, &begin), "xrBeginFrame")) break;
         auto passStart = Clock::now();

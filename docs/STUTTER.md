@@ -170,6 +170,104 @@ on the G2 the game cannot reach 90 and runs between 45 and 90 (cause 1).
 - *Fix to try:* less per-frame work (the fan's placement cached per part, the interface drawn
   less often), and `vr framerate half` while the game cannot hold the headset's rate.
 
+### 9. Sleeping cores (measured on the shelved patch, not fixed here)
+
+Measured during the stutter round after `6dd39ca` (the work now in `git stash`, "stutter work after
+6dd39ca"). The commonest long frame (cause 8) was every section of the mod two to three times its
+usual length, on the CPU the whole time: the main thread's scheduler times
+(`/proc/thread-self/schedstat`) showed it running, not queued and not blocked, for 20 of a 21 ms
+eye render. Not the GPU (P0, 1556 MHz, 20-35 % busy), not the swap (glXSwapBuffers through
+Xwayland 0.27 ms on average), not the plugin (with it taking no eyes the long frames stayed), not
+NVIDIA's frame queue or vblank (`__GL_MaxFramesAllowed`, `__GL_SYNC_TO_VBLANK`: no change).
+Uncapped (210 fps) or capped at 180 the eyes took 1.6 ms instead of 2.5 and only 13 frames in 50 s
+ran long against ~110. The difference is the sleep between frames: 3-4 ms idle lets the core into
+C8-C10 (200-890 µs to wake, caches flushed; the test machine's i5-8600K, intel_pstate powersave),
+and the next frame runs cold.
+
+The fix there: the game waits for the plugin's next pose after handing over (`bvr_wait_pose`,
+`Link::waitForPose`), spinning with `sched_yield`; half a core while VR runs. Sleeping until 2 ms
+before the pose and spinning after brought most of it back (90 repeats against 17).
+
+Monado, 90 Hz, Cottage, eyes 2332 × 2284 (the G2's), 50 s:
+
+| Pacing | Game fps | Long frames | Headset frames repeating the last eyes | Pose age |
+| --- | --- | --- | --- | --- |
+| Unity's cap (at `6dd39ca`) | 87 | ~110 | 288 | 2.3 |
+| plugin pose, sleeping wait | 88 | 102-139 | 122-182 | 2.0 |
+| plugin pose, spinning wait | 90.0 | 12-27 | 17-30 | 2.0 |
+| the same, eyes handed over the frame they are rendered | 90.0 | 12-19 | 26-30 | 1.0 |
+| uncapped | 211 | 13 | 12 | 1.1 |
+| **Unity's cap, `65cab0a` (now)** | **81-83** | **~175** | **~400** | **2.3** |
+
+## Where things stand (2026-12-06, commit `65cab0a`)
+
+### The rollback was mostly the wrong suspect
+
+The shelved patch was rolled back because the planets and the landscape jumped whenever the
+controller ray crossed between the world and a menu. The patch also sent the other hand's aim with
+`kFlagRightAim = 256`, which is **bit 8**. Bits 8-15 of the pose answer's flags carry the runtime's
+recentre count, and the mod recentres whenever that count changes. So every time the right ray
+went onto a menu or off it, the mod recentred: that is the jump. The task 2 rework uses bits 16 and
+17 (`65cab0a` and earlier), so that bug is gone. The pacing and drawing pieces were rolled back with
+it but were not shown to cause the jump. The block pop-ups are a separate breakage: the
+end-of-frame hand-over painted the window with the next frame's atlas against this frame's crops.
+
+### Measured now
+
+Same test as the table above (`BESIEGEVR_OPTIONS="no-controllers eye-size=2332x2284"`,
+`BESIEGEVR_PROFILE=1`, Cottage, 60 s): the game at 81-83 fps of 90, about 40 repeated eyes every
+5 s, 1-3 missed headset frames every 5 s, pose age 2.3. Worse than the same pacing at `6dd39ca` (87
+fps, 288 repeats in 50 s). The mod's main thread, ms a frame on average:
+
+| Section | ms | Note |
+| --- | --- | --- |
+| `fan.apply` (placing the fanned bars) | 2.4 | `fa.hidebg` 0.45, `fa.backings` 0.45, `fa.fan` 0.37, `fa.tips` 0.3, `fa.popups` 0.3 |
+| `eyes` | 2.3 | |
+| interface drawing (`ui.apart`) | 3.2 every second frame | 1.3-1.6 on average; none of it needed while the bars stand still |
+| `d.hud` (finding the HUD's menus) | 0.8 | 16 kB of garbage a frame |
+| `ui.findraised` | 0.3 | |
+
+Frames 10.7-38.3 ms, 53 over 1.5 times the target in 15 s, 7 garbage collections in 15 s, heap 39
+MB. All 200 logged spikes have every section two to three times its usual length at once, with no
+collection in them: cause 9's pattern.
+
+### What can be improved, by expected gain
+
+1. **Pace from the plugin with a spinning wait** (cause 9; *in the shelved patch*: `bvr_wait_pose`,
+   `Link::waitForPose`, `VrPace` modes auto/full/half/cap/off, `VrOptionsTab` "HEADSET, LESS
+   CPU"). Repeats 288 → 17-30 in 50 s on Monado: by far the largest measured gain. Costs half a core.
+   Bring it back first, alone, without the other hand's ray parts.
+2. **Draw the interface only when it can have changed** (*in the shelved patch*: `UiNeeded`,
+   `UiSignature`, `UiRefresh`, `BESIEGEVR_UI_CHECK`). 3.2 ms every second frame, about twice a second
+   with the bars still. The alternating long frames are also what makes the level editor miss about
+   4 % of its display frames.
+3. **Swapchain back-off** (*in the shelved patch*, plugin only: `kRetryFrames`, `forgetOldPanes` at
+   the limit). Matters on the G2 only: SteamVR refused `xrCreateSwapchain` 481-831 times a session,
+   each retried every frame. Low risk.
+4. **Hand the eyes over the frame they are rendered** (*in the shelved patch*, `VrRig.HandOver`, but
+   it broke the block pop-ups). Pose age 2 → 1, about 11 ms less latency at 90 Hz. Needs a design
+   that keeps the window's atlas and its crops from the same frame: paint the window as now and
+   hand the eyes over early, or carry the atlas with the frame it was packed for.
+5. **Cut the HUD search's cost and garbage** (`d.hud` 0.8 ms, 16 kB a frame; *partly in the shelved
+   patch*: `MeshRect`'s `wholeAt` saved 0.8 ms on the invisible win screen, measured before the win
+   panel was rebuilt, so check it against `WinParts` and the new measuring).
+6. **Fan placement** (2.4 ms; *only 0.3 ms of it in the shelved patch*: set mesh, material and place
+   only when changed). The rest, caching each button's placement until Besiege moves it, is not
+   done anywhere.
+7. **Garbage** (7 collections in 15 s, 10-15 ms each). Not in the shelved patch beyond the
+   `BESIEGEVR_PROFILE=alloc` split. Largest makers now: `d.hud` 16 kB, `fa.fan` 12 kB, `fa.tips`
+   10 kB, `ui.apart` 10 kB a frame.
+8. **Per-menu redraw skip** (*in the shelved patch*, `ApartUnchanged`, 4 → 1.1 ms a drawing). Broke
+   the block pop-ups once; after 2, and alone.
+
+Not stutter but in the same patch: camera children held unturned (`camHeld`), the model preview
+drawn after the rays, the space world's sun haze, task 11's achievements fix. See
+[NEXT-TASKS.md](NEXT-TASKS.md), "Shelved after `6dd39ca`".
+
+The G2 differs from Monado where it matters: GPU load 66 % under SteamVR against 35 % under Monado
+at the same eye size, and no async reprojection. Every step above still needs its G2 test, one at
+a time, for the ray crossing a menu and the block pop-ups as well as the stutter.
+
 ## What to do first
 
 1. Play a level on the G2 with the stutter showing, then copy `~/.config/besiege-vr/vr.log` and

@@ -337,7 +337,10 @@ camera's own view, put back when the title is left. The same class adds the mod'
 (`Mover/MAIN/Orbit`) `titleOrbitCloser` metres nearer, colliders and all; both undone with it.
 The achievements list is a uGUI window (`JournalCanvas_Achievement_UI_List`) opened in front.
 Mesh menus drawn apart skip the uGUI camera, or the list showed inside the logo's picture, but
-keep the clearing one, or the last frame's uGUI picture showed through.
+keep the clearing one, or the last frame's uGUI picture showed through. The uGUI windows themselves
+are drawn by the uGUI camera alone over a cleared picture: with the mesh cameras (only drawn-apart
+menus hidden) the logo, corner buttons and planet glow, left unpacked while the list is open, showed
+behind it.
 
 **The button under the mouse rises in every Besiege mesh menu**, not only on the fanned bars:
 the level editor's window, options, the block mapper, the title's corners. The smallest menu
@@ -491,7 +494,9 @@ slider stays Besiege's: `TimeSliderView.SetAuto(false, false)`, then `SetPercent
 does nothing while the view's private `autoModeActive` is false (only while its own knob is
 dragged), so that is set true first. Read back `TimeSlider.percentagey × 2`, not
 `delegateTimeScale`, which stays 1 while building. The time-scale arc takes the mouse (a MeshCollider
-over it keeps the click from the world); the left grip, pressed with the left ray on no menu, is a
+over it keeps the click from the world), but not with the mouse on a window (`VrTimeArcs.Mute`): it
+lies under the win screen in the game window and took the clicks on parts of "Main menu" and "Next
+zone". The progress arc fills in Besiege's red; the left grip, pressed with the left ray on no menu, is a
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
 100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin pins to the view
 (`knobDial`, `dialState`): 0.6 m straight ahead, 15° below the line of sight, submitted in VIEW
@@ -618,9 +623,14 @@ trails, 6-20 s apart); all destroyed when the title is left. The expansions' wor
 (`Mover/SANDBOXES`) come `titleSandboxesCloser` metres nearer, like the orbit ring.
 
 **A world's islands are seen level, and turn with the right stick.** In `LevelSelect*` the camera
-looks down 28°; taken whole, the islands tilted forward. `TitleAnchor` keeps the eye on the
-camera's line through the scene at the title's distance but turns it to yaw only, about the islands
-by `islandYaw` (right stick, reset in each scene). The isle's name (`Title_KingdomName`) takes the
+looks down 28°; taken whole, the islands tilted forward. The view there is the mod's own, fixed a
+second after the islands are entered (`VrRig.IslandView`): the middle of the island's levels
+(`LoadALevel`s) at the height Besiege's camera line meets, Besiege's view direction and scale then.
+`TitleAnchor` stands the eye back from that middle at the title's distance, yaw only, turned about it
+by `islandYaw` (right stick sideways) and brought nearer or further by `islandZoom` (right stick up
+and down, 0.3-2.5). Besiege zooms its own camera towards the mouse, which is the pointer's pixel
+anywhere: followed, the view slid sideways on every island but Ipsilon. Yaw, zoom and the walk
+(left stick) are reset whenever a world is entered. The isle's name (`Title_KingdomName`) takes the
 logo's place and scale every frame, and a level's name and objectives (`Title_<LEVEL>_TT`) stand
 just below it (`placeByLogo`): on the islands the name stands `kIslandNameRise` (0.1 m) above eye
 height, the back arrow left of it and the counts (`Title_OBJECTIVES`) right, facing the origin.
@@ -632,8 +642,10 @@ The sea (`Floor`, about a kilometre across) ended well below the horizon in the 
 twelve times as wide lies just under it (`VrTitleFx.ExtendSea`) and the eyes' far plane reaches
 its edge (`SeaReach`). Krolmar's camera carries a grey `FOG SPHERE` and a `Hidden/FogVolume`, both
 beyond the game's far plane; inside the far plane they filled the sky bright cyan, so they are
-hidden there. Krolmar's name picture has a translucent grey background (up to 0.26 bright),
-which soft keying made a card: the world's name is keyed from 0.28 (key 7).
+hidden there. Krolmar's island texts have a translucent grey background (up to 0.26 bright),
+which soft keying made a card (and the black key of their hovered copies an opaque one): the world's
+name, the back arrow, the counts and the levels' names, and their hovered copies, are keyed from 0.28
+on every island (key 7, `islandText` in `backend_unity_gl.cpp`).
 The sea's far edge is softened by a haze ring (`VrTitleFx.HorizonHaze`, destroyed with the rest): a flat
 vertex-coloured mesh (`Sprites/Default`, queue 3500) 8 m over the sea, its alpha rising from 0 at 0.25 island
 widths from the middle to 1 at 0.8 of `SeaReach`, in the sky's colour (`HazeSky`, measured from the eyes: the
@@ -668,12 +680,19 @@ the water world drawn metres off it) get a box round what they draw, and the mul
 hole a cube on the hole as large as the sandboxes' statue's collider (`TitleHitBoxes`). The
 planet stays where it is and only turns; the sandboxes' statue, the black hole (its statue
 following), the Broken Beyond and the Splintered Sea circle it (`PlaceExpansions`), each on an orbit
-of its own in one plane, the view's leaned back 20°, starting at the angle Besiege's flat title has
-it at, radii pushed apart by the worlds' drawn sizes so no two cross (`SetUpOrbits` logs them), 4° a
-second innermost and slower outwards (Kepler). The planet is the non-kinematic `PlanetRotateMouse`
+of its own, roughly level (5-15° tilts about different nodes, eccentricities 0.02-0.11, the planet at
+a focus), starting at the bearing Besiege's flat title has it at, packed outwards by the worlds' drawn
+sizes so no two cross, the innermost half a planet radius clear of the drawn planet (its towers reach
+1.4 radii) and the black hole never innermost: it carries its statue, whose reach counts as the
+hole's (`SetUpOrbits` logs them, about 10 planet radii in all),
+6° a second innermost and slower outwards (Kepler). The orbits' frame turns with the planet
+(`planet.rotation` since setup), so the right stick turns the whole system; the title's eye stands
+back at least 1.15 times the outermost orbit (`OrbitReach`) so nothing circles through the head. The planet is the non-kinematic `PlanetRotateMouse`
 under MAIN, found by that type (`MAIN/Planet collider` by name was null). The title's depth
-(`UpdateTitleDepth`) is measured on the planet's collider alone: the nearest hit of every collider
-brought the planet nearer and sent it back as worlds and their hit boxes crossed in front. The title's eye moves sideways onto the world in view (`VrTitleFx.FocusPoint`: the
+(`UpdateTitleDepth`) is the planet's: its middle's distance less its radius whenever the rays meet its
+collider. The nearest hit of every collider brought the planet nearer and sent it back as worlds and
+their hit boxes crossed in front; the nearest hit on the planet alone changed with its hills and
+towers as the stick turned it, and the whole title changed size. The title's eye moves sideways onto the world in view (`VrTitleFx.FocusPoint`: the
 nearest swung-in expansion or sandbox world, else the planet; `VrRig.titleShift`, eased), so it
 stands straight ahead under the logo. The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
@@ -697,9 +716,10 @@ name). Saved to settings.txt half a second after the last change.
 
 **The right stick orbits the camera; its click is a middle click.** Right stick sideways (flag 32,
 offset 204) turns `MouseOrbit.x` 90° a second; pressing the stick is the middle mouse button,
-which in Besiege centres the camera on what the pointer is on. On the title it spins the planet as
-a right-button drag does (`PlanetRotateMouse`'s Rigidbody, angular velocity about up; its own drag
-stops it); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
+which in Besiege centres the camera on what the pointer is on. On the title both axes turn the
+planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
+sideways about the camera's up, up/down about its right; the plugin sends y at offset 208; their
+own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
 heading of its own (`tableYaw`), so `MouseOrbit.x` showed nothing: there the stick turns `tableYaw`.
 
 **The right grip deletes in the world.** Pointing into the world, the right grip holds `Delete`
@@ -753,20 +773,28 @@ a button. The hovered one is grown about its middle by 1.2, by Besiege's `ScaleO
 that reaches all it draws ("Main menu"), else by the mod ("Next zone", whose text stays at rest
 beside its growing arrow); both at once drew it 1.4 times larger. The panel is a window
 (`VrPanes.IsWindow`): in the game window it lies over the fanned bars, whose colliders took the
-pointer in its middle, and it is left out of the generic raised hover (its arrow rose on a dark tile).
+pointer in its middle, and its hovered button is not raised (its arrow rose on a dark tile). Its tips
+are (`VrFanUi.TipsOnly`): the challenge icons' (No damage, Vanilla; `Objectives/Tooltip (n)`) rise in
+front of the panel as `WinScreen` tips; `CompactWin` moves them with their band, so they stay by their
+icon, and never measures them, so the panel keeps its size.
 That rectangle is big and covers the tools the bars keep while simulating, so a window's rectangle
 mutes the bars only while no ray is on a bar: the plugin sets bit 18 of the pose answer's flags
 (`kFlagOnBar`) while a ray is on `TopBar`, `BottomBar` or a part raised from them; without it the
 tools could not be clicked once the win screen came up. The
 panel's rectangle is the content joined with them and the stray-hiding leaves them be (`IsWinButton`). "Time taken" and "blocks
 used" are drawn three times as large and the headers twice, each group enlarged as a whole about its own
-middle (`EnlargeWinText`: scales and positions, so labels and values keep their layout; scales undone when VR
-stops). The gaps in the screen's layout are closed by moving its parts up under each other (`CompactWin`:
+middle (`EnlargeWinText`: texts through `characterSize`, anything else by scale; undone when the screen
+closes or VR stops). Every frame the parts are put back where Besiege has them (`AtRest`; a place
+Besiege wrote since is taken as its own) and moved from there; last frame's moves come off first, in
+each part's own space (`UndoCompact`, `MovePart`): compared in world space while Besiege slid the
+figures bar in, a move stayed and was taken for Besiege's place, and with the scale divided at every
+close the figures shrank threefold a win until they showed nowhere. The gaps in the screen's layout are closed by moving its parts up under each other (`CompactWin`:
 renderers sorted into four bands in Besiege's own order, the figures bar, the stamp, "Zone conquered",
 then "SUCCESS!", which is the bottom bar's (`BOTTOM TRIUMPHANT`, with the buttons), not the stamp's;
 the first 70 px below the screen's top, each next under the one above, each centred across the screen;
-"time taken" and "blocks used" are two columns 220 px apart, each value centred under its label:
-`AlignFigures`), the card 56 px round it, and the flag panes both run from their
+"time taken" and "blocks used" are two columns 220 px apart, each value centred 12 px under its label:
+`AlignFigures`; Besiege has them on one line, and the figures bar counts its parts even above the
+screen, where it slides in from), the card 56 px round it, and the flag panes both run from their
 screen edge to the longer inner end, so they mirror each other. Rectangles are top-left: `ToRect` flips. `LogWin` logs the
 buttons' state and every part of the panel with its rectangle every 4 s. `BESIEGEVR_TEST_WIN=<seconds>` wins the level for real: it clicks the play button (`PlayButton.OnClicked`;
 `Play()` only swaps its icon) and then sets `WinCondition.currentObjsCompleted` to the objective count
