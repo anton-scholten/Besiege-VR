@@ -586,8 +586,26 @@ namespace BesiegeVR
 
         readonly VrStars stars = new VrStars();
 
+        /// <summary>The planet's body whose centre of mass the stick spin moved
+        /// (VrRig.TurnPlanets), and what it was; put back with the rest.</summary>
+        Rigidbody comBody;
+        Vector3 comRest;
+
+        public void HoldCentre(Rigidbody rb, Vector3 localCentre)
+        {
+            if (rb != comBody)
+            {
+                if (comBody != null) comBody.centerOfMass = comRest;
+                comBody = rb;
+                comRest = rb.centerOfMass;
+            }
+            if ((rb.centerOfMass - localCentre).sqrMagnitude > 1e-8f) rb.centerOfMass = localCentre;
+        }
+
         public void Restore()
         {
+            if (comBody != null) comBody.centerOfMass = comRest;
+            comBody = null;
             stars.Destroy();
             foreach (Renderer r in hidden)
                 if (r != null) r.enabled = true;
@@ -669,8 +687,8 @@ namespace BesiegeVR
         Quaternion planetRest;             // its world rotation when the orbits were set up
         Quaternion levelRest;              // the title camera's axes then: x right, y up, z forward
         const float InnerDegreesPerSecond = 6f;   // the innermost orbit's mean motion; further out slower (Kepler)
-        const float OrbitGap = 0.1f;       // planet radii between neighbours' nearest and furthest reach, at least
-        const float PlanetGap = 0.5f;      // planet radii between the drawn planet and the innermost world's nearest reach
+        const float OrbitGap = 0.05f;       // planet radii between neighbours' nearest and furthest reach, at least
+        const float PlanetGap = 0.25f;      // planet radii between the drawn planet and the innermost world's nearest reach
         // A world's drawn radius against its bounding box's largest half-side: round worlds and
         // the hole's quads at angles fill much less than the box.
         const float SizeOfBox = 0.7f;
@@ -679,7 +697,7 @@ namespace BesiegeVR
         // its plane). All near level, none alike.
         static readonly float[] Tilts = { 7f, -11f, 15f, -5f, 9f };
         static readonly float[] Nodes = { 20f, 115f, 205f, 290f, 60f };
-        static readonly float[] Eccs = { 0.04f, 0.09f, 0.02f, 0.11f, 0.06f };
+        static readonly float[] Eccs = { 0.02f, 0.045f, 0.01f, 0.055f, 0.03f };
         static readonly float[] Periapses = { 0f, 100f, 40f, 220f, 160f };
 
         /// <summary>Title units from the planet's middle to the furthest any world reaches, for the
@@ -712,7 +730,7 @@ namespace BesiegeVR
             Transform main = statue.parent;
             if (main == null) return;
             if (!placedReady && !SetUpOrbits(main, statue, title)) return;
-            Vector3 c = PlanetCentre(main);
+            Vector3 c = PlanetCentreRest;   // the planet turns about it (VrRig.TurnPlanets), never moves
             Quaternion turn = planet != null ? planet.rotation * Quaternion.Inverse(planetRest) : Quaternion.identity;
             Quaternion frame = turn * levelRest;
             float dt = Time.unscaledDeltaTime;
@@ -733,7 +751,21 @@ namespace BesiegeVR
                 q.T.position += want - q.T.TransformPoint(q.Centre);
             }
             nudgeSet[1] = statue.localPosition;   // Nudge takes it for its own setting
+            if (Time.unscaledTime >= nextOrbitTrace && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                nextOrbitTrace = Time.unscaledTime + 2f;
+                string line = "title: worlds at";
+                foreach (Placed q in placed)
+                {
+                    if (q.T == null) continue;
+                    Bounds b;
+                    Vector3 sp = DrawnBounds(q.T, out b) ? title.transform.InverseTransformPoint(b.center) - title.transform.InverseTransformPoint(c) : Vector3.zero;
+                    line += " " + VrName.Of(q.T) + " " + (sp / PlanetRadius).ToString("F1");
+                }
+                VrLog.Info(line + "; planet " + (planet != null ? planet.name + " turned " + Quaternion.Angle(planet.rotation, planetRest).ToString("F0") + " rot " + planet.rotation.eulerAngles.ToString("F0") : "none"));
+            }
         }
+        float nextOrbitTrace;
 
         /// <summary>A point of its orbit in its own plane: periapsis along +x, the orbit in x-z.</summary>
         static Vector3 OrbitPoint(Placed q)
@@ -791,10 +823,14 @@ namespace BesiegeVR
                     Placed m = Add(multi);
                     if (m != null)
                     {
-                        m.Centre = multi.InverseTransformPoint(hb.center);
+                        // The statue stands right beside the hole, on the side Besiege has it: at
+                        // Besiege's distance the pair reached 1.5 planet radii and pushed every
+                        // orbit outside it, and the planet far off.
+                        Vector3 off = mb.center - hb.center;
+                        float d = Mathf.Min(off.magnitude, h.Size);   // its middle at the hole's edge
+                        m.Centre = multi.InverseTransformPoint(mb.center - (off.sqrMagnitude > 1e-8f ? off.normalized * d : Vector3.zero));
                         m.Follow = h;
-                        // The pair's reach from the hole's middle: the statue stands off it.
-                        h.Size = Mathf.Max(h.Size, Vector3.Distance(mb.center, hb.center) + m.Size);
+                        h.Size = Mathf.Max(h.Size, d + m.Size);
                     }
                 }
             }
@@ -809,6 +845,10 @@ namespace BesiegeVR
             float inner = r;
             Bounds pb;
             if (planet != null && DrawnBounds(planet, out pb)) inner = Mathf.Max(inner, 0.85f * MaxExtent(pb));
+            Transform ct = title.transform;
+            planetRest = planet != null ? planet.rotation : Quaternion.identity;
+            // The level plane: the title camera's right and towards the eye, its up the normal.
+            levelRest = Quaternion.LookRotation(-ct.forward, ct.up);
             // Where Besiege has each, seen from above: its bearing round the planet; inner first as
             // Besiege has them, by distance.
             List<Placed> rings = new List<Placed>();

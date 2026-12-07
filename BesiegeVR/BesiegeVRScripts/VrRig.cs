@@ -2110,7 +2110,7 @@ namespace BesiegeVR
             // The planets: far enough back that no orbiting world comes near the eye (15 % of
             // the outermost reach beyond it).
             if (planets && !Leveled(t) && titleFx.OrbitReach > 0f)
-                distance = Mathf.Max(distance, (titleFx.OrbitReach * 1.15f - titleFx.PlanetRadius) / scale);
+                distance = Mathf.Max(distance, (titleFx.OrbitReach * 1.1f - titleFx.PlanetRadius) / scale);
             if (planets && !Leveled(t)) distance *= titlePush;
             float back = distance * scale - titleDepth;   // negative: in front of the camera
             rotation = t.rotation;
@@ -2286,7 +2286,13 @@ namespace BesiegeVR
                 stick = testStick[0];
                 tilt = testStick[1];
             }
-            if (Mathf.Abs(stick) < 0.1f && Mathf.Abs(tilt) < 0.1f) return;
+            bool held = Mathf.Abs(stick) >= 0.1f || Mathf.Abs(tilt) >= 0.1f;
+            Transform view = titleCamera != null ? titleCamera.transform : null;
+            Vector3 up = view != null ? view.up : Vector3.up, right = view != null ? view.right : Vector3.right;
+            // Stick right: the near side goes right (as a drag to the right); up: it goes up.
+            // Let go, the spin dies away as Besiege's drag does.
+            if (!held) return;   // let go: Besiege's angular drag slows the bodies
+            planetSpin = (-up * stick + right * tilt) * PlanetRadiansPerSecond;
             if (Time.unscaledTime >= nextPlanetScan)
             {
                 nextPlanetScan = Time.unscaledTime + 1f;
@@ -2303,15 +2309,33 @@ namespace BesiegeVR
                     }
                 }
             }
-            Transform view = titleCamera != null ? titleCamera.transform : null;
-            Vector3 up = view != null ? view.up : Vector3.up, right = view != null ? view.right : Vector3.right;
+            // Physics turns the bodies (set directly, the transforms were mostly put back each
+            // frame). A body turns about its centre of mass, and the planet's was off its middle:
+            // it swung towards the player and back as the stick tipped it. So the planet's centre
+            // of mass is put at its fixed middle (VrTitleFx.PlanetCentreRest). The worlds' orbits
+            // follow the planet's turn (VrTitleFx.PlaceExpansions): the whole system spins about it.
+            Collider pc = titleFx.PlanetCollider();
             foreach (Rigidbody rb in planets)
             {
                 if (rb == null) continue;
-                // Stick right: the near side goes right (as a drag to the right); up: it goes up.
-                rb.angularVelocity = (-up * stick + right * tilt) * PlanetRadiansPerSecond;
+                Collider own = rb.GetComponent<Collider>();
+                if (own != null && own == pc)
+                {
+                    titleFx.HoldCentre(rb, rb.transform.InverseTransformPoint(titleFx.PlanetCentreRest));
+                }
+                rb.angularVelocity = planetSpin;
+            }
+            if (Time.unscaledTime >= nextSpinLog && pc != null && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                nextSpinLog = Time.unscaledTime + 2f;
+                Rigidbody prb = pc.attachedRigidbody;
+                VrLog.Info("title: spin " + planetSpin.magnitude.ToString("F2") + " rad/s, planet middle drawn at " + pc.bounds.center.ToString("F2")
+                           + " held " + titleFx.PlanetCentreRest.ToString("F2") + (prb != null ? " com " + prb.worldCenterOfMass.ToString("F2") + " w " + prb.angularVelocity.magnitude.ToString("F2") : ""));
             }
         }
+
+        Vector3 planetSpin;                      // radians a second, world axis
+        float nextSpinLog;
 
         /// <summary>Where the title's eyes are drawn from (the planets' stand-in for the head),
         /// units per metre there, and how far they see: for the star field (VrStars).</summary>

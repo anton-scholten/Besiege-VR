@@ -680,14 +680,20 @@ the water world drawn metres off it) get a box round what they draw, and the mul
 hole a cube on the hole as large as the sandboxes' statue's collider (`TitleHitBoxes`). The
 planet stays where it is and only turns; the sandboxes' statue, the black hole (its statue
 following), the Broken Beyond and the Splintered Sea circle it (`PlaceExpansions`), each on an orbit
-of its own, roughly level (5-15° tilts about different nodes, eccentricities 0.02-0.11, the planet at
+of its own, roughly level (5-15° tilts about different nodes, eccentricities 0.01-0.055, the planet at
 a focus), starting at the bearing Besiege's flat title has it at, packed outwards by the worlds' drawn
-sizes so no two cross, the innermost half a planet radius clear of the drawn planet (its towers reach
-1.4 radii) and the black hole never innermost: it carries its statue, whose reach counts as the
-hole's (`SetUpOrbits` logs them, about 10 planet radii in all),
+sizes so no two cross (0.05 radii between them), the innermost a quarter radius clear of the drawn
+planet (its towers reach 1.4 radii) and the black hole never innermost: its statue stands beside it,
+its middle at the hole's edge, and its reach counts as the hole's (`SetUpOrbits` logs them, about 6.5
+planet radii in all; at 10 the planet stood too far off),
 6° a second innermost and slower outwards (Kepler). The orbits' frame turns with the planet
-(`planet.rotation` since setup), so the right stick turns the whole system; the title's eye stands
-back at least 1.15 times the outermost orbit (`OrbitReach`) so nothing circles through the head. The planet is the non-kinematic `PlanetRotateMouse`
+(`planet.rotation` since setup, `planetRest`; a Quaternion field never assigned is (0,0,0,0), which
+left the frame still while the planet turned), so the right stick turns the whole system. The stick
+sets the bodies' `angularVelocity` (a transform set directly is mostly put back by the interpolated
+body), and a body turns about its centre of mass, which on the planet lay off its middle: it swung
+towards the player and back as the stick tipped it. So the planet's `centerOfMass` is put at its drawn
+middle (`HoldCentre`, put back with the title effects). The title's eye stands
+back at least 1.1 times the outermost orbit (`OrbitReach`) so nothing circles through the head. The planet is the non-kinematic `PlanetRotateMouse`
 under MAIN, found by that type (`MAIN/Planet collider` by name was null). The title's depth
 (`UpdateTitleDepth`) is the planet's: its middle's distance less its radius whenever the rays meet its
 collider. The nearest hit of every collider brought the planet nearer and sent it back as worlds and
