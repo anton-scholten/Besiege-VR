@@ -54,6 +54,7 @@ namespace BesiegeVR
             // floated over their sea.
             bool islands = VrRig.Leveled(title.transform);
             stars.Update(islands ? null : title);
+            sheep.Prepare();
             VrProf.Mark("t.stars");
             float now = Time.unscaledTime;
             // A new scene (the title to a world's islands keeps the title camera): look at once.
@@ -1569,10 +1570,10 @@ namespace BesiegeVR
 {
     /// <summary>
     /// A black sheep floating behind the player on the title: opposite the logo through the
-    /// player, at eye height, turning and bobbing slowly, so it is there when the player turns
-    /// round. A copy of Besiege's own sheep (the level prefab SheepV2, in memory from the start:
-    /// its sheep/Vis mesh and SheepBody material) with the wool of its texture painted black: the
-    /// light, unsaturated pixels darkened, the face and feet kept. The texture is not readable:
+    /// player, at eye height, looking towards the planets, bobbing, its head swaying slowly, so it
+    /// is there when the player turns round. A copy of Besiege's own sheep (the level prefab
+    /// SheepV2, in memory from the start: its sheep/Vis mesh and SheepBody material) with its
+    /// texture's colours inverted, the wool black. The texture is not readable:
     /// it is copied through a RenderTexture. Drawn by the title camera on the planet's layer;
     /// destroyed when the title is left.
     /// </summary>
@@ -1580,7 +1581,7 @@ namespace BesiegeVR
     {
         const float DistanceMetres = 3f;   // from the player, as the logo stands in front
         const float LengthMetres = 1.1f;   // nose to tail
-        const float BobMetres = 0.08f, BobSeconds = 7f, TurnDegreesPerSecond = 7f;
+        const float BobMetres = 0.08f, BobSeconds = 7f, SwayDegrees = 18f, SwaySeconds = 11f;
 
         GameObject root;
         Material material;
@@ -1588,6 +1589,19 @@ namespace BesiegeVR
         bool failed;
         float size = 1f;   // the copy's length in its own units
         static readonly bool inFront = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SHEEP") == "front";
+
+        Texture pending;
+
+        /// <summary>From Update, outside rendering: the texture's inverted copy.</summary>
+        public void Prepare()
+        {
+            if (pending == null || material == null) return;
+            Texture source = pending;
+            pending = null;
+            wool = Blacken(source);
+            if (wool != null) material.mainTexture = wool;
+            else material.color = new Color(0.12f, 0.12f, 0.13f, 1f);
+        }
 
         public void Update(Camera title, Vector3 head, Vector3 forward)
         {
@@ -1601,13 +1615,17 @@ namespace BesiegeVR
             Vector3 flat = new Vector3(forward.x, 0f, forward.z);
             if (flat.sqrMagnitude < 1e-6f) flat = Vector3.forward;
             flat.Normalize();
-            if (inFront) flat = -flat;   // BESIEGEVR_TEST_SHEEP=front: for a test with a still head
             float scale = VrRig.TitleScale, t = Time.unscaledTime;
             float bob = Mathf.Sin(t * 2f * Mathf.PI / BobSeconds) * BobMetres;
-            root.transform.position = head - flat * (DistanceMetres * scale) + Vector3.up * (bob * scale);
-            root.transform.rotation = Quaternion.AngleAxis(t * TurnDegreesPerSecond, Vector3.up)
-                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.37f) * 12f, Vector3.right)
-                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.23f) * 9f, Vector3.forward);
+            root.transform.position = head + (inFront ? flat : -flat) * (DistanceMetres * scale) + Vector3.up * (bob * scale);
+            // Nose to the planets (the prefab's +Z, as Besiege walks it), the head swaying gently
+            // either way and the body rocking a little, so it never points the same way for long.
+            // BESIEGEVR_TEST_SHEEP=front: in front, looking at the player, for a test with a still head.
+            Vector3 toPlanets = inFront ? -flat : flat;
+            root.transform.rotation = Quaternion.LookRotation(toPlanets, Vector3.up)
+                                      * Quaternion.AngleAxis(Mathf.Sin(t * 2f * Mathf.PI / SwaySeconds) * SwayDegrees, Vector3.up)
+                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.41f) * 6f, Vector3.right)
+                                      * Quaternion.AngleAxis(Mathf.Sin(t * 0.29f) * 5f, Vector3.forward);
             root.transform.localScale = Vector3.one * (LengthMetres * scale / size);
         }
 
@@ -1634,9 +1652,10 @@ namespace BesiegeVR
             }
             material = new Material(mr.sharedMaterial);
             Texture source = mr.sharedMaterial.mainTexture;
-            wool = source != null ? Blacken(source) : null;
-            if (wool != null) material.mainTexture = wool;
-            else material.color = new Color(0.12f, 0.12f, 0.13f, 1f);
+            // Inverted in Update (Prepare): copied here, during the end of frame's rendering, the
+            // texture read back as a blank grey.
+            pending = source;
+            if (source == null) material.color = new Color(0.12f, 0.12f, 0.13f, 1f);
 
             root = new GameObject("BesiegeVR BlackSheep");
             root.layer = layer;
@@ -1657,18 +1676,17 @@ namespace BesiegeVR
             size = Mathf.Max(Mathf.Abs(extent.x), Mathf.Max(Mathf.Abs(extent.y), Mathf.Abs(extent.z)));
             if (size < 1e-4f) size = 1f;
             failed = false;
-            VrLog.Info("title: black sheep made (mesh " + mf.sharedMesh.name + ", texture " + (source != null ? source.name : "none") + (wool != null ? " painted" : " tinted") + ")");
+            VrLog.Info("title: black sheep made (mesh " + mf.sharedMesh.name + ", texture " + (source != null ? source.name : "none") + (source != null ? " to invert" : " tinted") + ")");
         }
 
-        // The texture with its wool black: light grey and white pixels darkened to charcoal, their
-        // shading kept; coloured or dark ones (face, feet, eyes) as they are.
+        // The texture with its colours inverted: the white wool black, the dark face and feet light.
         static Texture2D Blacken(Texture source)
         {
             int w = source.width, h = source.height;
             if (w <= 0 || h <= 0) return null;
             RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
             RenderTexture was = RenderTexture.active;
-            Texture2D copy = new Texture2D(w, h, TextureFormat.RGBA32, true);
+            Texture2D copy = new Texture2D(w, h, TextureFormat.ARGB32, true);   // ReadPixels refuses RGBA32 (Unity 5.4)
             try
             {
                 Graphics.Blit(source, rt);
@@ -1681,13 +1699,12 @@ namespace BesiegeVR
                 RenderTexture.ReleaseTemporary(rt);
             }
             Color32[] px = copy.GetPixels32();
+            string dump = System.Environment.GetEnvironmentVariable("BESIEGEVR_SHEEP_PNG");   // the texture as read, for a look
+            if (dump != null) System.IO.File.WriteAllBytes(dump, copy.EncodeToPNG());
             for (int i = 0; i < px.Length; i++)
             {
                 Color32 c = px[i];
-                int max = Mathf.Max(c.r, Mathf.Max(c.g, c.b)), min = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
-                if (max < 120 || max - min > 40) continue;
-                float k = 0.16f;
-                px[i] = new Color32((byte)(c.r * k), (byte)(c.g * k), (byte)(c.b * k + 2), c.a);
+                px[i] = new Color32((byte)(255 - c.r), (byte)(255 - c.g), (byte)(255 - c.b), c.a);
             }
             copy.SetPixels32(px);
             copy.Apply(true);
@@ -1699,6 +1716,7 @@ namespace BesiegeVR
         {
             if (root != null) Object.Destroy(root);
             root = null;
+            pending = null;
             if (material != null) Object.Destroy(material);
             material = null;
             if (wool != null) Object.Destroy(wool);

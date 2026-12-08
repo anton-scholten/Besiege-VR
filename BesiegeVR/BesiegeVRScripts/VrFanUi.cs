@@ -171,8 +171,12 @@ namespace BesiegeVR
         /// </summary>
         public void AfterDraw()
         {
-            // First noted wins: the bars under a window the mouse is on, hidden, then set
-            // outright, then as drawn.
+            // First noted wins. On a frame with a render, its places were noted in AfterRender,
+            // before all of this; on one without, the last render's places come first likewise:
+            // after the hidden parts, the open skin picker's skins were sent away on every frame
+            // without a render, and a click on a skin hit nothing. Then the bars under a window
+            // the mouse is on, hidden, then set outright, then as drawn.
+            KeepDrawnTargets();
             bool onWindow = MouseOnWindow();
             Arcs.Mute(onWindow);
             if (onWindow)
@@ -283,6 +287,8 @@ namespace BesiegeVR
         {
             FanRects.Clear();
             AfterDraw();
+            drawnTargets.Clear();
+            drawnTargetList.Clear();
             colliderTargets.Clear();
             ApplyColliders();
             // Children first, so a parent's restore is not undone by moving a child after it.
@@ -885,6 +891,36 @@ namespace BesiegeVR
                 if (away) world = Away(c, world);
                 colliderTargets[c] = world;
                 targetList.Add(c);
+                if (notingDrawn && !drawnTargets.ContainsKey(c))
+                {
+                    drawnTargets[c] = world;
+                    drawnTargetList.Add(c);
+                }
+            }
+        }
+
+        // Where the last render that placed things drew their colliders. The interface is not
+        // drawn every frame (only when its picture changes), and on a frame without a draw the
+        // draw-time placements (the skin picker above all) were not noted: their colliders went
+        // back to the game's place, and a click on a skin drawn above its block hit nothing.
+        // On such a frame the last draw's places are kept.
+        readonly Dictionary<BoxCollider, Vector3> drawnTargets = new Dictionary<BoxCollider, Vector3>();
+        readonly List<BoxCollider> drawnTargetList = new List<BoxCollider>();
+        bool notingDrawn;
+
+        void KeepDrawnTargets()
+        {
+            if (collidersNotedFrame == Time.frameCount) return;   // drawn this frame: noted afresh
+            foreach (BoxCollider c in drawnTargetList)
+            {
+                if (c == null || colliderTargets.ContainsKey(c)) continue;
+                if (!colliderCentre.ContainsKey(c))
+                {
+                    colliderCentre[c] = c.center;
+                    colliderList.Add(c);
+                }
+                colliderTargets[c] = drawnTargets[c];
+                targetList.Add(c);
             }
         }
 
@@ -1246,6 +1282,9 @@ namespace BesiegeVR
         }
 
         readonly List<Moved> turnedAtDraw = new List<Moved>();
+        readonly List<Transform> heldTips = new List<Transform>();
+        readonly List<Vector3> heldTipPos = new List<Vector3>(), heldTipLocalPos = new List<Vector3>();
+        readonly List<Quaternion> heldTipRot = new List<Quaternion>(), heldTipLocalRot = new List<Quaternion>();
         readonly List<Vector3> turnedPos = new List<Vector3>();
         readonly List<Quaternion> turnedRot = new List<Quaternion>();
 
@@ -1373,15 +1412,36 @@ namespace BesiegeVR
             // Last, the upright ones turned about their centres, everything they carry along.
             turnedPos.Clear();
             turnedRot.Clear();
+            heldTips.Clear();
+            heldTipPos.Clear();
+            heldTipRot.Clear();
+            heldTipLocalPos.Clear();
+            heldTipLocalRot.Clear();
             foreach (Moved m in turnedAtDraw)
             {
                 turnedPos.Add(m.T.position);
                 turnedRot.Add(m.T.rotation);
+                // Its tips stay where they were made upright and measured: turned with it, the
+                // info and toggles tips stood at a slant, off their button, and cut by their tile.
+                foreach (Transform tip in tips)
+                    if (tip != null && tip.IsChildOf(m.T) && !heldTips.Contains(tip))
+                    {
+                        heldTips.Add(tip);
+                        heldTipPos.Add(tip.position);
+                        heldTipRot.Add(tip.rotation);
+                    }
                 Rect c;
                 Vector3 pivot = ColliderLocal(m.T, out c) ? m.T.TransformPoint(new Vector3(c.center.x, c.center.y, 0f)) : m.T.position;
                 m.T.RotateAround(pivot, camera.transform.forward, m.Angle);
                 // In front of the buttons its panel opens over, and its colliders too.
                 m.T.position -= camera.transform.forward * Lift;
+            }
+            for (int i = 0; i < heldTips.Count; i++)
+            {
+                heldTipLocalPos.Add(heldTips[i].localPosition);
+                heldTipLocalRot.Add(heldTips[i].localRotation);
+                heldTips[i].position = heldTipPos[i] - camera.transform.forward * Lift;
+                heldTips[i].rotation = heldTipRot[i];
             }
             // Where these were drawn, for raising them in VR (they are back in the game's place
             // by the time the raised pictures are measured).
@@ -1408,6 +1468,9 @@ namespace BesiegeVR
             collidersNotedFrame = Time.frameCount;
             if (note)
             {
+                drawnTargets.Clear();
+                drawnTargetList.Clear();
+                notingDrawn = true;
                 foreach (Moved m in turnedAtDraw)
                     if (m.T != null) NoteColliders(m.T, false);
                 foreach (Rigid r in rigid) NoteColliders(r.T, false);
@@ -1420,6 +1483,14 @@ namespace BesiegeVR
                     turnedAtDraw[i].T.position = turnedPos[i];
                     turnedAtDraw[i].T.rotation = turnedRot[i];
                 }
+            // Their tips' places within them, as before the draw.
+            for (int i = 0; i < heldTips.Count && i < heldTipLocalPos.Count; i++)
+                if (heldTips[i] != null)
+                {
+                    heldTips[i].localPosition = heldTipLocalPos[i];
+                    heldTips[i].localRotation = heldTipLocalRot[i];
+                }
+            heldTips.Clear();
             foreach (Rigid r in rigid)
             {
                 if (r.T == null) continue;
@@ -1440,6 +1511,7 @@ namespace BesiegeVR
                     blockTips[i].rotation = tipWasRot[i];
                 }
             UnplaceSkinPicker(note);
+            notingDrawn = false;
             foreach (Stretch s in stretch)
                 if (s.R != null)
                 {
@@ -1541,9 +1613,11 @@ namespace BesiegeVR
 
         // The picker's renderers, found once a placing: it walked them four times.
         readonly List<Renderer> skinParts = new List<Renderer>();
+        readonly List<BoxCollider> skinBoxes = new List<BoxCollider>();
 
         void PlaceSkinPickerNow(Camera camera)
         {
+            skinPlaceFrame = Time.frameCount;
             skinMapped = false;
             if (skinHolder == null || skinSel == null || skinSel.T == null || skinOverlay == null) return;
             Transform holder = skinHolder;
@@ -1565,7 +1639,9 @@ namespace BesiegeVR
             Vector3 selCentre = sel.T.TransformPoint(new Vector3(sc.center.x, sc.center.y, 0f));
             // The game's centre: the collider itself may still be where it was drawn last frame.
             Vector3 overlayCentre = skinOverlay.transform.TransformPoint(GameCentre(skinOverlay));
-            Quaternion turn = Turn(sel);
+            // Upright, not turned with its block on the arc: turned, it swung far to the side of
+            // the block (on the bar's left flank, left and down) and read at a slant.
+            Quaternion turn = Quaternion.identity;
             Vector3 was = holder.position;
             Vector3 offset = was - overlayCentre;
             offset -= Vector3.Project(offset, camera.transform.forward);
@@ -1575,21 +1651,39 @@ namespace BesiegeVR
             float nearest = float.MaxValue;
             foreach (Renderer r in skinParts)
                 if (r.enabled) nearest = Mathf.Min(nearest, camera.WorldToScreenPoint(r.bounds.min).z, camera.WorldToScreenPoint(r.bounds.max).z);
+            // Its click areas too: the skins' boxes stand a unit nearer than their pictures, and
+            // lifted by the pictures alone they ended before the camera's near plane, where the
+            // mouse's ray starts: no skin could be clicked. From the boxes' own shape (no physics
+            // query while drawing).
+            holder.GetComponentsInChildren<BoxCollider>(false, skinBoxes);
+            foreach (BoxCollider bc in skinBoxes)
+            {
+                if (!bc.enabled) continue;
+                Vector3 c = bc.transform.TransformPoint(GameCentre(bc));
+                float half = 0.5f * Mathf.Abs(Vector3.Dot(bc.transform.TransformVector(bc.size), camera.transform.forward));
+                nearest = Mathf.Min(nearest, camera.WorldToScreenPoint(c).z - half);
+            }
             float lift = nearest == float.MaxValue ? PanelLift : Mathf.Clamp(nearest - camera.nearClipPlane - 0.5f, 0f, PanelLift);
             holder.position -= camera.transform.forward * lift;
-            holder.rotation = turn * holder.rotation;
             // Its skins' tooltips, placed by the game by the holder's own place, follow it.
             skinMapped = true;
+            skinMappedFrame = Time.frameCount;
             skinWasPos = was;
             skinWasRot = skinHolderRot;
             skinNowPos = holder.position;
             skinNowRot = holder.rotation;
             skinWasRect = holderRect;
+            // The block's top, in the upright holder's frame: what reaches below it is cut there.
+            float blockH = sel.T.TransformVector(new Vector3(0f, sc.height, 0f)).magnitude;
+            Vector3 frameUp = holder.up;
+            float top = holder.InverseTransformPoint(selCentre + frameUp * blockH * 0.5f).y;
+            float h = holder.InverseTransformVector(frameUp * blockH).magnitude;
+            sc = Rect.MinMaxRect(0f, top - h, 1f, top);
             float e = sc.height * 0.02f;
             foreach (Renderer rend in skinParts)
             {
                 Rect d;
-                if (!rend.enabled || !LocalRect(rend, sel.T, out d) || d.height <= 0f) continue;
+                if (!rend.enabled || !LocalRect(rend, holder, out d) || d.height <= 0f) continue;
                 if (d.yMin >= sc.yMax - e || rend.transform.IsChildOf(skinOverlay.transform)) continue;   // the tab itself stays clickable
                 Transform t = rend.transform;
                 skinScaled.Add(t);
@@ -1603,27 +1697,80 @@ namespace BesiegeVR
                     skinOff.Add(rend);
                     continue;
                 }
-                ScaleAlong(t, sel.T.up, (d.yMax - sc.yMax) / d.height);
+                ScaleAlong(t, frameUp, (d.yMax - sc.yMax) / d.height);
                 Rect after;
-                if (LocalRect(rend, sel.T, out after)) t.position += sel.T.TransformVector(new Vector3(0f, d.yMax - after.yMax, 0f));
+                if (LocalRect(rend, holder, out after)) t.position += holder.TransformVector(new Vector3(0f, d.yMax - after.yMax, 0f));
             }
             // Open: something of it stands well above the block (not just the tab). Where it is
             // drawn, without the parts shrunk away, for raising it in VR.
-            skinOpen = false;
-            bool any = false;
+            // Open is the picker's own state where it has one: measured from what is drawn, a
+            // render with the other menus' renderers off (drawing menus apart) found it closed,
+            // and if that render noted the colliders the open skins were sent away.
+            bool open = false, any = false;
+            Rect rect = new Rect();
             foreach (Renderer rend in skinParts)
             {
                 Rect d, q;
                 if (!rend.enabled || skinOff.Contains(rend) || VrPanes.Transparent(rend) || !RendRect(rend, out q)) continue;
-                if (!rend.transform.IsChildOf(skinOverlay.transform) && LocalRect(rend, sel.T, out d) && d.yMax > sc.yMax + sc.height) skinOpen = true;
-                skinRect = any ? Rect.MinMaxRect(Mathf.Min(skinRect.xMin, q.xMin), Mathf.Min(skinRect.yMin, q.yMin), Mathf.Max(skinRect.xMax, q.xMax), Mathf.Max(skinRect.yMax, q.yMax)) : q;
+                if (!rend.transform.IsChildOf(skinOverlay.transform) && LocalRect(rend, holder, out d) && d.yMax > sc.yMax + sc.height) open = true;
+                rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, q.xMin), Mathf.Min(rect.yMin, q.yMin), Mathf.Max(rect.xMax, q.xMax), Mathf.Max(rect.yMax, q.yMax)) : q;
                 any = true;
             }
+            if (skinPickerOf != holder)
+            {
+                skinPickerOf = holder;
+                skinPicker = holder.GetComponentInChildren<PrefabVisualUI>(true);
+            }
+            if (skinPicker != null) skinOpen = !skinPicker.collapsed;
+            else if (any) skinOpen = open;
+            if (any && open) skinRect = rect;
             skinOpenFrame = Time.frameCount;
         }
+        float nextSkinTrace;
+
+        // BESIEGEVR_TRACE_HOVER: each skin's click area and the picker's state, every 2 s, for a
+        // test click. Outside rendering: Collider.bounds read from the camera callbacks, where the
+        // picker is placed, went with native crashes at a level's load.
+        void TraceSkins()
+        {
+            Transform holder = skinHolder;
+            Moved sel = skinSel;
+            if (holder == null || sel == null || sel.T == null) return;
+            if (Time.unscaledTime >= nextSkinTrace && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                // Each skin's click area, as drawn, and its picture's rectangle: for a test click.
+                nextSkinTrace = Time.unscaledTime + 2f;
+                Rect selR;
+                object active = ReferenceMaster.ActiveSkin;
+                System.Reflection.FieldInfo skinName = active != null ? active.GetType().GetField("texPath") : null;
+                string wins = "";
+                foreach (Rect w in Windows) wins += w + " ";
+                string line = "skins: windows [" + wins + "] onWindow " + MouseOnWindow() + " hoverBar '" + hoverBar + "' hits " + VrRig.MouseEventHits() + " active " + (active == null ? "none" : skinName != null ? "" + skinName.GetValue(active) : active.ToString()) + " frame " + Time.frameCount + " placed " + skinPlaceFrame + " mapped " + skinMappedFrame + " unplaced " + skinUnplaceFrame + " noted " + skinNoteFrame + " sel " + VrName.Of(sel.T) + (VrPanes.ColliderRect(sel.T, out selR) ? " " + selR : " (no collider)") + " " + (skinOpen ? "open " : "closed ") + skinRect + " mouse " + (int)Input.mousePosition.x + "," + (Screen.height - (int)Input.mousePosition.y);
+                foreach (Collider c in holder.GetComponentsInChildren<Collider>(false))
+                {
+                    Rect cr;
+                    BoxCollider bc = c as BoxCollider;
+                    Vector3 home;
+                    string shifted = bc != null && colliderCentre.TryGetValue(bc, out home) ? ((bc.center - home).sqrMagnitude > 1e-6f ? " shifted" : " home") : " untracked";
+                    if (c.enabled && VrPanes.ColliderRect(c.transform, out cr)) line += "; " + VrName.Of(c.transform) + " " + (int)cr.center.x + "," + (int)cr.center.y + " " + (int)cr.width + "x" + (int)cr.height + shifted;
+                }
+                Camera hc = VrPanes.CameraFor(holder.gameObject.layer);
+                if (hc != null)
+                {
+                    Ray ray = hc.ScreenPointToRay(Input.mousePosition);
+                    line += " | cam " + VrName.Of(hc.transform) + " ortho " + hc.orthographic + " clip " + hc.nearClipPlane + ".." + hc.farClipPlane + " eventMask " + hc.eventMask + " at " + hc.transform.position + " ray " + ray.origin + ">" + ray.direction + " hits:";
+                    foreach (RaycastHit h in Physics.RaycastAll(ray, 100000f))
+                        line += " " + VrName.Of(h.collider.transform) + "@" + h.distance.ToString("F1") + "L" + h.collider.gameObject.layer;
+                }
+                VrLog.Info(line);
+            }
+        }
+
 
         bool skinOpen;
         Rect skinRect;
+        Transform skinPickerOf;
+        PrefabVisualUI skinPicker;
         int skinOpenFrame = -1;
 
         void AwayExcept(Transform t, Transform keep)
@@ -1644,12 +1791,20 @@ namespace BesiegeVR
                 }
                 colliderTargets[own] = t.TransformPoint(colliderCentre[own]) + Vector3.up * 100000f;
                 targetList.Add(own);
+                if (notingDrawn && !drawnTargets.ContainsKey(own))
+                {
+                    drawnTargets[own] = colliderTargets[own];
+                    drawnTargetList.Add(own);
+                }
             }
             for (int ci36 = 0; ci36 < t.childCount; ci36++) { Transform child = t.GetChild(ci36); AwayExcept(child, keep); }
         }
 
+        int skinUnplaceFrame, skinNoteFrame, skinPlaceFrame, skinMappedFrame;
         void UnplaceSkinPicker(bool note)
         {
+            skinUnplaceFrame = Time.frameCount;
+            if (note) skinNoteFrame = Time.frameCount;
             if (skinHolder == null || !skinMapped) return;
             if (note)
             {
@@ -2031,6 +2186,11 @@ namespace BesiegeVR
                 uprightUndoRot.Add(t.localRotation);
                 Vector3 e = (Quaternion.Inverse(camera.transform.rotation) * t.rotation).eulerAngles;
                 t.rotation = camera.transform.rotation * Quaternion.Euler(e.x, e.y, 0f);
+                // Then against its own button, on the side Besiege has it: placed by Besiege for
+                // the flat bar, it kept that offset as the button turned on the arc, and stood over
+                // the next tile with its arrow pointing past its button (set on ground, reset
+                // rotation; the tools' and categories' names alike).
+                Vector3 beside = BesideOwner(t, camera);
                 // A tip moved for drawing already (a drop-down's own) goes back with that move.
                 // Any other is put back by the same step in AfterDraw, whatever the game did to it
                 // meanwhile: put back only if untouched, a tip the game eases (set-on-ground's)
@@ -2040,9 +2200,43 @@ namespace BesiegeVR
                 {
                     t.position -= toward;
                     liftUndo.Add(t);
-                    liftUndoBy.Add(toward);
+                    liftUndoBy.Add(toward - beside);
                 }
             }
+        }
+
+        const float TipGap = 4f;   // window pixels between a tip and its button
+
+        /// <summary>
+        /// Moves a tip (upright already) so its edge facing its button stands TipGap from the
+        /// button's click area, centred along that edge, on whichever side Besiege put it. The
+        /// one rule for every fanned button's tip. Returns the world move.
+        /// </summary>
+        static Vector3 BesideOwner(Transform tip, Camera camera)
+        {
+            Transform owner = TipOwner(tip);
+            Rect o, r;
+            if (owner == null || owner == tip || !camera.orthographic || !VrPanes.ColliderRect(owner, out o) || !ShownRect(tip, out r))
+                return Vector3.zero;
+            Vector2 d = r.center - o.center;
+            Vector2 want;
+            if (Mathf.Abs(d.y) * o.width >= Mathf.Abs(d.x) * o.height)
+                want = new Vector2(o.center.x, d.y < 0f ? o.yMin - TipGap - r.height * 0.5f : o.yMax + TipGap + r.height * 0.5f);
+            else
+                want = new Vector2(d.x < 0f ? o.xMin - TipGap - r.width * 0.5f : o.xMax + TipGap + r.width * 0.5f, o.center.y);
+            Vector2 px = want - r.center;   // window pixels, y down
+            float perPixel = 2f * camera.orthographicSize / camera.pixelHeight;
+            Vector3 move = camera.transform.right * (px.x * perPixel) - camera.transform.up * (px.y * perPixel);
+            tip.position += move;
+            return move;
+        }
+
+        // The button whose Tooltip shows this tip (by `tooltipParent`), as Faded finds it.
+        static Transform TipOwner(Transform tip)
+        {
+            foreach (Tooltip t in tip.GetComponentsInParent<Tooltip>(true))
+                if (t.tooltipParent == tip) return t.transform;
+            return null;
         }
 
         // --- block tooltips, placed at draw time ------------------------------------------------
@@ -2285,15 +2479,23 @@ namespace BesiegeVR
         // The middle of the tool's edge that faces its popup: the plugin shows popups larger,
         // grown from there, so they stay on their tool. Grown from the popup's own bottom edge,
         // symmetry's stood off its tool (its rectangle takes in a square behind the tool).
-        static void AnchorAt(Raised up, Transform tool)
+        void AnchorAt(Raised up, Transform tool)
         {
             Rect b;
-            if (up == null || !VrPanes.ColliderRect(tool, out b)) return;
+            if (up == null || tool == null || !ToolRect(tool, out b)) return;
             Vector2 d = up.Rect.center - b.center;
             if (Mathf.Abs(d.y) * b.width >= Mathf.Abs(d.x) * b.height)
                 up.Anchor = new Vector2(b.center.x, d.y < 0f ? b.yMin : b.yMax);
             else
                 up.Anchor = new Vector2(d.x < 0f ? b.xMin : b.xMax, b.center.y);
+        }
+
+        // A tool's rectangle in the window: its click area, or for the selected block (whose
+        // collider Besiege switched off) its icon.
+        bool ToolRect(Transform tool, out Rect b)
+        {
+            if (VrPanes.ColliderRect(tool, out b)) return true;
+            return Measure(tool, out b);
         }
 
         bool Open(Transform t, float minW, float minH, out Rect r)
@@ -2335,6 +2537,7 @@ namespace BesiegeVR
             RaisedParts.Clear();
             raisedCount.Clear();
             if (!VrSettings.FanUi) return;
+            TraceSkins();
             Rect r;
             GameObject settings = GameObject.Find("HUD/TopBar/Align (Top Right)/SettingsContainer/Settings (Fold Out)");
             Transform settingsT = settings != null ? settings.transform : null;
@@ -2398,8 +2601,10 @@ namespace BesiegeVR
             {
                 if (Open(t, 30f, 30f, out r)) AddRaised("BottomBar", 3, "tip", t, r);
             }
-            if (skinHolder != null && skinOpen && skinOpenFrame == Time.frameCount)
-                AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
+            // As last placed: the interface is not drawn every frame (only when it changes), and
+            // asking for this frame's placement raised the open panel only now and then.
+            if (skinHolder != null && skinOpen && Time.frameCount - skinOpenFrame < 120)
+                AnchorAt(AddRaised("BottomBar", 2, "skins", skinHolder, skinRect), skinSel != null ? skinSel.T : null);
 
             Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
             bool onPopup = false;
@@ -2544,8 +2749,34 @@ namespace BesiegeVR
                 icon = any ? Rect.MinMaxRect(Mathf.Min(icon.xMin, d.xMin), Mathf.Min(icon.yMin, d.yMin), Mathf.Max(icon.xMax, d.xMax), Mathf.Max(icon.yMax, d.yMax)) : d;
                 any = true;
             }
-            if (!any) RaisedParts.Remove(h);
-            else h.Rect = icon;
+            if (!any)
+            {
+                RaisedParts.Remove(h);
+                return;
+            }
+            // A button turned only while drawn (info, more) is measured upright here: its turned
+            // tile's corners were cut off the raised picture. Its rectangle turned both ways about
+            // the turn's pivot covers it.
+            foreach (Moved m in moved)
+            {
+                Rect pr;
+                if (m.T == null || !m.TurnAtDraw || !(button == m.T || button.IsChildOf(m.T))) continue;
+                if (!VrPanes.ColliderRect(button, out pr)) pr = icon;
+                Rect both = icon;
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    Quaternion q = Quaternion.Euler(0f, 0f, sign * m.Angle);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Vector2 c = new Vector2((i & 1) == 0 ? icon.xMin : icon.xMax, (i & 2) == 0 ? icon.yMin : icon.yMax);
+                        Vector2 p = pr.center + (Vector2)(q * (c - pr.center));
+                        both = Rect.MinMaxRect(Mathf.Min(both.xMin, p.x), Mathf.Min(both.yMin, p.y), Mathf.Max(both.xMax, p.x), Mathf.Max(both.yMax, p.y));
+                    }
+                }
+                icon = both;
+                break;
+            }
+            h.Rect = icon;
         }
 
         // Each raised part's tile keeps one size (64-pixel steps, about its centre), and a part

@@ -60,18 +60,25 @@ namespace BesiegeVR
                               + " completion " + wc.completion : ", no WinCondition"));
             // BESIEGEVR_TRACE_HOVER=buttons: where each tool button's collider is on the screen, in
             // the game's pixels (the window shows the packed menus, not where the game has them).
+            // Collider and renderer bounds read during a level's load went with native crashes
+            // (twice in five runs, right after the eye cameras were set up): not until 5 s after.
+            if (Application.isLoadingLevel || (lastLoadingAt > 0f && Time.realtimeSinceStartup - lastLoadingAt < 5f)) return;
             if (traceHover.Contains("buttons"))
             {
-                GameObject top = GameObject.Find("HUD/TopBar");
-                if (top == null) return;
+                // Both bars, nested buttons too (set on ground, the skins); spaces in names as '_'.
                 System.Text.StringBuilder sb = new System.Text.StringBuilder("tool buttons:");
-                foreach (Collider c in top.GetComponentsInChildren<Collider>())
+                foreach (string bar in new string[] { "HUD/TopBar", "HUD/BottomBar" })
                 {
-                    if (!c.enabled) continue;
-                    Camera cam = VrPanes.CameraFor(c.gameObject.layer);
-                    if (cam == null) continue;
-                    Vector3 p = cam.WorldToScreenPoint(c.bounds.center);
-                    sb.Append(" " + c.name + "@" + Mathf.RoundToInt(p.x) + "," + Mathf.RoundToInt(Screen.height - p.y));
+                    GameObject top = GameObject.Find(bar);
+                    if (top == null) continue;
+                    foreach (Collider c in top.GetComponentsInChildren<Collider>())
+                    {
+                        if (!c.enabled) continue;
+                        Camera cam = VrPanes.CameraFor(c.gameObject.layer);
+                        if (cam == null) continue;
+                        Vector3 p = cam.WorldToScreenPoint(c.bounds.center);
+                        sb.Append(" " + (c.transform.parent != null ? c.transform.parent.name.Replace(' ', '_') + "/" : "") + c.name.Replace(' ', '_') + "@" + Mathf.RoundToInt(p.x) + "," + Mathf.RoundToInt(Screen.height - p.y));
+                    }
                 }
                 VrLog.Info(sb.ToString());
             }
@@ -635,7 +642,29 @@ namespace BesiegeVR
                         child.gameObject.SetActive(true);
                         continue;
                     }
-                    GameObject g = GameObject.Find(name);
+                    GameObject g = null;
+                    if (name[0] == '~')
+                    {
+                        // "~Parent/child": an active object whose path ends so, anywhere.
+                        string tail = "/" + name.Substring(1);
+                        foreach (Transform t in Object.FindObjectsOfType<Transform>())
+                        {
+                            if (!t.gameObject.activeInHierarchy) continue;
+                            string path = "/" + t.name;
+                            for (Transform u = t.parent; u != null && path.Length <= tail.Length; u = u.parent) path = "/" + u.name + path;
+                            if (path.EndsWith(tail)) { g = t.gameObject; break; }
+                        }
+                    }
+                    else g = GameObject.Find(name);
+                    PrefabVisualUI picker = g != null ? g.GetComponent<PrefabVisualUI>() : null;
+                    if (picker != null)
+                    {
+                        // A block's skin picker: opened as its tab's click would.
+                        VrLog.Info("test: opening skin picker " + name);
+                        uiClicked.Add(name);
+                        picker.Open();
+                        continue;
+                    }
                     UnityEngine.UI.Button b = g != null ? g.GetComponent<UnityEngine.UI.Button>() : null;
                     SimpleUIButton ui = g != null ? g.GetComponent<SimpleUIButton>() : null;
                     if (ui != null)
@@ -805,7 +834,7 @@ namespace BesiegeVR
         }
 
         /// <summary>What Unity's own mouse events hit last (SendMouseEvents.m_LastHit, private): "object@camera" each.</summary>
-        static string MouseEventHits()
+        public static string MouseEventHits()
         {
             bool any;
             return MouseEventHits(out any);

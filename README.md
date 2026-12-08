@@ -121,7 +121,8 @@ the level's progress, filling clockwise as Besiege's own progress bar does. Leve
 progress bar leave that arc's place empty.
 
 Point at a block, or at an object in the level editor's list, and it turns in front of its
-button as a 3D model. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
+button as a 3D model, in the skin picked for it. Click a selected block again for its skins: they
+open above it. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
 off.
 
 The title screen stands around you in 3D. In `settings.txt`: `titleDistance` and `titleSize`

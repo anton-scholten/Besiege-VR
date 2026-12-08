@@ -286,7 +286,9 @@ camera at all to stand in; `title3d false` brings it back for the title.
 
 **The hovered block or level object turns as a 3D model, in stereo** (`VrPreview`,
 `preview3d` in settings.txt). A copy of its meshes and materials only (a block: its bar icon's
-own model, `BlockButtonControl.myRenderer`; a level object: `LevelPrefabButton.prefab`, or its
+own model, `BlockButtonControl.myRenderer`, which takes the skin picked for the block: its mesh
+through `SetMesh`, its texture through a MaterialPropertyBlock, copied onto the copy and a new copy
+made when either changes; a level object: `LevelPrefabButton.prefab`, or its
 `ghostPrefab`), on layer 31 far below the level and active only while it renders, is drawn at
 end of frame once per eye, from where that eye is, through the quad it is shown on (an off-axis
 frustum through the quad's corners). The two pictures go into the window as panes `Model_L` and
@@ -479,7 +481,13 @@ bar stacked above the block bar, so the button groups below are off while the fa
 (tooltips, drop-downs, the skin picker, the info panel) is moved only for drawing, some of it
 between `Camera.onPreRender` and `onPostRender`, with colliders left where it was drawn; never
 switch a renderer off in that window (it crashed the player). A closed skin picker stays active
-and is still placed, so its colliders are sent away (all but the tab): they took world clicks. In the headset the hovered button (tile and all) and
+and is still placed, so its colliders are sent away (all but the tab): they took world clicks.
+Open or closed is the picker's own `PrefabVisualUI.collapsed`: measured from what was drawn, a
+render with the other menus switched off (drawing menus apart) found it closed and sent every skin
+away, and no skin could be picked. It stands upright above its block, not turned with it (turned, it
+swung far to the side on the bar's flank). The interface is not drawn every frame: on a frame without
+a render the last render's collider places are applied first (`KeepDrawnTargets`), as a render's
+own are, before anything hidden sends colliders away. In the headset the hovered button (tile and all) and
 open popups and tips rise in front of their bar as menus of their own (`,L,P` in `n`); tips
 nested in a sub-button (set-on-ground, reset rotation) are found too. A closed fold-out is a
 hairline on the screen's edge, hidden every frame it is one. Details:
@@ -569,9 +577,16 @@ internal-call overload `OpenURL(string, bool)`, which Mono binds to the same nat
 uGUI window (pane `BesiegeVRLink_Notice`, modal) for 5 s or until OK. Test with a fake `xdg-open`
 first in `PATH`, or the browser opens on the desktop.
 
-**Tips on the fanned bars rise upright.** A tip turns with its tile on the arc; each is turned
-upright about its own pivot for the frame's draw and put back with its lift (`VrFanUi.UndoLifts`):
-set-on-ground's and reset rotation's labels read at a slant.
+**Tips on the fanned bars rise upright, against their own button.** A tip turns with its tile on
+the arc; each is turned upright about its own pivot for the frame's draw and put back with its lift
+(`VrFanUi.UndoLifts`): set-on-ground's and reset rotation's labels read at a slant. Then one rule
+for every fanned tip (`BesideOwner`): on the side Besiege has it, its facing edge 4 px from the click
+area of the button whose `Tooltip` shows it, centred along that edge. Kept at Besiege's flat-bar
+offset, a tip stood over the next tile with its arrow pointing past its button. Buttons turned only
+while drawn (info, more/toggles: `TurnAtDraw`) carried their tips round with them: slanted, off the
+button and cut by a tile measured upright; their tips are held where they were placed for the draw
+(`heldTips`), and the hovered one's tile is measured as its rectangle turned both ways about its
+middle, or its corners were cut off.
 
 **A block's card is upright, cropped to itself, and clear of its model.** The block bar's card
 (`_PERSISTENT/BLOCKS/Tooltips (runtime)`) is placed by `VrFanUi.PlaceBlockTips` with its arrow on

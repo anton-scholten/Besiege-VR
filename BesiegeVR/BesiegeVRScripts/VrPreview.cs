@@ -25,6 +25,22 @@ namespace BesiegeVR
         Transform spinner;    // turns; the model inside it is centred and scaled
         Camera camera;
         Object source;        // what the model is a copy of
+        Object sourceLook;    // the skin it was copied with (the icon's mesh, then its texture)
+        static readonly MaterialPropertyBlock props = new MaterialPropertyBlock();
+
+        static Object Look(Object found, Transform from)
+        {
+            if (!(found is BlockButtonControl) || from == null) return null;
+            Renderer r = from.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.GetPropertyBlock(props);
+                Texture t = props.GetTexture("_MainTex");
+                if (t != null) return t;
+            }
+            MeshFilter f = from.GetComponent<MeshFilter>();
+            return f != null ? f.sharedMesh : null;
+        }
         readonly RenderTexture[] textures = new RenderTexture[2];
         bool drawn;
 
@@ -69,7 +85,16 @@ namespace BesiegeVR
                 parent = "";
                 return;
             }
-            if (found != source) Build(found, from, turn);
+            // A block's icon takes the skin picked for it (BlockButtonControl.SetMesh, and its
+            // texture through a property block): a new skin is a new model.
+            Object look = Look(found, from);
+            if (found != source || look != sourceLook)
+            {
+                Build(found, from, turn);
+                sourceLook = look;
+                if (System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+                    VrLog.Info("preview: " + VrName.Of(from) + " as " + (look != null ? look.name : "its own look"));
+            }
             if (root == null)
             {
                 parent = "";
@@ -211,6 +236,13 @@ namespace BesiegeVR
                 g.AddComponent<MeshFilter>().sharedMesh = mesh;
                 MeshRenderer r = g.AddComponent<MeshRenderer>();
                 r.sharedMaterials = materials;
+                // The skin's texture is in the source's property block, not its material.
+                Renderer src = mr != null && mesh == (mf != null ? mf.sharedMesh : null) ? (Renderer)mr : smr;
+                if (src != null)
+                {
+                    src.GetPropertyBlock(props);
+                    r.SetPropertyBlock(props);
+                }
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = false;
             }
