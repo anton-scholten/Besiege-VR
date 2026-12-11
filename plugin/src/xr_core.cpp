@@ -1765,8 +1765,12 @@ struct XrHelper::Impl {
                     const Rect& qr = ql->second.rect;
                     if (qr.w <= 0 || qr.h <= 0) continue;
                     const bool self = q.name == p.name;
-                    if (!self && (p.lift == 2 || r.x < qr.x || r.y < qr.y || r.x + r.w > qr.x + qr.w || r.y + r.h > qr.y + qr.h ||
-                                  float(r.w) * r.h > 0.5f * float(qr.w) * qr.h))
+                    // A tip sent with the popup's own anchor is the popup's (a fold-out's toggles'
+                    // tips, beside the panel and not inside it): it goes with it wherever it is.
+                    const bool sameAnchor = p.lift == 3 && p.anchorX >= 0 && p.anchorX == q.anchorX && p.anchorY == q.anchorY;
+                    if (!self && !sameAnchor &&
+                        (p.lift == 2 || r.x < qr.x || r.y < qr.y || r.x + r.w > qr.x + qr.w || r.y + r.h > qr.y + qr.h ||
+                         float(r.w) * r.h > 0.5f * float(qr.w) * qr.h))
                         continue;
                     const bool anchored = q.anchorX >= 0 && q.anchorY >= 0;
                     const float ax = anchored ? q.anchorX : qr.x + qr.w * 0.5f, ay = anchored ? q.anchorY : float(qr.y + qr.h);

@@ -588,6 +588,46 @@ button and cut by a tile measured upright; their tips are held where they were p
 (`heldTips`), and the hovered one's tile is measured as its rectangle turned both ways about its
 middle, or its corners were cut off.
 
+**Fold-out panels (info, more/toggles) hang upright under their button.** Their button turns only
+while drawn, and its panel, a child, is held upright with the tips (`heldTips`): turned with it, the
+info panel hung at a slant into the time arc and its picture, measured upright, cut it off. Open or
+closed is the button's own `ToggleSettings.settingsOn` (`ToggleOf`, by `settingsParent`): the info
+panel's backing is sized to end where the bar was, above the button, and the old test (backing above
+the button means closing) hid the open panel every frame. The keys, centre-of-mass and aero toggles,
+which Besiege puts in screen terms where the bar was, are carried when nearer that place than the
+button, measured without their tips (the centre-of-mass toggle's wide tip put it off both). A raised
+part's rectangle is where it was drawn (`DrawnRect`): the interface is drawn by the drawn-apart renders
+only, each with the others' renderers off, after `FindRaised` runs, so the last such render's rectangle
+counts for a few frames, and of a frame's renders the one showing most of it (`NoteDrawnOnce`: a tip's
+own render showed only the centre-of-mass toggle). A fold-out is measured without its tips, and while it
+is open its button's own tip is not raised: under the button, it covered the panel's top toggle.
+
+**Tips in a popup are the popup's** (free build, allow intersection, centre of forces, keys, aero,
+symmetry's pivot). In a fold-out the tips are the panel's own children and their buttons siblings, so
+the `Tooltip` showing one is searched in each ancestor's subtree (`OwnerOf`, kept 4 s): searched in its
+parents only, none was found, a faded tip counted as shown (free build's card twice) and none was put
+beside its button. The panel is held upright for the draw and its tips go with it, not held apart:
+set first and then moved again with the panel, they stood at a slant and off their toggle. A tip is put
+beside its owner's click area unless the owner draws far from it (the toggles Besiege places in screen
+terms and the mod carries with their button, symmetry's pivot: their colliders are kept where drawn);
+then beside what the owner draws (`BesideOwner`), or the tip was moved twice and off the screen. Tips
+nested in a button's popups have their drawn rectangle noted every render (`popupTips`). A popup's
+picture leaves its tips out and they are sent with the popup's own anchor (`AdoptTips`): the plugin
+shows popups 1.6 times their size, grown from their tool, and moves a tip with the same anchor along,
+wherever it is; going by place, a tip beside the panel stayed at its size and off its toggle. A raised
+part's tile may shrink after a second (`Settle`, `shrinkSince`): the first frame a panel opens it is
+measured where the game has it (info's, joined with its far-off toggles, 700 pixels wide), and that tile
+stayed while it was open. A tip whose text runs out of its own bubble (symmetry's pivot, its two lines
+below the card) stands on the dark card (`Raised.Backing`, `Overflows`).
+
+**Advanced building changes the tools bar.** Without it Besiege shows the ground tool, the eraser and
+the bounds toggle instead of mirror, paint and symmetry (`TopRows` names them, or they piled onto the
+middle row), and `AdvancedUIController.Toggle` moves the info button and the bin and shifts the blocks
+after the build surface along by one, writing `localPosition`s the fan had set. A place the game writes
+is taken as its own (`Moved.SetLocal`, compared at the next `Remember`; `OriginalX` moved with it), so
+VR stopping puts buttons where Besiege now has them and the blocks keep Besiege's order.
+`BESIEGEVR_TEST_ADVANCED=<seconds>` switches it twice in a level, as Besiege's key does.
+
 **A block's card is upright, cropped to itself, and clear of its model.** The block bar's card
 (`_PERSISTENT/BLOCKS/Tooltips (runtime)`) is placed by `VrFanUi.PlaceBlockTips` with its arrow on
 the hovered block's top edge, upright: turned with the block on the arc, its rectangle (the
@@ -600,7 +640,9 @@ submits layers in pane order, and the hovered button and the model (lift 4, 2 bu
 the button, where it stays) covered the arrow's tip and the card's bottom line. Tips also stand
 2 cm off their menu, in front of the hovered button (0.75 cm) and popups (1.5 cm), behind the
 model (3 cm): on the G2 the hovered icon still hid the arrow's tip at the same depth. `BESIEGEVR_TRACE_HOVER=blocks` logs the bar's block buttons and
-each raised part's content and tile.
+each raised part's content and tile. The skin picker's own tips (a skin's name, `Tooltip` under each
+skin button) are left out of its rectangle and rise in front of it as `BottomBar` tips, noted where
+drawn with the picker: measured in, the panel grew and moved whenever one showed.
 
 **Tips Besiege puts off the screen are moved onto it for their own render.** The level editor's
 window is at the left edge and its tips open leftwards: "RESET ROTATION" started 120 px off
@@ -798,7 +840,11 @@ large. `VrGizmos` rescales them at end of frame from the headset eye's plane (`i
 private, times `gizmoScale`). They are drawn by `Main Camera/3D Hud Cam` (layer 23, clear
 Nothing); the main camera is deferred, so its depth never reached the back buffer on the monitor
 either, but in an eye texture it did and hid the handles inside blocks: that camera clears depth
-for its eye render.
+for its eye render. Players' name labels (`PlayerLabel`, multiplayer and the level editor) are turned
+there too: Besiege squares each to `MouseOrbit`'s camera every LateUpdate, and from the headset they
+stood at a slant; at end of frame each is turned about the vertical only, upright, to face the head.
+Size and everything else stay Besiege's (their `ScaleRelativeToCamera`, if any, is left out of the
+rescale). Not tested in a multiplayer game yet.
 
 **The game's pixels are not the window's.** A resolution below the screen's, fullscreen, is
 stretched over the whole window: X events land in window pixels, Unity's mouse is in game pixels

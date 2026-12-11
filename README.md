@@ -122,7 +122,10 @@ progress bar leave that arc's place empty.
 
 Point at a block, or at an object in the level editor's list, and it turns in front of its
 button as a 3D model, in the skin picked for it. Click a selected block again for its skins: they
-open above it. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
+open above it, and a skin's name shows in front of the panel as you point at it. The info button's
+panel (block count, keys, centre of mass) hangs straight under it, and its toggles' tips, like those
+of free build and allow intersection, show beside them. Other players' name labels turn to face you,
+upright. `preview3d false` in `~/.config/besiege-vr/settings.txt` switches that
 off.
 
 The title screen stands around you in 3D. In `settings.txt`: `titleDistance` and `titleSize`

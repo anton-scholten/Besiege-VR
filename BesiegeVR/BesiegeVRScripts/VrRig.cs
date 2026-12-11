@@ -60,8 +60,7 @@ namespace BesiegeVR
                               + " completion " + wc.completion : ", no WinCondition"));
             // BESIEGEVR_TRACE_HOVER=buttons: where each tool button's collider is on the screen, in
             // the game's pixels (the window shows the packed menus, not where the game has them).
-            // Collider and renderer bounds read during a level's load went with native crashes
-            // (twice in five runs, right after the eye cameras were set up): not until 5 s after.
+            // Not while a level loads: what the bars hold then is still being set up.
             if (Application.isLoadingLevel || (lastLoadingAt > 0f && Time.realtimeSinceStartup - lastLoadingAt < 5f)) return;
             if (traceHover.Contains("buttons"))
             {
@@ -855,7 +854,7 @@ namespace BesiegeVR
                 GameObject go = tf.GetValue(info) as GameObject;
                 Camera cam = cf.GetValue(info) as Camera;
                 if (go != null) anyTarget = true;
-                unity += " " + (go != null ? go.name : "-") + "@" + (cam != null ? cam.name : "-");
+                unity += " " + (go != null ? (go.transform.parent != null ? go.transform.parent.name + "/" : "") + go.name : "-") + "@" + (cam != null ? cam.name : "-");
             }
             return unity;
         }
@@ -1673,6 +1672,8 @@ namespace BesiegeVR
             // A world's name and its levels' names float over the islands with nothing behind
             // them: the name's title has a collider, rose on hover and stood on a dark card.
             if (r.Parent == "Title_KingdomName" || r.Parent.StartsWith("Title_") && r.Parent.EndsWith("_TT")) return false;
+            // A tip whose text runs out of its own bubble (symmetry's pivot) gets the card anyway.
+            if (r.Backing) return true;
             return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
         }
 

@@ -19,6 +19,7 @@ namespace BesiegeVR
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         readonly List<ScaleRelativeToCamera> found = new List<ScaleRelativeToCamera>();
+        readonly List<PlayerLabel> labels = new List<PlayerLabel>();
         // What Unity's mouse events saw the button go down on (SendMouseEvents.m_MouseDownHit,
         // private): the handle being dragged, without searching the scene.
         static readonly System.Reflection.FieldInfo downHit = DownHitField();
@@ -73,7 +74,22 @@ namespace BesiegeVR
                 nextScan = Time.unscaledTime + 4f;
                 scanScene = Application.loadedLevel;
                 found.Clear();
-                found.AddRange(Object.FindObjectsOfType<ScaleRelativeToCamera>());
+                // Not a name label's: Besiege sizes those, the mod only turns them.
+                foreach (ScaleRelativeToCamera s in Object.FindObjectsOfType<ScaleRelativeToCamera>())
+                    if (s.GetComponentInParent<PlayerLabel>() == null) found.Add(s);
+                labels.Clear();
+                labels.AddRange(Object.FindObjectsOfType<PlayerLabel>());
+            }
+            // Players' name labels (multiplayer, the level editor) face the player: Besiege turns
+            // each, every LateUpdate, square to its own camera's view, which the head is not. Turned
+            // about the vertical only, upright, towards the head; size and the rest stay Besiege's.
+            foreach (PlayerLabel l in labels)
+            {
+                if (l == null || !l.isActiveAndEnabled) continue;
+                Transform t = l.transform;
+                Vector3 toHead = eye - t.position;
+                toHead.y = 0f;
+                if (toHead.sqrMagnitude > 1e-8f) t.rotation = Quaternion.LookRotation(toHead, Vector3.up);
             }
             Plane plane = new Plane(forward, eye);
             foreach (ScaleRelativeToCamera s in found)
