@@ -18,20 +18,12 @@ namespace BesiegeVR
         /// <summary>The ID Besiege's loader gave the mod; only to find the old settings.</summary>
         const string OldModId = "c9e69ec2-69a6-4b3d-a63f-7292d208d90c";
 
-        public const int ModeFollow = 0;
-        public const int ModeTable = 1;
-
         /// <summary>Render VR whenever the plugin is connected.</summary>
         public static bool Enabled = true;
-        public static int Mode = ModeFollow;
 
-        /// <summary>World units per real metre, per mode. Table mode shrinks the world.</summary>
+        /// <summary>World units per real metre. (A table mode had its own; it was removed, and
+        /// settings files' mode and table lines are ignored.)</summary>
         public static float FollowScale = 1f;
-        public static float TableScale = 20f;
-
-        /// <summary>Where the table's centre sits relative to the recentred head, in metres.</summary>
-        public static float TableHeight = -0.35f;
-        public static float TableDistance = 0.6f;
 
         /// <summary>Unused since the eyes left the window (the menus have all of it); kept so old settings files read.</summary>
         public static float UiReserve = 0.25f;
@@ -112,10 +104,13 @@ namespace BesiegeVR
         // Draw the controllers in the eyes (the runtime's model with BESIEGEVR_OPTIONS=runtime-models,
         // else a simple stand-in). Off: they lagged the hands and did not help.
         public static bool DrawControllers = false;
+        /// <summary>The controllers' roles swapped: the left hand points, clicks and orbits, the right
+        /// one holds Shift, turns the time knob and walks.</summary>
+        public static bool LeftHanded = false;
         /// <summary>The hovered block or level object turns as a 3D model in front of its button (VrPreview).</summary>
         public static bool Preview3D = true;
 
-        /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi); works without VR too.</summary>
+        /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi), while VR runs.</summary>
         public static bool FanUi = true;
         public static string FanMenus = "TopBar";
 
@@ -155,11 +150,7 @@ namespace BesiegeVR
         {
             StringBuilder sb = new StringBuilder();
             Line(sb, "enabled", Enabled ? "true" : "false");
-            Line(sb, "mode", Mode == ModeTable ? "table" : "follow");
             Line(sb, "followScale", F(FollowScale));
-            Line(sb, "tableScale", F(TableScale));
-            Line(sb, "tableHeight", F(TableHeight));
-            Line(sb, "tableDistance", F(TableDistance));
             Line(sb, "uiReserve", F(UiReserve));
             Line(sb, "supersample", F(Supersample));
             Line(sb, "uiRate", UiRate.ToString(CultureInfo.InvariantCulture));
@@ -184,6 +175,7 @@ namespace BesiegeVR
             Line(sb, "frameRate", FrameRate);
             Line(sb, "menusApart", MenusApart ? "true" : "false");
             Line(sb, "drawControllers", DrawControllers ? "true" : "false");
+            Line(sb, "leftHanded", LeftHanded ? "true" : "false");
             Line(sb, "preview3d", Preview3D ? "true" : "false");
             Line(sb, "fanMenus", FanMenus);
             Line(sb, "buttons", Buttons ? "true" : "false");
@@ -203,11 +195,7 @@ namespace BesiegeVR
             switch (key)
             {
                 case "enabled": Enabled = value == "true"; break;
-                case "mode": Mode = value == "table" ? ModeTable : ModeFollow; break;
                 case "followScale": FollowScale = Parse(value, FollowScale); break;
-                case "tableScale": TableScale = Parse(value, TableScale); break;
-                case "tableHeight": TableHeight = Parse(value, TableHeight); break;
-                case "tableDistance": TableDistance = Parse(value, TableDistance); break;
                 case "uiReserve": UiReserve = Parse(value, UiReserve); break;
                 case "supersample": Supersample = Parse(value, Supersample); break;
                 case "uiRate": UiRate = ParseInt(value, UiRate); break;
@@ -232,6 +220,7 @@ namespace BesiegeVR
                 case "frameRate": FrameRate = ValidFrameRate(value) ? value : FrameRate; break;
                 case "menusApart": MenusApart = value == "true"; break;
                 case "drawControllers": DrawControllers = value == "true"; break;
+                case "leftHanded": LeftHanded = value == "true"; break;
                 case "preview3d": Preview3D = value != "false"; break;
                 case "fanUi": break;   // always on now; `vr fan off` still turns it off until restart
                 case "fanMenus": FanMenus = value; break;

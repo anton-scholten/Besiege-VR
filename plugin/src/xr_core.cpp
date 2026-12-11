@@ -1,5 +1,8 @@
 #include "xr_core.h"
 
+#include "default_panes.h"
+#include <sstream>
+
 #include "controllers.h"
 #include "group.h"
 #include "steamvr.h"
@@ -33,9 +36,6 @@ constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this l
 constexpr float kLaserLength = 30.0f;      // metres of visible ray from a hand pointing into the world: where blocks go
 constexpr int kGroupGap = 4;               // pixels between a group's buttons
 constexpr float kMaxArcRad = 150.0f * 3.14159265f / 180.0f;  // a group's arc wraps into rows beyond this
-constexpr float kBarThickness = 0.02f;     // metres: a group's grab bar in arrange mode
-constexpr float kBarGap = 0.02f;           // between the group and its bar
-constexpr float kBarMaxWidth = 0.25f;
 // A menu's handles, as SteamVR draws its own windows': a thin bar under it to carry it and a
 // thin L around each bottom corner to size it. Metres, the same at every menu scale; painted
 // into the menu's own image (Backend::framesPanes) so they take no layers.
@@ -45,6 +45,14 @@ constexpr float kHandleLine = 0.006f;      // line thickness; the ends are round
 // and never more than half its shorter side.
 float cornerLeg(float w, float h) {
     return std::min(std::max(0.02f, std::min(0.06f * std::sqrt(w * w + h * h), 0.05f)), 0.5f * std::min(w, h));
+}
+// The free stretch of the handle line between the move bar's right end and the resize corner's
+// left end, in metres from the menu's left edge; false when there is no room for the pin dot.
+bool pinDot(float w, float h, float& x0, float& x1) {
+    const float bar = std::min(std::max(w * 0.4f, 0.04f), 0.2f);
+    x0 = (w + bar) / 2;
+    x1 = w + kHandleGap + kHandleLine - cornerLeg(w, h);
+    return x1 - x0 >= 3 * kHandleLine;
 }
 constexpr float kFrameSide = kHandleGap + kHandleLine + 0.002f;   // margin left and right
 constexpr float kFrameBelow = kHandleGap + kHandleLine + 0.002f;  // margin below
@@ -60,8 +68,6 @@ constexpr int kGhostW = 1024;               // the docking ghost's picture: this
 // it: menus arrive at the game's rate, below the headset's, and 3 frames made the stack (and the
 // docking ghost on top of it) jump between two places.
 constexpr uint64_t kStackSeenFrames = 45;
-constexpr float kRadiusPerSecond = 0.4f;   // metres, thumbstick fully forward on a held bar
-constexpr float kScalePerSecond = 0.8f;    // e-folds, thumbstick fully right
 constexpr float kEyeQuadDistance = 50.0f;  // metres, when the mod sends no focus depth: rotation only
 
 using Clock = std::chrono::steady_clock;
@@ -226,7 +232,6 @@ struct XrHelper::Impl {
     std::string statePath, groupPath;
     bool statesDirty = false;
     Clock::time_point lastSave = Clock::now();
-    bool arrange = false;
     uint64_t frameCount = 0;
 
     // stats, reset every report
@@ -557,7 +562,7 @@ struct XrHelper::Impl {
                 !fill(rayColor[h], [&](uint64_t image) { backend.paintColor(image, kCursorSize, c[0], c[1], c[2]); }))
                 destroySwapchain(rayColor[h]);
         }
-        // The grab bars of arrange mode.
+        // Handles drawn as quads (a backend that cannot paint them into the menu).
         if (!ensureSwapchain(barColor, kCursorSize, kCursorSize) ||
             !fill(barColor, [&](uint64_t image) { backend.paintColor(image, kCursorSize, 255, 200, 60); }))
             destroySwapchain(barColor);
@@ -941,7 +946,7 @@ struct XrHelper::Impl {
             placeTitleBack(s);
             return;
         }
-        if (p.name == "Title_DLC_WISHLIST") {
+        if (p.name == "Title_DLC_WISHLIST" || p.name == "Title_AlignBottomRight") {
             placeTitleBanner(p, s);
             return;
         }
@@ -1010,29 +1015,35 @@ struct XrHelper::Impl {
         s.world.orientation = facing(at, {0, 0, 0});
     }
 
-    // The store banner Besiege shows in the title's bottom left corner stands left of "Join our
-    // community" (bottom right on the screen, low under the planet in the headset), at its height
-    // and distance, its right edge kBannerGap from that line's left end. Placed every frame (no
-    // handles), so it follows wherever that line is put; the pane loop turns it to the origin.
+    // The store banner (Besiege's bottom left corner) and "Join our community" with its Discord
+    // logo (bottom right) stand low under the planet, left and right of a point straight ahead
+    // of the play space (kCommunityPitch below the eye, kCommunityDistance out), mirror images:
+    // each centre the same way out from it, each facing the origin, so turned alike. The gap
+    // between them is 2 x kBannerGap. Placed every frame (no handles); the pane loop turns them.
     static constexpr float kBannerGap = 0.06f, kBannerScale = 1.6f;
+    static constexpr float kCommunityPitch = -40.0f * kPi / 180.0f, kCommunityDistance = 1.2f;
     void placeTitleBanner(const Pane& p, PaneState& s) {
-        auto join = states.find("Title_AlignBottomRight");
-        auto jl = live.find("Title_AlignBottomRight");
+        const bool banner = p.name == "Title_DLC_WISHLIST";
         s.view = false;
         s.hand = -1;
-        s.scale = kBannerScale;
+        if (banner) s.scale = kBannerScale;
         const float mpp = metresPerPixel();
-        const float bw = p.rect.w * mpp * s.scale;
-        if (join == states.end() || jl == live.end() || join->second.view || join->second.hand >= 0) {
-            // No line to stand beside: low and left of straight ahead, as the line would be.
-            const V3 at = ahead(-28.0f * kPi / 180.0f, -38.0f * kPi / 180.0f, 1.2f);
-            const V3 pos = {at.x, at.y + head.position.y, at.z};
-            s.world.position = xr(pos);
-            s.world.orientation = facing(pos, {0, 0, 0});
-            return;
-        }
-        const float jw = jl->second.rect.w * mpp * sizeFactor(join->first, join->second, jl->second.rect.w);
-        const V3 at = add(of(join->second.world.position), rotate(join->second.world.orientation, {-(jw / 2 + kBannerGap + bw / 2), 0, 0}));
+        V3 centre = ahead(0, kCommunityPitch, kCommunityDistance);
+        centre.y += head.position.y;
+        const XrQuaternionf o = facing(centre, {0, 0, 0});
+        // Half of each one's width, the other's from its pane and state when it is shown.
+        float bw = 0, jw = 0;
+        auto bl = live.find("Title_DLC_WISHLIST");
+        if (banner) bw = p.rect.w * mpp * s.scale;
+        else if (bl != live.end() && frameCount - bl->second.lastSeen < 30) bw = bl->second.rect.w * mpp * kBannerScale;
+        auto join = states.find("Title_AlignBottomRight");
+        auto jl = live.find("Title_AlignBottomRight");
+        if (!banner) jw = p.rect.w * mpp * sizeFactor(p.name, s, p.rect.w);
+        else if (join != states.end() && jl != live.end() && frameCount - jl->second.lastSeen < 30)
+            jw = jl->second.rect.w * mpp * sizeFactor(join->first, join->second, jl->second.rect.w);
+        // Alone, each stands in the middle.
+        const float d = bw > 0 && jw > 0 ? std::max(bw, jw) / 2 + kBannerGap : 0;
+        const V3 at = add(centre, rotate(o, {banner ? -d : d, 0, 0}));
         s.world.position = xr(at);
         s.world.orientation = facing(at, {0, 0, 0});
     }
@@ -1184,53 +1195,13 @@ struct XrHelper::Impl {
         return std::max(int(metres / std::max(k, 1e-6f)), 1);
     }
 
-    float barOffset(const GroupLive& l, const GroupState& g) const {
-        return l.texH * metresPerPixel() * g.scale * l.texel / 2 + kBarGap + kBarThickness / 2;
-    }
-
-    // A group's grab bar was carried to `bar`: the group goes with it, upright if it is an arc.
-    void moveGroup(const std::string& name, const XrPosef& bar) {
-        auto it = groupStates.find(name);
-        auto l = groups.find(name);
-        if (it == groupStates.end() || l == groups.end()) return;
-        GroupState& g = it->second;
-        undockGroup(g);
-        XrQuaternionf o = bar.orientation;
-        g.world.orientation = o;
-        g.world.position = xr(sub(of(bar.position), rotate(o, {0, barOffset(l->second, g), 0})));
-        statesDirty = true;
-    }
-
-    void adjustGroup(const std::string& name, float x, float y) {
-        auto it = groupStates.find(name);
-        if (it == groupStates.end() || (x == 0 && y == 0)) return;
-        GroupState& g = it->second;
-        if (g.arc && y != 0) {  // the cylinder keeps its centre; its middle moves in or out
-            float r = clampf(g.radius + y * kRadiusPerSecond * frameDt, 0.08f, 2.0f);
-            g.world.position = xr(add(of(g.world.position), rotate(g.world.orientation, {0, 0, g.radius - r})));
-            g.radius = r;
-        }
-        if (x != 0) g.scale = clampf(g.scale * std::exp(x * kScalePerSecond * frameDt), 0.3f, 3.0f);
-        statesDirty = true;
-    }
-
-    void toggleArc(const std::string& name) {
-        auto it = groupStates.find(name);
-        auto l = groups.find(name);
-        if (it == groupStates.end() || l == groups.end()) return;
-        GroupState& g = it->second;
-        g.arc = !g.arc;
-        float mpp = metresPerPixel();
-        if (g.hand >= 0) dockGroup(g, g.hand, l->second.texW * mpp * l->second.texel, l->second.texH * mpp * l->second.texel);
-        statesDirty = true;
-        fprintf(stderr, "[vr] %s shown as %s\n", name.c_str(), g.arc ? "an arc" : "a flat panel");
-    }
-
+    // The pin button: a menu in space or on a controller goes onto the view where it is; one on
+    // the view goes back into space where it is.
     void toggle(PaneState& s) {
         if (s.hand >= 0) {
             undock(s);
             s.scale = 1;
-            return;
+            s.view = false;
         }
         if (s.view) {
             XrPosef w = compose(head, viewPose(s));
@@ -1244,59 +1215,55 @@ struct XrHelper::Impl {
         statesDirty = true;
     }
 
+    // The mod's events: only "reset every menu to its default place" (the VR MOD options tab).
     void applyEvents(const std::vector<PaneEvent>& events) {
         for (const PaneEvent& e : events) {
-            if (e.kind == PaneEvent::Reset) {
-                states.clear();
-                groupStates.clear();
-                statesDirty = true;
-                fprintf(stderr, "[vr] menus reset to their default places\n");
-                continue;
-            }
-            auto it = states.find(e.name);
-            if (it == states.end()) continue;
-            PaneState& s = it->second;
-            if (e.kind == PaneEvent::TogglePin) {
-                toggle(s);
-                fprintf(stderr, "[vr] %s pinned to %s\n", e.name.c_str(), s.view ? "the view" : "space");
-            } else if (s.hand >= 0) {
-                continue;  // on a controller: moved by hand, not by mouse
-            } else if (s.view) {
-                s.yaw += e.dx * kDragRadPerPixel;
-                s.pitch = clampf(s.pitch - e.dy * kDragRadPerPixel, -1.4f, 1.4f);
-                statesDirty = true;
-            } else {
-                V3 right = rotate(s.world.orientation, {1, 0, 0});
-                V3 up = rotate(s.world.orientation, {0, 1, 0});
-                V3 pos = add(of(s.world.position),
-                             sub(mul(right, e.dx * kDragMetresPerPixel), mul(up, e.dy * kDragMetresPerPixel)));
-                s.world.position = xr(pos);
-                s.world.orientation = facing(pos, of(head.position));
-                statesDirty = true;
-            }
+            if (e.kind != PaneEvent::Reset) continue;
+            states.clear();
+            groupStates.clear();
+            statesDirty = true;
+            saveStates();
+            fprintf(stderr, "[vr] menus reset to their default places\n");
         }
     }
 
+    // One line of panes.txt (or of kDefaultPanes); false if it is none. The second field: 0 space,
+    // 1 view, 2 left controller, 3 right controller; past those, higher in that controller's stack.
+    static bool parseState(const char* line, std::string& name, PaneState& s) {
+        char n[128];
+        int anchor = 0;
+        if (sscanf(line, "%127s %d %f %f %f %f %f %f %f %f %f %f %f", n, &anchor, &s.yaw, &s.pitch, &s.dist,
+                   &s.world.position.x, &s.world.position.y, &s.world.position.z, &s.world.orientation.x,
+                   &s.world.orientation.y, &s.world.orientation.z, &s.world.orientation.w, &s.scale) != 13)
+            return false;
+        name = n;
+        s.view = anchor == 1;
+        s.hand = anchor >= 2 ? (anchor - 2) % 2 : -1;
+        s.stack = anchor >= 2 ? (anchor - 2) / 2 : 0;
+        return true;
+    }
+
     void loadStates() {
+        // The defaults first (default_panes.h), for menus not yet placed.
+        std::istringstream in(kDefaultPanes);
+        for (std::string line; std::getline(in, line);) {
+            std::string name;
+            PaneState s;
+            if (parseState(line.c_str(), name, s)) defaultStates[name] = s;
+        }
         statePath = paneFilePath();
         FILE* f = fopen(statePath.c_str(), "r");
         if (!f) return;
-        char name[128];
-        // The second field: 0 space, 1 view, 2 left controller, 3 right controller.
-        int anchor = 0;
-        PaneState s;
-        while (fscanf(f, "%127s %d %f %f %f %f %f %f %f %f %f %f %f", name, &anchor, &s.yaw, &s.pitch, &s.dist,
-                      &s.world.position.x, &s.world.position.y, &s.world.position.z, &s.world.orientation.x,
-                      &s.world.orientation.y, &s.world.orientation.z, &s.world.orientation.w, &s.scale) == 13) {
-            s.view = anchor == 1;
-            // 2, 3: left, right controller; past those, higher in that controller's stack.
-            s.hand = anchor >= 2 ? (anchor - 2) % 2 : -1;
-            s.stack = anchor >= 2 ? (anchor - 2) / 2 : 0;
-            states[name] = s;
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            std::string name;
+            PaneState s;
+            if (parseState(line, name, s)) states[name] = s;
         }
         fclose(f);
         fprintf(stderr, "[vr] %zu menu places from %s\n", states.size(), statePath.c_str());
     }
+    std::map<std::string, PaneState> defaultStates;
 
     // groups.txt, one group a line: name arc(0 flat, 1 arc) hand(-1 none, 0 left, 1 right) radius scale
     // then the pose of its middle, position and orientation (x y z, x y z w): in LOCAL, or relative
@@ -1480,7 +1447,8 @@ struct XrHelper::Impl {
                 (fixedWindow(p.name) || p.name.compare(0, 6, "Title_") == 0))
                 st->second.world.orientation = facing(of(st->second.world.position), {0, 0, 0});
             float tw = 0, th = 0;
-            const int lit = (litHandles.count("@move:" + p.name) ? 1 : 0) | (litHandles.count("@size:" + p.name) ? 2 : 0);
+            const int lit = (litHandles.count("@move:" + p.name) ? 1 : 0) | (litHandles.count("@size:" + p.name) ? 2 : 0) |
+                            (litHandles.count("@pin:" + p.name) || (st != states.end() && st->second.view) ? 4 : 0);
             if (framed) {
                 const float mpp = metresPerPixel() * st->second.scale;
                 tw = p.rect.w * mpp;
@@ -1519,6 +1487,11 @@ struct XrHelper::Impl {
             pane.lastSeen = frameCount;
             if (p.lift > 0) continue;  // raised: placed by its parent menu, nothing of its own to keep
             if (headValid && states.find(p.name) == states.end()) {
+                auto d = defaultStates.find(p.name);
+                if (d != defaultStates.end() && !fixedWindow(p.name)) {
+                    states[p.name] = d->second;
+                    continue;
+                }
                 PaneState s = defaultState(p);
                 if (fixedWindow(p.name)) placeFixed(p.name, s);
                 // The toolbars, fanned in the game (VrFanUi), stand on the controllers: the
@@ -1725,6 +1698,11 @@ struct XrHelper::Impl {
         const float outR = right + kHandleGap;
         capsule(outR, line1 - up, outR + kHandleLine, line1, (lit & 2) != 0);              // up the side
         capsule(outR + kHandleLine - leg, line0, outR + kHandleLine, line1, (lit & 2) != 0);  // along the bottom
+        float p0, p1;
+        if (pinDot(tw, th, p0, p1)) {   // a dot, red while pointed at or the menu is pinned to the view
+            const float cx = left + (p0 + p1) / 2;
+            capsule(cx - kHandleLine / 2, line0, cx + kHandleLine / 2, line1, (lit & 4) != 0);
+        }
     }
 
     // The swapchain of the menu or button group unseen the longest (not shown in the last few
@@ -1950,9 +1928,9 @@ struct XrHelper::Impl {
             out.push_back(t);
             if (fixedWindow(p.name) || t.back || viewFixed(p.name)) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
-            // The title's logo and corner menus (see-through text) keep the place given them in
-            // arrange mode: handles there sat on the text.
-            if (!arrange && !p.softKey && (framed || handlesFor.count(p.name))) {
+            // The title's logo and corner menus (see-through text) keep their place: handles
+            // there sat on the text.
+            if (!p.softKey && (framed || handlesFor.count(p.name))) {
                 // Like SteamVR's own windows: a bar under it to carry it, a corner to size it.
                 // Painted into the menu (framed): only hit here, a little larger than drawn.
                 // Otherwise (a backend that cannot paint them) drawn as quads, while pointed at.
@@ -1978,6 +1956,16 @@ struct XrHelper::Impl {
                     const float rightEdge = hw + kHandleGap + kHandleLine;
                     add(corner, hw, -hh - outer, rightEdge + kHandleReach, -hh - kHandleGap - kHandleLine + up + kHandleReach);
                     add(corner, rightEdge - leg - kHandleReach, -hh - outer, hw, -hh);
+                    // The pin dot, halfway between the bar's end and the corner's, hit up to
+                    // halfway to either (with a reach round it when there is room).
+                    float px0, px1;
+                    if (pinDot(t.width, t.height, px0, px1)) {
+                        PaneTarget pin = bar;
+                        pin.name = "@pin:" + p.name;
+                        const float mid = (px0 + px1) / 2 - hw;   // from the menu's centre
+                        const float half = std::min(kHandleLine / 2 + kHandleReach, (px1 - px0) / 2);
+                        add(pin, mid - half, -hh - outer, mid + half, -hh);
+                    }
                 } else {
                     bar.width = std::min(t.width * 0.5f, 0.25f);
                     bar.height = 0.012f;
@@ -2012,16 +2000,6 @@ struct XrHelper::Impl {
             XrPosef middle = groupPose(g);
             t.pose = middle;
             out.push_back(t);
-            if (arrange) {  // its grab bar, above it
-                PaneTarget bar;
-                bar.name = "#" + name;
-                bar.handle = true;
-                bar.width = std::min(t.width, kBarMaxWidth);
-                bar.height = kBarThickness;
-                bar.pose = middle;
-                bar.pose.position = xr(add(of(middle.position), rotate(middle.orientation, {0, barOffset(gl, g), 0})));
-                out.push_back(bar);
-            }
         }
         return out;
     }
@@ -2064,7 +2042,7 @@ struct XrHelper::Impl {
                 "[vr] %.0f headset fps, %d missed, %d repeated eyes, waits uneven %d (longest %.1f ms), slowest pass %.1f ms (xrEndFrame %.1f ms, at most %.1f), %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, menus %.1f ms, %zu menus, %zu groups%s%s\n",
                 xrFrames / seconds, missedFrames, staleFrames, wakeUneven, wakeMax, slowestMs, xrFrames ? endFrameMs / xrFrames : 0.0, endFrameMax, gameFrames / seconds, double(requests - lastRequests) / seconds,
                 gameFrames ? ageFrames / gameFrames : 0.0, lastExtraMs, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
-                gameFrames ? menusMs / gameFrames : 0.0, shownPanes.size(), shownGroups.size(), arrange ? ", arranging" : "", backend.captureStats().c_str());
+                gameFrames ? menusMs / gameFrames : 0.0, shownPanes.size(), shownGroups.size(), "", backend.captureStats().c_str());
         statsStart = Clock::now();
         xrFrames = gameFrames = missedFrames = staleFrames = wakeUneven = 0;
         wakeMax = 0;
@@ -2352,11 +2330,6 @@ struct XrHelper::Impl {
         worldHit = latest.worldHit;
         handHit[0] = latest.handHit[0];
         handHit[1] = latest.handHit[1];
-        bool nowArranging = latest.arrange;
-        if (nowArranging != arrange) {
-            arrange = nowArranging;
-            if (!arrange && statesDirty) saveStates();
-        }
         applyEvents(http.takeEvents());
 
         // Where each controller is, for menus docked to one: at the moment the frame is shown.
@@ -2378,7 +2351,7 @@ struct XrHelper::Impl {
         }
         if (haveControllers)
             controllers.update(frame.predictedDisplayTime, local, modalUp ? modal : panes, head, backend.window(),
-                               focused && !stalled(), arrange, modalUp ? -1 : latest.pointerX, latest.pointerY, result);
+                               focused && !stalled(), latest.leftHanded, modalUp ? -1 : latest.pointerX, latest.pointerY, result);
 
         // The pose for the game, with the world pointer when there is one.
         WirePose aimWire;
@@ -2386,7 +2359,7 @@ struct XrHelper::Impl {
         XrPosef aimPose;
         if (result.worldHand >= 0 && controllers.aim(result.worldHand, eyeTime, local, aimPose)) {
             pointing = true;
-        } else if (opt.testPointer && !arrange && latest.pointerX >= 0 && !result.cursor) {
+        } else if (opt.testPointer && latest.pointerX >= 0 && !result.cursor) {
             XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
             if (XR_SUCCEEDED(xrLocateSpace(view, local, eyeTime, &loc)) &&
                 (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
@@ -2436,7 +2409,7 @@ struct XrHelper::Impl {
         }
         const float orbit[2] = {result.orbitX, result.orbitY};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar, result.keys, result.recenterSeconds);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;
@@ -2458,10 +2431,6 @@ struct XrHelper::Impl {
             http.publishModels(models);
         }
         for (const auto& move : result.moves) {
-            if (!move.first.empty() && move.first[0] == '#') {  // a group's grab bar
-                moveGroup(move.first.substr(1), move.second);
-                continue;
-            }
             auto it = states.find(move.first);
             if (it == states.end()) continue;
             undock(it->second);  // taken off its controller as soon as it is carried
@@ -2469,7 +2438,6 @@ struct XrHelper::Impl {
             else it->second.world = move.second;
             statesDirty = true;
         }
-        for (const auto& adjust : result.adjusts) adjustGroup(adjust.name.substr(1), adjust.x, adjust.y);
         for (const auto& resize : result.resizes) {
             auto it = states.find(resize.first);
             if (it == states.end()) continue;
@@ -2491,17 +2459,6 @@ struct XrHelper::Impl {
         for (const auto& near : result.nearDocks)
             if (handValid[near.second]) placeGhost(near.first, near.second);
         for (const auto& drop : result.drops) {
-            if (!drop.first.empty() && drop.first[0] == '#') {
-                auto g = groupStates.find(drop.first.substr(1));
-                auto gl = groups.find(drop.first.substr(1));
-                if (g != groupStates.end() && gl != groups.end() && drop.second >= 0) {
-                    float mpp = metresPerPixel();
-                    dockGroup(g->second, drop.second, gl->second.texW * mpp * gl->second.texel, gl->second.texH * mpp * gl->second.texel);
-                    fprintf(stderr, "[vr] %s docked to the %s controller\n", g->first.c_str(),
-                            drop.second == 0 ? "left" : "right");
-                }
-                continue;
-            }
             auto it = states.find(drop.first);
             auto l = live.find(drop.first);
             if (it == states.end() || l == live.end()) continue;
@@ -2514,21 +2471,20 @@ struct XrHelper::Impl {
                 statesDirty = true;
             }
             it->second.fromHand = false;
-            if (!arrange) saveStates();
+            saveStates();
         }
         for (const std::string& name : result.toggles) {
-            if (!name.empty() && name[0] == '#') {  // primary button on a grab bar: arc or flat
-                toggleArc(name.substr(1));
-                continue;
-            }
             auto it = states.find(name);
-            if (it != states.end()) toggle(it->second);
+            if (it == states.end()) continue;
+            toggle(it->second);
+            saveStates();
+            fprintf(stderr, "[vr] %s pinned to %s\n", name.c_str(), it->second.view ? "the view" : "space");
         }
-        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty() || !result.adjusts.empty() || !result.resizes.empty()) {
+        if (!result.moves.empty() || !result.toggles.empty() || !result.drops.empty() || !result.resizes.empty()) {
             restack();
             panes = targets();
         }
-        if (!result.resizeEnds.empty() && !arrange) saveStates();
+        if (!result.resizeEnds.empty()) saveStates();
 
         // No request for a second: the game is closed, loading or paused. Show nothing
         // rather than a frozen last picture of it.

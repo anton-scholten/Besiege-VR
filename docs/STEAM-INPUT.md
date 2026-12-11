@@ -30,9 +30,7 @@ driving belongs on the controller.
 | A / south | `Space` | Start and stop the simulation |
 | B / east | `Escape` | Close menus |
 | X / west | `Alt+R` | Recentre |
-| Y / north | `Alt+M` | Follow / table mode |
 | D-pad up / down | `Alt+=` / `Alt+-` | World bigger / smaller |
-| D-pad left / right | `Alt+Q` / `Alt+E` | Turn the table |
 | Menu / start | `Ctrl+Z` | Undo |
 
 Your machine's own keys (the ones you set on its blocks) go on whatever is left — a

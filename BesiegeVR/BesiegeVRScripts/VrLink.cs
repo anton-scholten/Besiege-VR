@@ -19,6 +19,8 @@ namespace BesiegeVR
         public const int SizeWithOrbit = 212;
         public const int SizeWithKnob = 216;
         public const int SizeWithAims = 272;
+        public const int SizeWithKeys = 276;
+        public const int SizeWithRecenter = 280;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
@@ -51,6 +53,10 @@ namespace BesiegeVR
         /// <summary>The left grip holds the time knob (FlagKnob); Knob: degrees turned since, clockwise.</summary>
         public bool KnobHeld;
         public float Knob;
+        /// <summary>Besiege keys the controllers hold down (VrGameKeys bits).</summary>
+        public uint Keys;
+        /// <summary>The right stick held for a camera reset: seconds so far (0: not held, or done).</summary>
+        public float RecenterSeconds;
         public uint PoseId;
         public uint Flags;
         public int RecommendedWidth;
@@ -177,6 +183,8 @@ namespace BesiegeVR
             bool orbit = (Flags & FlagOrbit) != 0 && d.Length >= SizeWithOrbit;
             Orbit = orbit ? F32(d, 204) : 0f;
             OrbitY = orbit ? F32(d, 208) : 0f;
+            Keys = d.Length >= SizeWithKeys ? U32(d, SizeWithAims) : 0u;
+            RecenterSeconds = d.Length >= SizeWithRecenter ? F32(d, SizeWithKeys) : 0f;
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
             for (int h = 0; h < 2; h++)
@@ -193,6 +201,8 @@ namespace BesiegeVR
             if (models == SizeWithWalk && d.Length >= SizeWithOrbit && U32(d, SizeWithWalk) != ModelMagic) models = SizeWithOrbit;
             if (models == SizeWithOrbit && d.Length >= SizeWithKnob && U32(d, SizeWithOrbit) != ModelMagic) models = SizeWithKnob;
             if (models == SizeWithKnob && d.Length >= SizeWithAims && U32(d, SizeWithKnob) != ModelMagic) models = SizeWithAims;
+            if (models == SizeWithAims && d.Length >= SizeWithKeys && U32(d, SizeWithAims) != ModelMagic) models = SizeWithKeys;
+            if (models == SizeWithKeys && d.Length >= SizeWithRecenter && U32(d, SizeWithKeys) != ModelMagic) models = SizeWithRecenter;
             ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;

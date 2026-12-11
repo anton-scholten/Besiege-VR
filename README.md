@@ -3,7 +3,7 @@
 <img src="BesiegeVR/Resources/icon.png" alt="thumbnail" width="160" align="right">
 
 Play [Besiege](https://store.steampowered.com/app/346010/Besiege/) in a VR headset: stand
-in the world beside your machine, or shrink it onto a table in front of you. Besiege's
+in the world beside your machine. Besiege's
 menus float around you and work with a controller or the mouse.
 
 It is not a Workshop mod: Besiege's mod loader does not let a mod talk to a headset. It
@@ -56,26 +56,44 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 
 | Keys | Controller | What it does |
 | --- | --- | --- |
-| | Aim at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
-| | Trigger / grip | Left / right click |
-| | Right grip, pointing into the world | `Delete`: removes the block or level object pointed at (held: keeps deleting) |
-| | Left grip, held off any menu, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
+| | Aim the right controller at a menu / the world | Mouse pointer on that menu / the game picks along the ray |
+| | Aim the left controller | Points only; carries a menu by its handles |
+| | Right trigger | Left click |
+| | Right grip | On a menu: right click. In the world: `Delete`, removes the block or level object pointed at (held: keeps deleting) |
+| `Shift` | Left trigger, held | Shift: click more blocks to add them to the selection, fine moves |
+| | Left grip, held, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
-| | Right stick up/down / left/right | Move yourself up / down; orbit the camera round what it looks at (push left, the view turns left). Up/down scrolls a menu the ray is on |
+| | Right stick up/down / left/right | Move yourself up / down; orbit the camera round what it looks at (push left, the view turns left). The same with the ray on a menu, where up/down also scrolls it |
 | | Right stick click | Middle click: centre the camera on what you point at (and undo your walking and rising) |
+| | Right stick held down 2 s | Reset the camera, as `F1`; from 1 s a dial counts it down ("Recenter view") |
 | `F1` | Left stick click | Reset the camera, as Besiege's `F1` (and undo your walking and rising) |
-| | Right A / B | `Space` (simulate) / `Escape` |
+| | Right A | `Space`: start / stop the simulation |
+| | Menu button | `Escape`: close, back, pause (which button on which controller: below) |
 | `Alt+V` | | VR on / off |
-| `Alt+R` | Left X | Recentre |
-| `Alt+M` | Left Y | **Follow** (you stand at the game camera) / **table** (the world shrunk in front of you) |
+| `Alt+R` | | Recentre (SteamVR's own recentre works too) |
 | `Alt+=` / `Alt+-` | | Bigger / smaller world |
-| `Alt+Q` / `Alt+E` | | Turn the table 15° |
 
-The controller buttons are named for Index, Quest (Touch), WMR, HP Reverb G2, Vive, Vive Cosmos
-and Focus 3, Pico 4 and Quest Pro controllers; SteamVR fits other controllers to one of those, and
-its controller binding screen (for Besiege)
-changes any of them. A Vive wand has no A, B, X or Y: give recentre, follow and simulate a button
-there.
+**Left-handed:** "Left-handed controls" in the VR MOD options tab swaps the two hands' jobs: the
+left controller points, clicks, deletes, starts the simulation (X) and turns the camera with its
+stick; the right one holds Shift, turns the time knob and walks. Stick directions stay as they
+are.
+
+The controller buttons are named for Index, Steam Frame, Quest (Touch), WMR, HP Reverb G2, Vive,
+Vive Cosmos and Focus 3, Pico 4 and Quest Pro controllers; SteamVR fits other controllers to one
+of those, and its controller binding screen (for Besiege) changes any of them: "Start / stop the
+simulation" and "Close / back" are actions of their own, and work from whichever button and hand
+they are put on. Close / back (`Escape`) is:
+
+| Controller | Button |
+| --- | --- |
+| HP Reverb G2, WMR, Vive wand | Menu, either hand |
+| Quest (Touch, Touch Plus, Quest Pro), Pico 4, Vive Cosmos, Vive Focus 3 | Menu, left hand (the right one's place is the system button) |
+| Steam Frame | Menu (right) or View (left) |
+| Index | B, either hand (no menu button) |
+
+A Vive wand has no A: give simulate a button there.
+The buttons press Besiege's keys inside the game, so they work whichever window has the
+keyboard.
 
 Winning a level brings the win screen up in front of you, fixed to your view, with confetti
 falling all round.
@@ -87,8 +105,8 @@ Keys are rebound in `~/.config/besiege-vr/keys.txt`: `vr-toggle=LeftAlt+V`, Unit
 
 Each menu floats on its own: **pinned in space** (stays put in the room), **pinned to your
 view** (follows your head) or **docked to a controller** (hovers above it, several stacked
-one above another). Point at a menu and two handles show under it, as in SteamVR's own
-windows (always shown, in Besiege's dark see-through, red while you point at one): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
+one above another). Under every menu are two handles, as in SteamVR's own
+windows (in Besiege's dark see-through, red while you point at one): hold the trigger on the **bar** below it to carry it (it turns to face back along your controller's ray, so you can hang one above your head; let go next to your other
 controller to dock it there, anywhere else to leave it in the room; while it is close enough a
 light outline shows where it will go), on the bottom right **corner** to make it bigger or
 smaller. The pause menu, options, the level editor and the block mapper open straight in front
@@ -97,21 +115,15 @@ Home menu, the options from the settings panel's `...`, the credits) have no han
 in front of you at one size, and the Home menu, options, mods, achievements, level settings and
 loading and saving darken the world behind them and take the controllers until they close (on the
 title the planets move back behind them). Lists such as the mod list scroll by dragging in them. Besiege's own dragging of windows (the level editor by its header) is off in VR: use the
-handles. Arrange mode, where the game ignores clicks, does the same and more:
+handles.
 
-| Keys | Controller | What it does |
-| --- | --- | --- |
-| `Alt+A` | Hold the left stick down (0.6 s); any press leaves | Arrange mode on / off |
-| Mouse drag | Hold trigger on a menu | Move it |
-| | Let go next to your other controller | Dock it there; carry it off again to undock |
-| `Alt+P` | A or X on a menu | Pinned in space ↔ pinned to your view |
-| `Alt+O` | | Every menu back to its starting place |
-| | Trigger on a toolbar's amber bar | Move that toolbar (let go next to a controller to dock it) |
-| | Hold the bar, thumbstick up/down / left/right | Fan wider or narrower / buttons bigger or smaller |
-| | A or X on the bar | Toolbar as a fan ↔ flat rows |
+A dot between the two handles pins the menu (red while you point at it): click it with the
+trigger and it stays red and follows your head (**pinned to your view**); click it again to leave
+it in the room where it is. "Menu window positions" in the VR MOD options tab ("Click to reset")
+puts every menu back where it started.
 
 The toolbars are laid out as fans in the game itself, on screen as in the headset: both stand
-on your left controller, the tools above the blocks (`Alt+O` puts them back there). Dock one
+on your left controller, the tools above the blocks ("Menu window positions" puts them back there). Dock one
 on the other controller to split them.
 They are always fanned in VR (`vr fan off` in the console brings back Besiege's flat bars
 until the game restarts).

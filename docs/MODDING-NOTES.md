@@ -324,7 +324,7 @@ darkening is drawn into the eyes by the mod instead.
   it was when first placed. Fixed windows and `Title_*` panes in space now face the LOCAL origin
   (the recentre point) every frame.
 - **The right stick did nothing in a level in table mode.** `ComputeAnchor` keeps its own heading
-  there (`tableYaw`), so turning `MouseOrbit.x` showed nothing; the stick turns `tableYaw`.
+  there (`tableYaw`), so turning `MouseOrbit.x` showed nothing; the stick turns `tableYaw`. (Table mode was removed in December 2026.)
 - **The expansions take the mouse on a sphere at their origin**, `Mover/MAIN/DLCS/SPACE DLC` and
   `WATER DLC`; the water world is drawn metres off it. Each gets a trigger box round its meshes.
   They come `titleExpansionsCloser` metres nearer (`Nudge` on `Mover/MAIN/DLCS`).

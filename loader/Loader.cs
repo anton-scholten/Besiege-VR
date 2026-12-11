@@ -73,6 +73,7 @@ namespace BesiegeVRLoader
                 cctor.Body.GetILProcessor().InsertBefore(cctor.Body.Instructions[0],
                     Instruction.Create(OpCodes.Call, ue.MainModule.Import(ready)));
                 PatchOpenURL(ue, self);
+                PatchKeys(ue, self);
 
                 MemoryStream ms = new MemoryStream();
                 ue.Write(ms);
@@ -134,6 +135,90 @@ namespace BesiegeVRLoader
             {
                 Log("Application.OpenURL not patched: " + e.Message);
             }
+        }
+
+        /// <summary>
+        /// Input.GetKey, GetKeyDown and GetKeyUp(KeyCode) first ask VirtualKey, VirtualKeyDown and
+        /// VirtualKeyUp with the key and Time.frameCount, and answer true when they do; otherwise the
+        /// game's own keyboard. The controllers press Besiege's keys through SetKey: keys sent to
+        /// the X server went to whichever window had the keyboard focus, often not the game's.
+        /// Any failure leaves them as they were.
+        /// </summary>
+        static void PatchKeys(AssemblyDefinition ue, ModuleDefinition self)
+        {
+            try
+            {
+                TypeDefinition input = ue.MainModule.GetType("UnityEngine.Input");
+                TypeDefinition time = ue.MainModule.GetType("UnityEngine.Time");
+                MethodDefinition frameCount = null;
+                foreach (MethodDefinition m in time.Methods)
+                    if (m.Name == "get_frameCount") frameCount = m;
+                string[] names = { "GetKey", "GetKeyDown", "GetKeyUp" };
+                int patched = 0;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    MethodDefinition hook = null;
+                    foreach (MethodDefinition m in self.GetType("BesiegeVRLoader.Loader").Methods)
+                        if (m.Name == "Virtual" + names[i].Substring(3)) hook = m;
+                    foreach (MethodDefinition m in input.Methods)
+                    {
+                        if (m.Name != names[i] || !m.HasBody || m.Parameters.Count != 1 ||
+                            m.Parameters[0].ParameterType.FullName != "UnityEngine.KeyCode") continue;
+                        ILProcessor il = m.Body.GetILProcessor();
+                        Instruction first = m.Body.Instructions[0];
+                        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                        il.InsertBefore(first, il.Create(OpCodes.Call, frameCount));
+                        il.InsertBefore(first, il.Create(OpCodes.Call, ue.MainModule.Import(hook)));
+                        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+                        il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_1));
+                        il.InsertBefore(first, il.Create(OpCodes.Ret));
+                        patched++;
+                    }
+                }
+                Log(patched == 3 ? "Input.GetKey, GetKeyDown, GetKeyUp patched: the controllers press keys in the game"
+                                 : "Input keys patched " + patched + " of 3: controller keys may not reach the game");
+            }
+            catch (Exception e)
+            {
+                Log("Input keys not patched: " + e.Message);
+            }
+        }
+
+        // Keys the mod holds down for the controllers, by KeyCode: down or up from frame `since` on.
+        const int KeyCount = 1024;
+        static readonly bool[] keyDown = new bool[KeyCount];
+        static readonly int[] keySince = Never();
+
+        static int[] Never()
+        {
+            int[] a = new int[KeyCount];
+            for (int i = 0; i < a.Length; i++) a[i] = int.MinValue;
+            return a;
+        }
+
+        /// <summary>Presses or lets go of a key for Input.GetKey and friends from the next frame on;
+        /// `frame` is the current Time.frameCount. Called by the mod.</summary>
+        public static void SetKey(int key, bool down, int frame)
+        {
+            if (key <= 0 || key >= KeyCount || keyDown[key] == down) return;
+            keyDown[key] = down;
+            keySince[key] = frame + 1;
+        }
+
+        public static bool VirtualKey(int key, int frame)
+        {
+            if (key <= 0 || key >= KeyCount) return false;
+            return frame >= keySince[key] ? keyDown[key] : !keyDown[key];
+        }
+
+        public static bool VirtualKeyDown(int key, int frame)
+        {
+            return key > 0 && key < KeyCount && keyDown[key] && frame == keySince[key];
+        }
+
+        public static bool VirtualKeyUp(int key, int frame)
+        {
+            return key > 0 && key < KeyCount && !keyDown[key] && frame == keySince[key];
         }
 
         /// <summary>Links opened in the browser since the game started (Application.OpenURL);

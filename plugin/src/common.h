@@ -9,7 +9,7 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 272;
+inline constexpr size_t kPayloadSize = 280;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
@@ -20,6 +20,15 @@ inline constexpr uint32_t kFlagKnob = 64;      // the left grip holds the time k
 inline constexpr uint32_t kFlagLeftAim = 65536; // left controller's aim pose at offset 216: its ray is on no menu
 inline constexpr uint32_t kFlagRightAim = 131072; // right controller's aim pose at offset 244: its ray is on no menu
 inline constexpr uint32_t kFlagOnBar = 262144;  // a ray is on a fanned bar (TopBar, BottomBar) or a part raised from one
+// Besiege's keys the controllers hold down, at offset 272. The mod presses them inside the game
+// (the loader's patched Input.GetKey): keys sent through the X server went to whichever window had
+// the keyboard focus.
+inline constexpr uint32_t kKeySimulate = 1;     // Space
+inline constexpr uint32_t kKeyEscape = 2;       // Escape
+inline constexpr uint32_t kKeyDelete = 4;       // Delete: removes what the mouse is on
+inline constexpr uint32_t kKeyResetCamera = 8;  // F1
+// 16 was the arrange-mode toggle (arrange mode is gone); not to be reused.
+inline constexpr uint32_t kKeyShift = 32;       // Left Shift: add to a selection
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -81,7 +90,7 @@ struct Layout {
     int winW = 0, winH = 0;
     Rect left, right, panel;
     std::vector<Pane> panes;  // in drawing order, last on top
-    bool arrange = false;     // arrange mode: menus are being moved, not used
+    bool leftHanded = false;  // the mod's left-handed setting: the hands' roles swapped
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
     float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)

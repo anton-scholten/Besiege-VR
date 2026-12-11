@@ -35,10 +35,8 @@ Optional parameters, all about Besiege's menus:
 | `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally flags: 1 see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe); 2 shown to the left eye only, 4 to the right eye only. Then optionally `,ax,ay` (with the flags, 0 if none): a popup's anchor in the same pixels, the middle of the opening tool's edge facing it; the plugin shows popups larger, grown from it and centred across on it. A tip (`L` 3) sent with the same anchor as a popup of the same `P` is that popup's and goes with it, grown alike, wherever it is (a fold-out's tips, beside the panel). `L` 4: the hovered item's 3D model, one eye's half each (`Model_L` with 2, `Model_R` with 4, the same rectangle), 3 cm in front of `P`, drawn only. |
 | `f` | metres | How far away what the eyes mostly show is (title planets, table, orbit target). With `eyes-at-focus` the plugin places the eye images at that depth; otherwise 50 m. |
 | `b` | `1` | The game is loading a scene (Besiege loads the level editor asynchronously, frames still coming): the plugin shows its spinner and passes the controllers no input, as for a stalled game. |
-| `a` | `1` | Arrange mode: the player is moving menus, the game is ignoring clicks. |
-| `d` | `Name,dx,dy` | Arrange mode: the mouse dragged that menu this many window pixels since the last request. |
-| `t` | `Name` | Arrange mode: flip that menu between pinned in space and pinned to the view. |
-| `z` | `1` | Arrange mode: put every menu back in its default place. |
+| `lh` | `1` | Left-handed: the controllers' roles swapped (the left hand points). |
+| `z` | `1` | Put every menu back in its default place (the options tab's "Menu window positions"), once. |
 | `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
 | `rh` | metres | How far along the world pointer's ray (play space) the first collider the game would pick lies; the plugin ends that hand's drawn ray there. Absent: nothing hit, full length. |
 | `ra` | `left,right` metres | The same for each hand's aim ray sent at offsets 216 and 244 (a ray on no menu), 0 for a hand with nothing hit or no aim; the plugin ends the other hand's drawn ray there too. Absent: neither hit. |
@@ -48,7 +46,7 @@ Optional parameters, all about Besiege's menus:
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 272 bytes, little-endian:
+Answer `200`, 280 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -65,9 +63,11 @@ Answer `200`, 272 bytes, little-endian:
 | 168 | 28 bytes | right controller's grip pose, if flags bit 3 |
 | 196 | 2 × f32 | left thumbstick (x right, y forward), if flags bit 4: the player walks where the head faces |
 | 204 | 2 × f32 | right thumbstick (x right, y up), if flags bit 5 (either axis past the dead zone): where sideways leads the game camera orbits round its target, 90° a second at full tilt; on the title both axes turn the planet and its worlds |
-| 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed with the left ray on no menu); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
+| 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed anywhere); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
 | 216 | 28 bytes | left controller's aim pose, if flags bit 16: its ray is on no menu (the mod answers with `ra`) |
 | 244 | 28 bytes | right controller's aim pose, if flags bit 17 |
+| 272 | u32 | Besiege keys the controllers hold down: bit 0 Space (simulate), 1 Escape, 2 Delete (right grip in the world), 3 F1 (camera reset), 5 Left Shift (the other hand's trigger); 4 is retired (arrange mode). The mod presses them in the game through the loader's patched `Input.GetKey`, from the frame after it reads them |
+| 276 | f32 | the right stick held for a camera reset: seconds so far, 0 when not held or once the reset (`F1`, at 2 s) went out. The mod shows its countdown dial from 1 s |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -93,7 +93,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 272 bytes:
+does, Monado does not), the answer continues after the 280 bytes:
 
 | Size | Field |
 | --- | --- |

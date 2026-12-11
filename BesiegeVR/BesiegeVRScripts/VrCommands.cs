@@ -28,9 +28,6 @@ namespace BesiegeVR
                 case "recenter":
                     rig.Recenter();
                     break;
-                case "mode":
-                    rig.SetMode(value == "table" ? VrSettings.ModeTable : VrSettings.ModeFollow);
-                    break;
                 case "scale":
                     rig.SetScale(VrSettings.Parse(value, rig.CurrentScale()));
                     break;
@@ -98,7 +95,7 @@ namespace BesiegeVR
             }
             VrLog.Info("enabled=" + VrSettings.Enabled + " headset=" + (rig.Link.Connected ? "connected" : "not connected")
                        + " active=" + rig.Active
-                       + " mode=" + (VrSettings.Mode == VrSettings.ModeTable ? "table" : "follow")
+
                        + " scale=" + rig.CurrentScale());
         }
 

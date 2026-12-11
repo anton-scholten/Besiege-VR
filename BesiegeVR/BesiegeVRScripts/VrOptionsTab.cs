@@ -33,6 +33,7 @@ namespace BesiegeVR
             }
             if (!MainOptionsMenu.HasInstance) return;
             MainOptionsMenu menu = MainOptionsMenu.CurrentInstance;
+            if (menu != null && menu == extended && menu.gameObject.activeInHierarchy) StyleReset(menu);
             if (menu == null || menu == extended) return;
             extended = menu;
             try
@@ -147,6 +148,66 @@ namespace BesiegeVR
             return o;
         }
 
+        static bool resetDone;
+        const string ResetText = "Click to reset", DoneText = "Done";
+        static ActionOption resetOption;
+        static EnumNormalWidget resetWidget;
+        static string resetShown;
+        static float nextSearch;
+        static FieldInfo widgetOption, widgetText, widgetPrev, widgetNext;
+        static MethodInfo setDynamicText;
+
+        // The reset option's widget: no arrows, and its text as written (the widget puts options in
+        // capitals). Looked for in the options window only, at most four times a second, while not
+        // found; a new page makes a new widget, which starts at "Click to reset" again.
+        static void StyleReset(MainOptionsMenu menu)
+        {
+            if (resetOption == null) return;
+            if (resetWidget == null)
+            {
+                if (Time.unscaledTime < nextSearch) return;
+                nextSearch = Time.unscaledTime + 0.25f;
+                const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                if (widgetOption == null)
+                {
+                    Type w = typeof(EnumNormalWidget);
+                    widgetOption = w.GetField("enumOption", any);
+                    widgetText = w.GetField("optionText", any);
+                    widgetPrev = w.GetField("prevBtn", any);
+                    widgetNext = w.GetField("nextBtn", any);
+                }
+                if (widgetOption == null || widgetText == null) return;
+                foreach (EnumNormalWidget w in menu.GetComponentsInChildren<EnumNormalWidget>())
+                    if (widgetOption.GetValue(w) == resetOption)
+                    {
+                        resetWidget = w;
+                        break;
+                    }
+                if (resetWidget == null) return;
+                resetDone = false;
+                resetShown = null;
+                foreach (FieldInfo f in new[] { widgetPrev, widgetNext })
+                {
+                    UIButton b = f != null ? f.GetValue(resetWidget) as UIButton : null;
+                    if (b != null) b.gameObject.SetActive(false);
+                }
+            }
+            string want = resetDone ? DoneText : ResetText;
+            if (want == resetShown) return;
+            resetShown = want;
+            // DynamicText lives in an assembly the mod does not reference: through reflection.
+            if (setDynamicText == null) setDynamicText = typeof(ReferenceMaster).GetMethod("SetDynamicText", BindingFlags.Public | BindingFlags.Static);
+            if (setDynamicText != null) setDynamicText.Invoke(null, new object[] { widgetText.GetValue(resetWidget), want });
+        }
+
+        class ActionOption : MainOptionsMenu.OptionsCategory.StringEnumOption
+        {
+            public override bool ShowReset()
+            {
+                return false;
+            }
+        }
+
         static List<MainOptionsMenu.OptionsCategory> Categories()
         {
             List<MainOptionsMenu.OptionsCategory.MenuOption> options = new List<MainOptionsMenu.OptionsCategory.MenuOption>();
@@ -197,10 +258,31 @@ namespace BesiegeVR
             rate.getDefault = () => 0;
             options.Add(rate);
 
+            options.Add(Toggle("Left-handed controls", () => VrSettings.LeftHanded, v => VrSettings.LeftHanded = v, false));
             options.Add(Toggle("Blur behind menus", () => VrSettings.MenuBlur, v => VrSettings.MenuBlur = v, true));
             options.Add(Toggle("3D block previews", () => VrSettings.Preview3D, v => VrSettings.Preview3D = v, true));
             options.Add(Toggle("Draw controllers", () => VrSettings.DrawControllers, v => VrSettings.DrawControllers = v, false));
             options.Add(Toggle("Check for updates", () => VrSettings.CheckUpdates, v => VrSettings.CheckUpdates = v, true));
+
+            // A button: "Click to reset", which reads "Done" once clicked (StyleReset takes its
+            // arrows away and its capitals off). Every click resets. No reset arrow of its own, and
+            // the page's own "reset all" leaves it alone.
+            ActionOption reset = new ActionOption();
+            reset.mod = true;
+            reset.name = "Menu window positions";
+            reset.options = new[] { ResetText, DoneText };
+            reset.optionLocIDs = new int[2];
+            resetDone = false;
+            reset.getFunc = () => resetDone ? 1 : 0;
+            reset.setFunc = x =>
+            {
+                VrRig.ResetPanes();
+                VrLog.Info("options: menu window positions reset to their defaults");
+                resetDone = true;
+            };
+            reset.getDefault = () => 0;
+            options.Add(reset);
+            resetOption = reset;
 
             MainOptionsMenu.OptionsCategory cat = new MainOptionsMenu.OptionsCategory();
             cat.NameLocID = -1;

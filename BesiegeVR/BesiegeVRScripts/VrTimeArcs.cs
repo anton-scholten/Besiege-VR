@@ -91,6 +91,7 @@ namespace BesiegeVR
         GameObject dial;
         Part dialBand, dialOver;
         TextMesh dialLabel;
+        TextMesh dialCaption;
 
         Material flat;
         bool dragging;
@@ -325,10 +326,29 @@ namespace BesiegeVR
                 SetScale(want);
                 scale = Scale();
             }
-            DrawDial(scale, backing);
+            DrawDial(Mathf.Clamp01(scale / Max), true, Percent(scale), "Time scale", backing);
         }
 
-        void DrawDial(float scale, Material backing)
+        /// <summary>The camera reset's countdown on the same dial: the right stick held `seconds`
+        /// (the plugin resets at RecenterSeconds); shown from RecenterShowSeconds, unless the knob
+        /// is turning.</summary>
+        public void Recenter(float seconds, Material backing)
+        {
+            if (knobWas) return;
+            if (seconds < RecenterShowSeconds || seconds >= RecenterSeconds)
+            {
+                if (dial != null && dial.activeSelf) dial.SetActive(false);
+                return;
+            }
+            DrawDial(seconds / RecenterSeconds, false, seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s",
+                     "Recenter view", backing);
+        }
+
+        public const float RecenterShowSeconds = 1f, RecenterSeconds = 2f;
+
+        // The dial: a band filled to `f` (0..1), the time scale's ticks if `ticks`, `value` large in
+        // the middle and `caption` under it.
+        void DrawDial(float f, bool ticks, string value, string caption, Material backing)
         {
             GameObject hud = GameObject.Find("HUD");
             Transform top = hud != null ? hud.transform.Find("TopBar") : null;
@@ -353,16 +373,16 @@ namespace BesiegeVR
             dialBand.R.sharedMaterial = backing != null ? backing : Flat();
             dialOver.R.sharedMaterial = Flat();
             if (dialLabel == null) dialLabel = NewLabel(dial.transform, top, TextAnchor.MiddleCenter, 64f);
+            if (dialCaption == null) dialCaption = NewLabel(dial.transform, top, TextAnchor.MiddleCenter, 30f);
 
             const float r = 110f, w = 24f, arc = 240f;
             float a0 = 90f + arc * 0.5f;
-            float f = Mathf.Clamp01(scale / Max);
             dialBand.Begin();
             dialOver.Begin();
             // A dark disc behind, so the text reads over anything.
             AddDisc(dialBand, Vector2.zero, r + w * 0.5f + 14f, backing != null ? Color.white : Dark);
             AddArc(dialOver, r - w * 0.5f, r + w * 0.5f, a0, a0 - arc, new Color(1f, 1f, 1f, 0.12f), true);
-            for (float v = 0f; v <= Max + 0.001f; v += Step)
+            for (float v = 0f; ticks && v <= Max + 0.001f; v += Step)
             {
                 bool mid = Mathf.Abs(v - 1f) < 0.001f;
                 AddTick(dialOver, r - w * (mid ? 0.45f : 0.3f), r + w * (mid ? 0.45f : 0.3f), a0 - arc * v / Max, 3f, mid ? Fill : Tick);
@@ -372,10 +392,17 @@ namespace BesiegeVR
             AddDisc(dialOver, new Vector2(r * Mathf.Cos(ka), r * Mathf.Sin(ka)), w * 0.55f, Color.white);
             dialBand.End();
             dialOver.End();
+            float lift = -0.15f / Mathf.Max(1e-6f, dial.transform.lossyScale.z);
             if (dialLabel != null)
             {
-                dialLabel.text = Percent(scale);
-                dialLabel.transform.localPosition = new Vector3(0f, 6f, -0.15f / Mathf.Max(1e-6f, dial.transform.lossyScale.z));
+                if (dialLabel.text != value) dialLabel.text = value;
+                dialLabel.transform.localPosition = new Vector3(0f, 18f, lift);
+            }
+            if (dialCaption != null)
+            {
+                if (dialCaption.text != caption) dialCaption.text = caption;
+                dialCaption.color = new Color(1f, 1f, 1f, 0.75f);
+                dialCaption.transform.localPosition = new Vector3(0f, -34f, lift);
             }
         }
 
@@ -578,6 +605,7 @@ namespace BesiegeVR
             dial = null;
             label = null;
             dialLabel = null;
+            dialCaption = null;
             catcher = null;
             catcherKey = -1;
             dragging = false;

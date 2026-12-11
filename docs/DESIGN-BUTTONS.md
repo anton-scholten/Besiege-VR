@@ -46,7 +46,9 @@ as panels in the room.
 
 ## Handles
 
-In arrange mode every group shows a grab bar on its top edge and a dot on each end:
+Arrange mode, and with it the groups' grab bars, has been removed; groups (shown only with
+`vr fan off`) stay where they are first placed. As it was: every group showed a grab bar on its top
+edge and a dot on each end:
 
 - trigger on the bar: move the group (in the room, or onto a controller as docking works now);
 - trigger on an end dot: drag to resize (button size and spacing scale together);

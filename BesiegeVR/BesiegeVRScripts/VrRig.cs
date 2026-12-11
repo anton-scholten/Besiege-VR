@@ -27,7 +27,6 @@ namespace BesiegeVR
 
         VrPanel panel;
         VrLayout layout;
-        VrArrange arrange;
         readonly VrPointer pointer = new VrPointer();
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
@@ -185,10 +184,6 @@ namespace BesiegeVR
         Vector3 originPosition;
         float originYaw;
 
-        // Table mode's heading, taken from the game camera when the mode starts.
-        bool tableYawSet;
-        float tableYaw;
-
         // The world pointer's ray as last applied, for `vr pick`.
         Vector3 aimOrigin;
         Quaternion aimRotation = Quaternion.identity;
@@ -199,6 +194,12 @@ namespace BesiegeVR
         public static bool IsOwnCamera(Camera c)
         {
             return Instance != null && (c == Instance.compositor || Instance.panel.IsOwn(c));
+        }
+
+        /// <summary>A camera the world pointer holds: its viewport is the pointer's square.</summary>
+        public static bool PointerHolds(Camera c)
+        {
+            return Instance != null && Instance.pointer.Holds(c);
         }
 
         /// <summary>
@@ -225,6 +226,11 @@ namespace BesiegeVR
             return title != null && c.targetTexture == null && !IsOwnCamera(c) && SameView(c, title);
         }
 
+        static bool MouseHeld()
+        {
+            return Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
+        }
+
         /// <summary>Picking follows a controller: only with the flat game view hidden, which it replaces.</summary>
         bool Pointing()
         {
@@ -247,7 +253,6 @@ namespace BesiegeVR
             Link = new VrLink();
             panel = new VrPanel();
             layout = new VrLayout();
-            arrange = new VrArrange();
             Camera.onPreCull += QuietPreCull;
             Camera.onPostRender += QuietPostRender;
             StartCoroutine(EndOfFrame());
@@ -293,7 +298,6 @@ namespace BesiegeVR
             hands.Destroy();
             confetti.Destroy();
             preview.Release();
-            arrange.SetActive(false);
             panel.Restore();
             ReleaseTextures();
             if (compositor != null) Destroy(compositor.gameObject);
@@ -304,6 +308,9 @@ namespace BesiegeVR
         // before the first camera draws, since the block bar is re-placed by the game in its own
         // late updates (a LateUpdate here moved the top bar but not the block bar).
         int fanFrame = -1;
+        // The fan only while VR runs: without a headset Besiege's own bars stay as they are, and
+        // VR stopping puts them back (SetActive).
+        bool fanShown;
 
         void OnEnable()
         {
@@ -321,6 +328,7 @@ namespace BesiegeVR
 
         void FanPreRender(Camera c)
         {
+            if (!fanShown) return;
             try
             {
                 double profAt = VrProf.Now();
@@ -337,6 +345,7 @@ namespace BesiegeVR
 
         void FanPostRender(Camera c)
         {
+            if (!fanShown) return;
             try
             {
                 double profAt = VrProf.Now();
@@ -355,6 +364,8 @@ namespace BesiegeVR
         {
             if (Time.frameCount == fanFrame) return;
             fanFrame = Time.frameCount;
+            if (!active) return;
+            fanShown = true;
             try
             {
                 double profAt = VrProf.Now();
@@ -736,7 +747,11 @@ namespace BesiegeVR
                 if (screenMode) panes.RemoveAll(IsNotGameView);
                 // The world pointer's pixel first: raised parts come and go with the pointer, and
                 // moving its pixel with them made the block ghost flicker.
-                else layout.PlacePointer(panes);
+                // Not while a mouse button is held: Besiege starts a box selection when the cursor
+                // travels Screen.height / 80 with the button down (SelectionTool), and deselects
+                // everything; a menu opening over the pixel during a held trigger would do that.
+                else if (!MouseHeld()) layout.PlacePointer(panes);
+                HoldZoom(!screenMode && MouseOnMenu());
                 VrProf.Mark("detect");
                 fanUi.ClearHoverMenus();
                 foreach (VrPane p in panes)
@@ -759,7 +774,7 @@ namespace BesiegeVR
                 VrProf.Mark("preview");
                 TipsLast();
                 LogPaneChange();
-                if (screenMode) layout.PlacePointer(panes);
+                if (screenMode && !MouseHeld()) layout.PlacePointer(panes);
                 VrAtlas.Pack(panes, layout);
                 VrProf.Mark("pack");
                 detectMs += timer.Elapsed.TotalMilliseconds;
@@ -779,7 +794,6 @@ namespace BesiegeVR
                 VrProf.Start();
                 panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
                 VrProf.Mark("panel");
-                arrange.Update(panes, Pressed("vr-pin"), Pressed("vr-reset-panes"));
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
                 VrProf.Mark("titlefx");
@@ -794,12 +808,15 @@ namespace BesiegeVR
                     fanUi.Arcs.Knob(true, knobAt * Time.realtimeSinceStartup, fanUi.BackingMaterial);   // a test: the knob held, turning this many degrees a second
                 else
                     fanUi.Arcs.Knob(Link.KnobHeld, Link.Knob, fanUi.BackingMaterial);
+                fanUi.Arcs.Recenter(Link.RecenterSeconds, fanUi.BackingMaterial);
             }
             else
             {
                 panes.Clear();
             }
             Link.Poll(BuildQuery);
+            // Controller buttons press Besiege's keys inside the game (VrGameKeys).
+            if (active) gameKeys.Apply(Link.Keys);
             // Recentred in the runtime (SteamVR's dashboard): recentre here as well.
             if (Link.RuntimeRecenters != seenRecenters)
             {
@@ -949,12 +966,20 @@ namespace BesiegeVR
         /// <summary>Per hand (0 left, 1 right): metres along its ray on no menu to the world, 0 for nothing.</summary>
         readonly float[] handHits = new float[2];
 
-        /// <summary>Only built when a request is actually sent, so arrange events go out exactly once.</summary>
+        /// <summary>Asks the plugin to put every menu back in its default place (the VR MOD options
+        /// tab's "Reset menu places"); sent once, with the next request.</summary>
+        public static void ResetPanes()
+        {
+            resetPanes = true;
+        }
+        static bool resetPanes;
+
+        /// <summary>Only built when a request is actually sent, so the reset goes out exactly once.</summary>
         string BuildQuery()
         {
             // b=1 while a scene loads: Besiege loads the level editor asynchronously, frames keep
             // coming, and the plugin's own stall test never saw it. It shows its spinner for this too.
-            return layout.Query(panes) + "&u=" + uiSerial + (Loading() ? "&b=1" : "")
+            string q = layout.Query(panes) + "&u=" + uiSerial + (Loading() ? "&b=1" : "")
                    + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + "&o=" + VrSettings.MenuOpacity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + (VrSettings.MenuBlur ? "&mb=1" : "")
@@ -962,7 +987,10 @@ namespace BesiegeVR
                    + (handHits[0] > 0f || handHits[1] > 0f
                       ? "&ra=" + handHits[0].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ","
                         + handHits[1].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
-                   + arrange.TakeQuery();
+                   + (VrSettings.LeftHanded ? "&lh=1" : "")
+                   + (resetPanes ? "&z=1" : "");
+            resetPanes = false;
+            return q;
         }
 
         IEnumerator EndOfFrame()
@@ -973,7 +1001,7 @@ namespace BesiegeVR
                 yield return wait;
                 if (active) RenderEndOfFrame();
                 // After VR's renders too: the fan's draw-only moves go back.
-                try
+                if (fanShown) try
                 {
                     double profAt = VrProf.Now();
                     fanUi.AfterDraw();
@@ -1056,13 +1084,6 @@ namespace BesiegeVR
             float stick = SidewaysStick();
             if (TestStick().Length == 2) stick = Mathf.Abs(testStick[0]) > Mathf.Abs(testStick[1]) ? testStick[0] : 0f;
             if (Mathf.Abs(stick) < 0.01f) return;
-            // On the table the anchor keeps its own heading (tableYaw), so the game camera's
-            // turning showed nothing: the stick turns the table instead, about what it orbits.
-            if (VrSettings.Mode == VrSettings.ModeTable)
-            {
-                if (tableYawSet) tableYaw = Mathf.Repeat(tableYaw - stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime, 360f);
-                return;
-            }
             MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
             if (orbit == null) orbit = Object.FindObjectOfType<MouseOrbit>();
             if (orbit == null || !orbit.isActive) return;
@@ -1129,23 +1150,13 @@ namespace BesiegeVR
             originPosition = (Link.EyePos[0] + Link.EyePos[1]) * 0.5f;
             originYaw = VrMath.Yaw(Link.EyeRot[0]);
             haveOrigin = true;
-            tableYawSet = false;
             VrLog.Info("recentred");
-        }
-
-        public void SetMode(int mode)
-        {
-            VrSettings.Mode = mode;
-            tableYawSet = false;
-            VrSettings.Save();
-            VrLog.Info("mode " + (mode == VrSettings.ModeTable ? "table" : "follow") + ", scale " + CurrentScale());
         }
 
         public void SetScale(float scale)
         {
             scale = Mathf.Clamp(scale, 0.05f, 1000f);
-            if (VrSettings.Mode == VrSettings.ModeTable) VrSettings.TableScale = scale;
-            else VrSettings.FollowScale = scale;
+            VrSettings.FollowScale = scale;
             VrSettings.Save();
             VrLog.Info("scale " + scale);
         }
@@ -1159,7 +1170,7 @@ namespace BesiegeVR
         /// <summary>
         /// How far, in real metres, what the eyes mostly show is: the plugin places the eye
         /// images at that depth, so it stays put as the head moves between render and display.
-        /// Title: its planets. Table: the table. Follow: what the game camera orbits.
+        /// Title: its planets. Elsewhere: what the game camera orbits.
         /// </summary>
         float FocusMetres()
         {
@@ -1168,8 +1179,6 @@ namespace BesiegeVR
                 float near = titleFx.NearestWorldMetres(titleCamera);
                 return near > 0.2f ? Mathf.Min(VrSettings.TitleDistance, near) : VrSettings.TitleDistance;
             }
-            if (VrSettings.Mode == VrSettings.ModeTable)
-                return Mathf.Sqrt(VrSettings.TableDistance * VrSettings.TableDistance + VrSettings.TableHeight * VrSettings.TableHeight);
             if (MouseOrbit.hasInstance() && MouseOrbit.Instance.distance > 0f)
                 return MouseOrbit.Instance.distance / Mathf.Max(CurrentScale(), 0.01f);
             return 0f;
@@ -1177,7 +1186,7 @@ namespace BesiegeVR
 
         public float CurrentScale()
         {
-            return VrSettings.Mode == VrSettings.ModeTable ? VrSettings.TableScale : VrSettings.FollowScale;
+            return VrSettings.FollowScale;
         }
 
         void HandleKeys()
@@ -1189,13 +1198,9 @@ namespace BesiegeVR
                 VrLog.Info(VrSettings.Enabled ? "enabled" : "disabled");
             }
             if (!active) return;
-            if (Pressed("vr-arrange")) arrange.SetActive(!arrange.Active);
             if (Pressed("vr-recenter")) Recenter();
-            if (Pressed("vr-mode")) SetMode(VrSettings.Mode == VrSettings.ModeTable ? VrSettings.ModeFollow : VrSettings.ModeTable);
             if (Pressed("vr-scale-up")) SetScale(CurrentScale() * 1.25f);
             if (Pressed("vr-scale-down")) SetScale(CurrentScale() / 1.25f);
-            if (Pressed("vr-turn-left")) tableYaw -= 15f;
-            if (Pressed("vr-turn-right")) tableYaw += 15f;
         }
 
         static bool Pressed(string name)
@@ -1224,6 +1229,8 @@ namespace BesiegeVR
             pace.Restore();
             titleFx.Restore();
             closeButtons.Restore();
+            fanUi.Restore();
+            fanShown = false;
             fanUi.Arcs.Restore();
             linkNotice.Restore();
             noDrag.Restore();
@@ -1233,7 +1240,8 @@ namespace BesiegeVR
             hands.Destroy();
             confetti.Destroy();
             preview.Release();
-            arrange.SetActive(false);
+            gameKeys.Release();
+            HoldZoom(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
             ReleaseTextures();
@@ -1241,6 +1249,7 @@ namespace BesiegeVR
         }
 
         readonly VrGizmos gizmos = new VrGizmos();
+        readonly VrGameKeys gameKeys = new VrGameKeys();
         readonly VrOutline outline = new VrOutline();
 
         void RenderEyes()
@@ -1799,6 +1808,8 @@ namespace BesiegeVR
         /// Unity UI windows (no Root) keep the shared picture.
         /// </summary>
         readonly List<Renderer> strays = new List<Renderer>();
+        readonly List<Renderer> cardRenderers = new List<Renderer>();
+        readonly List<Renderer> cardFound = new List<Renderer>();
         readonly List<Transform> strayParents = new List<Transform>();
 
         void RenderMenusApart()
@@ -1850,6 +1861,16 @@ namespace BesiegeVR
                     if (!apartMenus.Contains(child))
                         foreach (Renderer r in child.GetComponentsInChildren<Renderer>(false))
                             if (r.enabled && !VrPanes.IsWinButton(r)) strays.Add(r);
+            // The block bar's card is no child of the HUD, so no stray; it was hidden only once
+            // raised, and on the frame it came up (fading in, not raised yet) or moved it showed
+            // inside the tools bar's picture for a frame. It is drawn in its own raised render only.
+            cardRenderers.Clear();
+            foreach (Transform t in fanUi.BlockTips)
+                if (t != null)
+                {
+                    t.GetComponentsInChildren<Renderer>(false, cardFound);
+                    cardRenderers.AddRange(cardFound);
+                }
             foreach (Transform menu in apartMenus)
             {
                 hiddenMenus.Clear();
@@ -1886,6 +1907,12 @@ namespace BesiegeVR
                 foreach (Renderer r in raisedKeep)
                 {
                     if (r == null || !r.enabled) continue;
+                    r.enabled = false;
+                    hiddenMenus.Add(r);
+                }
+                foreach (Renderer r in cardRenderers)
+                {
+                    if (r == null || !r.enabled || r.transform.IsChildOf(menu)) continue;
                     r.enabled = false;
                     hiddenMenus.Add(r);
                 }
@@ -2108,39 +2135,15 @@ namespace BesiegeVR
 
         /// <summary>
         /// Maps tracking space into the world: world = position + rotation * (scale * local).
-        /// Follow: head at the game camera, heading from it. Table: the orbit target
-        /// sits in front of the player at table height, world shrunk by the scale.
+        /// The head is at the game camera, with its heading. (A table mode, the world shrunk in
+        /// front of the player, was removed: players wanted to be close to the machine.)
         /// </summary>
         void ComputeAnchor(Camera anchor, out Vector3 position, out Quaternion rotation, out float scale)
         {
             Transform t = anchor.transform;
             scale = CurrentScale();
-            if (VrSettings.Mode != VrSettings.ModeTable)
-            {
-                position = t.position;
-                rotation = Quaternion.Euler(0f, VrMath.Yaw(t.rotation), 0f);
-                return;
-            }
-            if (!tableYawSet)
-            {
-                tableYaw = VrMath.Yaw(t.rotation);
-                tableYawSet = true;
-            }
-            rotation = Quaternion.Euler(0f, tableYaw, 0f);
-            Vector3 offset = new Vector3(0f, VrSettings.TableHeight, VrSettings.TableDistance);
-            position = TableTarget(anchor) - rotation * (offset * scale);
-        }
-
-        static Vector3 TableTarget(Camera anchor)
-        {
-            Transform t = anchor.transform;
-            if (MouseOrbit.hasInstance())
-            {
-                MouseOrbit orbit = MouseOrbit.Instance;
-                if (orbit.target != null) return orbit.target.position;
-                return t.position + t.forward * orbit.distance;
-            }
-            return t.position + t.forward * 10f;
+            position = t.position;
+            rotation = Quaternion.Euler(0f, VrMath.Yaw(t.rotation), 0f);
         }
 
         /// <summary>
@@ -2569,6 +2572,27 @@ namespace BesiegeVR
             }
             renderedPoseId = Link.PoseId;
             haveEyes = true;
+        }
+
+        // With a ray on a menu the plugin sends the right stick's up and down as the mouse wheel too,
+        // to scroll the menu's list; Besiege zooms its camera with the same wheel, so the camera
+        // moved unlike with the ray off the menu. Its zoom is held off while the mouse is on one
+        // (Besiege's own counter, as its scroll lists use), and let go when VR stops.
+        bool zoomHeld;
+        void HoldZoom(bool on)
+        {
+            if (on == zoomHeld) return;
+            zoomHeld = on;
+            StatMaster.DisableCameraZoom(on);
+        }
+
+        bool MouseOnMenu()
+        {
+            Vector3 mouse = Input.mousePosition;
+            Vector2 top = new Vector2(mouse.x, Screen.height - mouse.y);
+            for (int i = 0; i < panes.Count; i++)
+                if (panes[i].Name != "GameView" && panes[i].Rect.Contains(top)) return true;
+            return false;
         }
 
         static bool IsNotGameView(VrPane p)

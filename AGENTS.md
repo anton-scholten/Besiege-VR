@@ -49,7 +49,6 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrSettings.cs             settings.txt in the config folder
     VrCommands.cs             `vr` console command and `vr dump`
     VrPanes.cs                finds Besiege's menus on screen, one rectangle each; VrName: kept object names
-    VrArrange.cs              arrange mode: game shield, mouse drags, pin/reset events
     VrPace.cs                 holds the game to the headset's frame rate (or half)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
@@ -66,8 +65,9 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
     VrConfetti.cs             confetti round the player when the win screen comes up
     VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time and garbage by section, spike frames
-loader/Loader.cs              UnityDoorstop's target: patches Input..cctor and Application.OpenURL,
-                              starts BesiegeVR.dll
+    VrGameKeys.cs             the controllers' Besiege keys (Space, Escape, Delete, F1), pressed in the game
+loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
+                              and Application.OpenURL, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
 plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
@@ -141,7 +141,12 @@ effects (VolumetricFog, ColorfulFog, planar water reflections) rebuild world pos
 those two properties, not the matrix; left at the game's 45 degrees under a 100-degree eye,
 fog sat as a band that slid against head turns and hid the mountains when looking down.
 
-**Follow mode keeps only the camera's heading.** Pitch and roll come from the head;
+**There is one mode: the player stands at the game camera.** A table mode (the world shrunk in
+front of the player, `Alt+M`, left Y) was removed: players wanted to be close to the machine. Its
+key names (`vr-mode`, `vr-turn-left`, `vr-turn-right`) are retired, not to be reused; settings.txt's
+`mode` and `table*` lines are ignored.
+
+**The mod keeps only the camera's heading.** Pitch and roll come from the head;
 inheriting the game camera's pitch tilts the horizon, which makes people sick.
 
 **The eyes are quads, because SteamVR here does not reproject.** A picture reaches the
@@ -178,7 +183,7 @@ the plugin); an in-game Windows port needs a new one that takes Unity's D3D11 te
 **Menus: the mod finds them, the plugin owns where they are.** `VrPanes` reports each
 menu's rectangle every frame (children of the scene's `HUD`, the block mapper, uGUI
 windows); the plugin crops each into its own swapchain and quad, keeps its pin and place
-in `panes.txt` under its name, and applies arrange-mode events. Nothing about placement
+in `panes.txt` under its name, and moves and pins them by the controllers' handles. Nothing about placement
 lives in the mod, so a restarted game keeps the layout, and the menus' 2D positions in
 Besiege can change without moving them in VR.
 
@@ -189,9 +194,30 @@ hidden the panel is cleared black, so the plugin marks a menu hidden when a 24 �
 of its tile is all black. The mod's own mouse hit-test picks the *smallest* menu
 under the pointer for the same reason.
 
-**Arrange mode covers the game rather than switching things off.** A transparent
-full-screen raycast target stops uGUI and block placement; `eventMask = 0` stops the mesh
-interface. Disabling the EventSystem instead made Besiege throw every frame.
+**There is no arrange mode.** It shielded the game (a full-screen raycast target and
+`eventMask = 0`) while the trigger carried menus, A or X flipped their pin and `Alt+O` reset them;
+the handles under every menu do all of that now, the pin by its dot. What only it did: move the
+title's soft-keyed logo and corner menus (they stay at their default places), drag menus with the
+mouse on the monitor, and place and size the button groups of `vr fan off`. The reset is "Menu
+window positions" in the VR MOD options tab (`z=1`): one `StringEnumOption` whose widget the mod
+finds and strips of its arrows, and whose text it sets as written (`StyleReset`; the widget puts
+options in capitals). Menus not yet placed take their place from `default_panes.h` (a layout
+arranged on the G2, in panes.txt's format) before `defaultState()`; fixed windows and the title's
+texts are placed by code all the same. Its keys (`vr-arrange`, `vr-pin`, `vr-reset-panes`) and
+key bit 16 are retired.
+
+**The right stick over a menu moves the camera as anywhere else.** With a ray on a menu its up and
+down is also the mouse wheel, to scroll lists (`Scrollbar` reads the wheel without asking where the
+mouse is), and Besiege's camera zoomed with the same wheel. While the mouse is on a menu the mod
+holds the zoom off through Besiege's own counter (`StatMaster.DisableCameraZoom`, `VrRig.HoldZoom`).
+
+**The block bar's card is drawn in its own render only.** It is no child of the HUD
+(`_PERSISTENT/BLOCKS/Tooltips (runtime)`), so it was no stray, and hidden from the other menus'
+drawn-apart renders only while raised: on the frame it came up, fading in, it showed in the tools
+bar's picture. `RenderMenusApart` hides every shown card (`VrFanUi.BlockTips`) in every menu's.
+
+**The fan is VR's only.** `VrFanUi` moves Besiege's own toolbars, so it runs only while VR does
+(`VrRig.fanShown`) and is put back when VR stops: without a headset the game has its own bars.
 
 **View-pinned menus are submitted in VIEW space**, so the runtime keeps them on the head
 with no frame of lag; space-pinned ones in LOCAL.
@@ -326,7 +352,7 @@ then VR starts whenever it has a headset.
 logo: each menu drawn apart hides every other child of its menu's parent (`strays`), not only
 of `HUD`. Then they are drawn over black and
 sent see-through by brightness (`SoftKey`, `,1` in `n`), and have no handles: they stay
-where arrange mode puts them. Alpha is the brightest channel
+where they are placed. Alpha is the brightest channel
 times three, colour kept (layers are premultiplied), so text edges fade out rather than keep
 a dark fringe.
 
@@ -335,8 +361,10 @@ children of the logo (`TITLE BIT/DLC WISHLIST`, an `OpenSteamStore`; `TITLE BIT/
 `AnnouncementWindow` shown once), and measured into it the logo's picture took in the bottom left
 banner, 1600 pixels wide. `VrPanes.AddLogoParts` reports them apart and leaves them out of the
 logo's measure; drawn apart, each nested pane hides the other's renderers as the win screen's flags
-do. The banner (`Title_DLC_WISHLIST`, soft-keyed like the logo) stands left of "Join our community"
-at its height, `kBannerGap` from its end, placed every frame (`placeTitleBanner`); the announcement
+do. The banner (`Title_DLC_WISHLIST`, soft-keyed like the logo) and "Join our community" with its
+Discord logo (`Title_AlignBottomRight`) are mirror images low under the planet: each centre the same
+way left and right of a point straight ahead of the play space (40° down, 1.2 m), both facing the
+origin, so turned alike; placed every frame (`placeTitleBanner`); the announcement
 (`Title_TB_Announce_Window`) is a modal fixed window. Test it with
 `BESIEGEVR_CLICK_UI='+HUD Cam/TITLE BIT/TB Announce Window'`.
 
@@ -420,9 +448,12 @@ latency and showed double images. It tries full again in each new scene. vsync a
 other controller and it docks there, shrunk, on top of the menus already docked to it
 (`stack`, laid out afresh every frame by `restack()`); carry it away and it is in space again
 at full size. `panes.txt`'s second field is 0 space, 1 view, then `2 + hand + 2 × stack`.
-Outside arrange mode every menu has handles, SteamVR-style: a bar below it (`@move:`,
-carry and dock) and an L round the bottom right corner (`@size:`, scale by distance from
-its centre), 6 mm thick with round ends (each a capsule of one-row scissor clears), the L's
+Every menu has handles, SteamVR-style: a bar below it (`@move:`,
+carry and dock), an L round the bottom right corner (`@size:`, scale by distance from
+its centre) and between them a dot (`@pin:`, a click: pinned to the view, red, or back into space;
+red too while a ray is on it, as the others;
+a docked menu goes onto the view; `pinDot`, left out when the stretch between is under three line
+widths), 6 mm thick with round ends (each a capsule of one-row scissor clears), the L's
 two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), Besiege's red
 while a ray is on one or a hand holds it (`ControllerResult::litHandle`; a pane is copied
 again when that changes). Each is hit 12 mm beyond what is drawn but never over the menu:
@@ -521,7 +552,7 @@ lies under the win screen in the game window and took the clicks on parts of "Ma
 zone". Nor with the mouse on a popup raised from the bars (`VrFanUi.MouseOnPopup`: a fold-out, a tool's
 options, symmetry): the arc's drag starts from the band's own geometry, not its collider, so muting
 needs its own flag (`muted`), and the click on "view machine key mapping" turned the time scale; every
-bar collider outside that popup is sent away for the frame too (`SendAwayBut`). The progress arc fills in Besiege's red; the left grip, pressed with the left ray on no menu, is a
+bar collider outside that popup is sent away for the frame too (`SendAwayBut`). The progress arc fills in Besiege's red; the left grip (anywhere: it is nothing else) is a
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
 100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin pins to the view
 (`knobDial`, `dialState`): 0.6 m straight ahead, 15° below the line of sight, submitted in VIEW
@@ -538,6 +569,39 @@ simulates, goal or none; there the progress arc shows only for a level with obje
 (0-100): Besiege's own `smoothPercentage` follows only while its percent box is drawn, so it
 stayed at 6 and the arc showed a stub. `BESIEGEVR_TEST_KNOB=<degrees a second>` holds
 the knob turning, for a test without controllers.
+
+**Controller buttons press Besiege's keys inside the game, not through the X server.** XTest
+keys go to whichever window has the keyboard focus, and with a headset on that was often SteamVR's
+or a terminal: A, B and the right grip's Delete did nothing. The plugin sends the keys it holds as
+bits (offset 272: Space, Escape, Delete, F1, Left Shift) and `VrGameKeys` hands each change to the
+loader (`Loader.SetKey`, by reflection), whose patch of `Input.GetKey`, `GetKeyDown` and
+`GetKeyUp(KeyCode)` answers true for it from the next frame on (`Time.frameCount` is passed in by
+the patched IL, so the loader still references no UnityEngine). Besiege reads every control,
+machine keys included, through those three. The mouse stays XTest: it goes to the window under the
+pointer, which the plugin has just moved onto the game. Simulate (`simulate`, A and X, read from the pointing hand only) and close (`close`, the menu
+button: both hands on the G2's controllers, the left on Touch-style ones whose right menu place is
+the runtime's system button, the Steam Frame's menu (right) and view (left), B on Index, which has
+neither) are OpenXR actions of their own, so SteamVR's binding screen can put them anywhere. A
+suggested path a profile lacks makes the runtime refuse the whole profile: the paths are checked
+against Monado's `bindings.json` and Valve's Steam Frame docs (`valve/frame_controller_valve`,
+`XR_VALVE_frame_controller_interaction`). B, X (but for simulate, left-handed) and Y do nothing. `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
+buttons (bit 1024: the right stick).
+
+**Only the pointing hand drives the mouse.** The other hand has jobs of its own: its trigger holds
+Left Shift (Besiege's add-to-selection and fine-move modifier; not while it carries a menu by its
+bar), its grip is the time knob anywhere, its stick walks. Its ray still points and carries menus by
+their handles, but never takes the mouse: on the bars docked to it, it had taken the mouse from the
+pointing ray in the world, and that trigger clicked the bar. The pointing hand is the right one;
+`leftHanded` in settings.txt (the options tab's "Left-handed controls", `lh=1` in the request)
+swaps every role in `Controllers::update`, sticks included, without turning any stick's axes.
+
+**The world pointer's pixel stays put.** `VrLayout.PlacePointer` keeps it while no menu covers it,
+and never moves it while a mouse button is held (Besiege starts a box selection when the cursor
+travels `Screen.height / 80` with the button down, and deselects all). And no menu is measured
+through a camera the pointer holds (`VrPanes.CameraFor`): in the key mapper a `3D` HUD part drawn
+by `3D Hud Cam` measured inside the pointer's own square, covered it, and the pixel flipped between
+two cells every few frames; each flip left the mouse outside the picking camera's viewport for a
+frame, and a block held with the trigger flickered between selected and not.
 
 **Controllers are mouse and keyboard, injected.** The panel is Besiege's own interface, so
 pointing at the quad and moving the real pointer to the matching window pixel makes every
@@ -816,16 +880,17 @@ head was tried too; neither was what players wanted. Pressing the stick is the m
 which in Besiege centres the camera on what the pointer is on (`MouseOrbit.GetTarget` on release:
 the orbit's centre moves to the hit point, the distance stays). It is sent as a tap of 6 display
 frames however long the stick is held (`Tap`, `kTapFrames`): Besiege drops the focus when the button
-is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Pressing the left stick taps `F1`,
-Besiege's camera reset (`ResetCameraButton`, not rebindable), on release; held 0.6 s it is the arrange
-toggle (`Alt+A`, `kLongPressSeconds`), and in arrange mode any press leaves it. One OpenXR action
-serves both sticks and keeps its old name, `arrange`, so bindings saved in SteamVR still find it.
+is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Held 2 s (`kRecenterSeconds`) the right stick taps `F1` as well
+(the middle click went out at the press): from 1 s the time knob's dial counts it down ("1.4 s",
+"Recenter view"; offset 276, `VrTimeArcs.Recenter`), and it goes at the reset or when the stick is
+let go. Pressing the left stick taps `F1`,
+Besiege's camera reset (`ResetCameraButton`, not rebindable). One OpenXR action serves both sticks
+and keeps its old name, `arrange`, so bindings saved in SteamVR still find it.
 The walk, the mod's own, would keep the player off that camera, so a middle click or `F1` eases it
 back to nothing (`ReturnOnFocus`). On the title both axes turn the
 planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
 sideways about the camera's up, up/down about its right; the plugin sends y at offset 208; their
-own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
-heading of its own (`tableYaw`), so `MouseOrbit.x` showed nothing: there the stick turns `tableYaw`.
+own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`).
 
 **Held handles follow the ray** (`VrGizmos.Drag`). Besiege drags its move, turn and scale handles in
 `TransformTool.OnClickDrag` (LateUpdate), which returns unless the cursor moved a pixel; the pointer's

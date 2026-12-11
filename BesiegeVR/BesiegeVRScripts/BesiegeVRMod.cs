@@ -44,7 +44,7 @@ namespace BesiegeVR
     /// </summary>
     public static class VrConsole
     {
-        const string Help = "Besiege VR. vr [status | on | off | recenter | mode follow|table | scale <n> | port <n> | dump | pick"
+        const string Help = "Besiege VR. vr [status | on | off | recenter | scale <n> | port <n> | dump | pick"
             + " | stats | eyescale <n> | reserve <n> | uirate <n> | effects on|off | screenui on|off | keys]";
 
         static bool done;

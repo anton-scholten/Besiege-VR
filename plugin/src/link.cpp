@@ -88,23 +88,10 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
         else if (k == "p") parseRect(v, l.panel);
         else if (k == "n") {
             parsePanes(v, l.panes);
-        } else if (k == "a") {
-            l.arrange = v == "1";
+        } else if (k == "lh") {
+            l.leftHanded = v == "1";
         } else if (k == "m") {
             if (sscanf(v.c_str(), "%d,%d", &l.pointerX, &l.pointerY) != 2) l.pointerX = l.pointerY = -1;
-        } else if (k == "d") {
-            size_t comma = v.find(',');
-            PaneEvent e;
-            e.kind = PaneEvent::Drag;
-            if (comma != std::string::npos && sscanf(v.c_str() + comma + 1, "%d,%d", &e.dx, &e.dy) == 2) {
-                e.name = v.substr(0, comma);
-                events.push_back(e);
-            }
-        } else if (k == "t" && !v.empty()) {
-            PaneEvent e;
-            e.kind = PaneEvent::TogglePin;
-            e.name = v;
-            events.push_back(e);
         } else if (k == "b") {
             l.loading = v == "1";
         } else if (k == "o") {
@@ -137,7 +124,7 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                          const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
-                   const float* orbit, const float* knob, const WirePose* const* aims, bool onBar) {
+                   const float* orbit, const float* knob, const WirePose* const* aims, bool onBar, uint32_t keys, float recenterSeconds) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -170,6 +157,8 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
         for (int k = 0; k < 4; k++) putF(p + 228 + 28 * h + 4 * k, aims[h]->ori[k]);
     }
     if (onBar) flags |= kFlagOnBar;
+    put32(p + 272, keys);
+    putF(p + 276, recenterSeconds);
     put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);

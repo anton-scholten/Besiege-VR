@@ -917,6 +917,10 @@ namespace BesiegeVR
             foreach (Camera c in Camera.allCameras)
             {
                 if ((c.cullingMask & (1 << layer)) == 0 || VrRig.IsOwnCamera(c)) continue;
+                // Not one the world pointer holds: what it draws measured inside the pointer's own
+                // square (the key mapper's `3D` HUD, through 3D Hud Cam), covered it, and the
+                // pointer moved, every frame, taking the measure with it.
+                if (VrRig.PointerHolds(c)) continue;
                 if (c.pixelRect.width < 1f || c.pixelRect.height < 1f) continue;
                 if (best == null || c.depth > best.depth) best = c;
             }

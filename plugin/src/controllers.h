@@ -47,17 +47,14 @@ struct PaneTarget {
 XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift);
 
 struct ControllerResult {
+    uint32_t keys = 0;
+    // The right stick held for a camera reset: seconds so far (0: not held, or already done).
+    float recenterSeconds = 0;    // Besiege keys held down (kKey* in common.h), pressed by the mod inside the game
     int worldHand = -1;   // 0 left, 1 right: that hand's ray is on no menu and points into the world
     bool cursor = false;  // a ray is on a menu: draw the dot at cursorPose
     XrPosef cursorPose{{0, 0, 0, 1}, {0, 0, 0}};
     std::vector<std::pair<std::string, XrPosef>> moves;  // menus dragged to a new pose
-    std::vector<std::string> toggles;                    // menus whose pin to flip
-    // Arrange mode, a group's grab bar held: the held hand's thumbstick, for radius (y) and size (x).
-    struct Adjust {
-        std::string name;
-        float x = 0, y = 0;
-    };
-    std::vector<Adjust> adjusts;
+    std::vector<std::string> toggles;                    // menus whose pin button was clicked
     // Menus let go of this frame, and the hand they were dropped by (0 left, 1 right): docked
     // there, or -1 when dropped anywhere else (they stay in space where they were let go).
     std::vector<std::pair<std::string, int>> drops;
@@ -106,7 +103,7 @@ public:
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.
     // `pointerX/Y`: the window pixel the mod aims its picking cameras through; -1 when it can't.
     void update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
-                uintptr_t window, bool focused, bool arrange, int pointerX, int pointerY, ControllerResult& out);
+                uintptr_t window, bool focused, bool leftHanded, int pointerX, int pointerY, ControllerResult& out);
 
     // A hand's aim pose at another time, e.g. the time the eyes are predicted for.
     bool aim(int hand, XrTime time, XrSpace space, XrPosef& pose);

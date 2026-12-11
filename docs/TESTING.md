@@ -32,6 +32,8 @@ click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). I
 
 `BESIEGEVR_TEST_WIN=<seconds>` wins the level that long after it loads: it starts the simulation and reports every objective met, so Besiege runs its own win screen (stamp, figures, buttons), with no machine and no controllers. Cottage, through `BESIEGEVR_CLICK_ISLAND=LevelSelect BESIEGEVR_CLICK_LEVEL=Cottage`, shows it about 75 s after launch. `BESIEGEVR_TEST_WIN_AGAIN=<n>` then stops the simulation 8 s after each win and wins again 4 s later, n more times: the panel's rectangles (`win panel rect`) and the figures' places (`LogWin`) must repeat win for win.
 
+`BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses the controllers' Besiege keys for half a second (or `hold` seconds) that many seconds after the controllers start (bits as in PROTOCOL.md's offset 272: 1 Space, 2 Escape, 4 Delete, 8 F1, 32 Left Shift; 1024 holds the right stick, `1024@110~3` shows the recenter dial from 111 s and taps F1 at 112 s); Player.log logs each (`controller key Space down`). In Cottage, `1@100;1@112` starts and stops the simulation and `2@128;2@136` opens and closes the Home menu (`modal window open` in vr.log). Monado runs under Wayland here: capture its window with `xwd -id` (from `xwininfo -root -tree`), not `import -window root`.
+
 `BESIEGEVR_TEST_STICK=x,y` holds the right stick on the title (both from -1 to 1): the planet and the worlds on their orbits turn together, at one size; on a world's islands y zooms on the island's middle.
 
 `BESIEGEVR_CLICK_UI=ACHIEVEMENTS` (with `BESIEGEVR_CLICK_AT=<seconds>`) opens the achievements on the title. Variables for a test script are best passed through `env`: an expanded `$VARS` before the command is not taken as assignments, and the game does not start.
@@ -167,7 +169,7 @@ systemctl --user unset-environment SIMULATED_ENABLE XRT_COMPOSITOR_FORCE_XCB XRT
 If headset fps falls below the display's rate, the frame loop is waiting on something;
 it should only ever wait on the runtime.
 
-## 2. Menus and arrange mode
+## 2. Menus
 
 On Monado (section 1), with the game in the level editor, `vr.log` reports `3 menus`: the top bar, the block bar and the Level Editor window. More than that
 usually means an invisible menu got through (see `cellLooksEmpty` in `backend_unity_gl.cpp`);
@@ -176,18 +178,13 @@ usually means an invisible menu got through (see `cellLooksEmpty` in `backend_un
 Monado's window stays behind a fullscreen Besiege: raise it before looking, and give
 Besiege focus back before pressing keys, or they go to Monado.
 
-What was checked, and how:
+To see menus Monado's still controllers would hold out of view, back up `panes.txt` and give
+them lines of their own, e.g. `BottomBar 0 0 0 1 0 -0.3 -0.9 0 0 0 1 0.728` (in space, in front)
+and `TopBar 1 0 0.12 0.9 0 0 0 0 0 0 1 0.728` (on the view); put the file back after. The pin dot
+between each menu's handles is dark on the first and red on the second.
 
-- `Alt+A`, drag a menu with the mouse, `Alt+A`: its line in `~/.config/besiege-vr/panes.txt`
-  changes (yaw/pitch for a view-pinned menu, position for a space-pinned one), and it has
-  moved in Monado's window.
-- `Alt+P` over a menu: `vr.log` says `<name> pinned to the view` / `to space`, and the
-  menu does not jump when it switches.
-- `Alt+O`: `vr.log` says `menus reset to their default places`.
-- `grep -c NullReferenceException Player.log` stays 0 across all of it.
-
-Not checked: grabbing menus with a controller trigger (Monado's simulated controllers
-cannot press buttons).
+Not checked on Monado: the handles' clicks and grabs (its simulated controllers cannot press
+buttons).
 
 ### The fanned bars and raised parts on Monado
 
@@ -278,11 +275,11 @@ What to look at after changing any of these; none of it can be seen without a he
   OptionsMenu(...)` / `Mod_List(...)` in `Player.log`), not slices of it in other menus.
 - Title screen, pointing at a planet or island with the controller: the hover label shows and
   the trigger loads it. Before the fix the pick stopped on `HUD Cam`'s click-catcher.
-- Arrange mode (`Alt+A` or the left stick held down): carry a menu with the right trigger and let go
+- Carry a menu by its bar with the right trigger and let go
   next to the left controller. `vr.log` says `<name> docked to the left controller`; it
   hovers above that controller and follows it. Carry it off and let go: full size, in space.
   `panes.txt` keeps 2 or 3 (or 4, 5 stacked one up) in the second field across a restart.
-- Handles: point at a menu outside arrange mode; a bar shows under it and a corner at its
+- Handles: point at a menu; a bar shows under it and a corner at its
   bottom right. Trigger on the bar carries it (let go by the other controller to dock it on top
   of what is docked there); trigger on the corner resizes it. Both bars start on the left
   controller, tools above blocks.

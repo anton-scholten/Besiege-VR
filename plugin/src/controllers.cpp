@@ -19,8 +19,8 @@ constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hystere
 // how long it is held: Besiege drops a middle-click focus held over 0.3 s (MouseOrbit's
 // maxFocusTime), and a deliberate press of a stick is often longer.
 constexpr int kTapFrames = 6;
-// The left stick held this long toggles arrange mode instead of resetting the camera.
-constexpr double kLongPressSeconds = 0.6;
+constexpr uint32_t kTestRightStick = 1024;  // BESIEGEVR_TEST_KEYS: the right stick pressed
+constexpr float kRecenterSeconds = 2.0f;  // the right stick held this long resets the camera (F1)
 constexpr int kNudgeFrames = 12;  // display frames the world pointer is held a pixel off: a few game frames
 constexpr float kRayLength = 30.0f;                   // metres of ray when it meets no menu: into the world, to aim
 constexpr float kStickAt = 0.6f;
@@ -39,36 +39,39 @@ static XrQuaternionf carryFacing(V3 point, const XrPosef& aim) {
     return fromBasis(x, cross(back, x), back);
 }
 
-// A key or chord held while `down` is true, released once when it goes false.
+// A Besiege key (kKey* in common.h) held while `down` is true, let go once when it goes false.
+// Not sent through the X server: keys there went to whichever window had the keyboard focus,
+// which was often not the game's (A and B did nothing). The bit goes to the mod, which presses
+// the key inside the game.
 struct HeldKeys {
-    std::vector<std::string> keys;
+    uint32_t bit = 0;
+    uint32_t* keys = nullptr;
     bool down = false;
-    void set(Input* input, bool now) {
+    void set(Input*, bool now) {
         if (now == down) return;
         down = now;
-        if (!input) return;
-        if (now)
-            for (const std::string& k : keys) input->key(k, true);
-        else
-            for (size_t i = keys.size(); i-- > 0;) input->key(keys[i], false);
+        if (!keys || !bit) return;
+        if (now) *keys |= bit;
+        else *keys &= ~bit;
     }
 };
 
-// Keys or a mouse button pressed for kTapFrames display frames, then let go.
+// A Besiege key or a mouse button pressed for kTapFrames display frames, then let go.
 struct Tap {
-    std::vector<std::string> keys;
-    int button = 0;  // a mouse button instead of keys
+    uint32_t bit = 0;
+    uint32_t* keys = nullptr;
+    int button = 0;  // a mouse button instead of a key
     int left = 0;    // display frames until released; 0: up
     void start(Input* input) {
-        if (left > 0 || !input) return;
+        if (left > 0) return;
         left = kTapFrames;
-        if (button) input->button(button, true);
-        for (const std::string& k : keys) input->key(k, true);
+        if (button && input) input->button(button, true);
+        if (keys && bit) *keys |= bit;
     }
     void step(Input* input) {
-        if (left <= 0 || --left > 0 || !input) return;
-        if (button) input->button(button, false);
-        for (size_t i = keys.size(); i-- > 0;) input->key(keys[i], false);
+        if (left <= 0 || --left > 0) return;
+        if (button && input) input->button(button, false);
+        if (keys && bit) *keys &= ~bit;
     }
     void release(Input* input) {
         if (left <= 0) return;
@@ -86,7 +89,7 @@ struct Hit {
     V3 point{0, 0, 0};
 };
 
-// A menu held by the trigger in arrange mode.
+// A menu's handle held by the trigger: "@move:Name" or "@size:Name".
 struct Grab {
     std::string name;
     float t = 0;
@@ -94,7 +97,7 @@ struct Grab {
     float startDist = 0;  // a resize corner: its distance from the menu's centre when grabbed
 };
 
-// A menu's move bar or resize corner, shown under it while it is pointed at: "@move:Name".
+// A menu's move bar, pin button or resize corner, under it: "@move:Name", "@pin:Name", "@size:Name".
 bool isHandle(const PaneTarget& p) { return p.handle && !p.name.empty() && p.name[0] == '@'; }
 std::string handleMenu(const std::string& name) {
     size_t colon = name.find(':');
@@ -111,7 +114,7 @@ struct Controllers::Impl {
 
     XrActionSet set = XR_NULL_HANDLE;
     XrAction aim = XR_NULL_HANDLE, gripPose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
-             primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, arrangeToggle = XR_NULL_HANDLE;
+             simulate = XR_NULL_HANDLE, close = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE;
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
@@ -121,9 +124,8 @@ struct Controllers::Impl {
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
     Tap middleTap;            // right stick click: Besiege's middle click (centre the camera there)
     Tap resetTap;             // left stick click: F1, Besiege's camera reset
-    bool leftStickWas = false, rightStickWas = false, longPressDone = false;
-    std::chrono::steady_clock::time_point leftStickSince;
-    bool primaryWas[2] = {false, false};
+    bool leftStickWas = false, rightStickWas = false;
+    bool leftHandedWas = false;
     bool handleTriggerWas[2] = {false, false};
     // The time knob (left grip off any menu): turned this far since it was taken, radians,
     // clockwise as the player sees it; the last orientation it was measured from.
@@ -131,6 +133,41 @@ struct Controllers::Impl {
     float knobTurn = 0;
     XrQuaternionf knobLast{0, 0, 0, 1};
     int pointingHand = -1;
+    int wheelHold = 0;
+    HeldKeys shiftKey;          // the left trigger: Besiege's Shift (add to a selection, fine moves)
+    // Right stick held: a middle click at once, F1 (reset the camera) after kRecenterSeconds; the
+    // mod shows a countdown dial from kRecenterShowSeconds (ControllerResult::recenterSeconds).
+    std::chrono::steady_clock::time_point rightStickSince;
+    bool recenterDone = false;
+
+    // BESIEGEVR_TEST_KEYS="bits@seconds[~hold];...": holds those key bits (kKey*) for half a second
+    // (or `hold` seconds) that many seconds after the controllers started, for a test without
+    // controller buttons. Bit 1024 is the right stick pressed instead (kTestRightStick).
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    struct TestPress {
+        uint32_t bits;
+        double at, hold;
+    };
+    std::vector<TestPress> testPresses;
+    bool testParsed = false;
+    uint32_t testKeys() {
+        if (!testParsed) {
+            testParsed = true;
+            const char* e = getenv("BESIEGEVR_TEST_KEYS");
+            for (const char* q = e; q && *q;) {
+                unsigned bits = 0;
+                double at = 0, hold = 0.5;
+                if (sscanf(q, "%u@%lf~%lf", &bits, &at, &hold) >= 2) testPresses.push_back({bits, at, hold});
+                q = strchr(q, ';');
+                if (q) q++;
+            }
+        }
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        uint32_t bits = 0;
+        for (const TestPress& p : testPresses)
+            if (t >= p.at && t < p.at + p.hold) bits |= p.bits;
+        return bits;
+    }
     int lastX = -1, lastY = -1;
     // Frames left to hold the world pointer one pixel off its pixel. uGUI's input module looks at
     // the pointer again only when the mouse moves, and Unity raises no motion for a move to where
@@ -138,10 +175,10 @@ struct Controllers::Impl {
     // title, and the module kept the old scene's "over a uGUI object", for which Besiege refuses
     // every level's hover (UIMask.InsideMask) until the ray crossed a menu and came back.
     int nudge = 0;
-    HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
-    HeldKeys arrangeKeys;       // left stick held: Alt+A, the mod's arrange toggle
-    HeldKeys deleteKeys{{"Delete"}, false};  // right grip pointing into the world: Besiege's delete
-    int wheelHold = 0;
+    uint32_t keys = 0;          // Besiege's keys held down (kKey*), sent to the mod
+    HeldKeys simulateKey;       // the simulate action (right A): Space
+    HeldKeys closeKey;          // the close action (right B): Escape
+    HeldKeys deleteKeys;        // right grip pointing into the world: Besiege's delete
     Grab grab[2];
 
     void destroy() {
@@ -207,10 +244,10 @@ struct Controllers::Impl {
         return state.currentState;
     }
 
-    bool getBool(XrAction action, int h) {
+    bool getBool(XrAction action, int h) {   // h -1: either hand
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
         gi.action = action;
-        gi.subactionPath = hand[h];
+        gi.subactionPath = h < 0 ? XR_NULL_PATH : hand[h];
         XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
         if (XR_FAILED(xrGetActionStateBoolean(session, &gi, &state)) || !state.isActive) return false;
         return state.currentState;
@@ -235,19 +272,19 @@ struct Controllers::Impl {
         for (int h = 0; h < 2; h++) {
             setButton(triggerDown[h], 1, false);
             setButton(squeezeDown[h], 3, false);
-            for (HeldKeys& k : buttonKeys[h]) k.set(input, false);
             grab[h] = Grab{};
         }
-        arrangeKeys.set(input, false);
+        simulateKey.set(input, false);
+        closeKey.set(input, false);
+        shiftKey.set(input, false);
+        recenterDone = true;
         deleteKeys.set(input, false);
         middleTap.release(input);
         resetTap.release(input);
-        leftStickWas = rightStickWas = longPressDone = false;
+        leftStickWas = rightStickWas = false;
         pointingHand = -1;
         nudge = kNudgeFrames;
     }
-
-    bool barHeld(int h) const { return !grab[h].name.empty() && grab[h].name[0] == '#'; }
 
     bool locateAim(int h, XrTime time, XrSpace space, XrPosef& pose) { return locate(aimSpace[h], h, time, space, pose); }
 
@@ -357,12 +394,15 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.trigger = m.makeAction("click", "Left click / grab menu", XR_ACTION_TYPE_FLOAT_INPUT);
     m.squeeze = m.makeAction("right_click", "Right click", XR_ACTION_TYPE_FLOAT_INPUT);
     m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
-    m.primary = m.makeAction("primary", "Primary button / pin menu", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    m.secondary = m.makeAction("secondary", "Secondary button", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    // Stick clicks. Left: Besiege's camera reset, held: arrange menus; right: a middle click
-    // (centre the camera on what it points at). The action keeps its old name, "arrange", so
-    // bindings players saved in SteamVR still find it.
-    m.arrangeToggle = m.makeAction("arrange", "Stick click (left: reset camera, hold: arrange menus; right: centre camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    // Simulate and close are actions of their own, so SteamVR's binding screen can put them
+    // anywhere. Simulate is bound to both hands' bottom face button (A, X) and read from the
+    // pointing hand's only (left-handed mode swaps the hands); close from either hand.
+    m.simulate = m.makeAction("simulate", "Start / stop the simulation (Space)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.close = m.makeAction("close", "Close / back (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    // Stick clicks. Walking hand: Besiege's camera reset; pointing hand: a middle click (centre the
+    // camera on what it points at), held 2 s the camera reset. The action keeps its old name,
+    // "arrange", so bindings players saved in SteamVR still find it.
+    m.stickClick = m.makeAction("arrange", "Stick click (walking hand: reset camera; pointing hand: centre camera, hold: reset camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
@@ -370,55 +410,70 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/select/click", "input/select/click"},
-               {m.secondary, "input/menu/click", "input/menu/click"}});
+               {m.close, "input/menu/click", "input/menu/click"}});
     m.suggest("/interaction_profiles/valve/index_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
-               {m.primary, "input/a/click", "input/a/click"},
-               {m.secondary, "input/b/click", "input/b/click"},
-               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
+               {m.simulate, "input/a/click", "input/a/click"},
+               {m.close, "input/b/click", "input/b/click"},   // Index has no menu button
+               {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     // Controllers with X/Y on the left and A/B on the right, a thumbstick, trigger and grip: the
     // same layout, under each maker's profile. `squeeze` is value or click, as the grip reports.
     // A profile behind an extension the instance lacks is left out. SteamVR remaps whatever the
     // player holds onto one of these, and its binding screen can change any of it.
     auto has = [&](const char* ext) { return ext == nullptr || std::find(enabled.begin(), enabled.end(), ext) != enabled.end(); };
-    auto abxy = [&](const char* profile, const char* ext, const char* squeeze) {
+    // Close is the menu button (both hands on the HP Reverb G2's, the left elsewhere: the right one's
+    // place is the runtime's system button); B is free.
+    auto abxy = [&](const char* profile, const char* ext, const char* squeeze, bool rightMenu) {
         if (!has(ext)) return;
         m.suggest(profile, {{m.aim, aimPose, aimPose},
                             {m.gripPose, gripPose, gripPose},
                             {m.trigger, "input/trigger/value", "input/trigger/value"},
                             {m.squeeze, squeeze, squeeze},
                             {m.stick, "input/thumbstick", "input/thumbstick"},
-                            {m.primary, "input/x/click", "input/a/click"},
-                            {m.secondary, "input/y/click", "input/b/click"},
-                            {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
+                            {m.simulate, "input/x/click", "input/a/click"},
+                            {m.close, "input/menu/click", rightMenu ? "input/menu/click" : nullptr},
+                            {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     };
-    abxy("/interaction_profiles/oculus/touch_controller", nullptr, "input/squeeze/value");
-    abxy("/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", "input/squeeze/value");
-    abxy("/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", "input/squeeze/click");
-    abxy("/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", "input/squeeze/value");
-    abxy("/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction", "input/squeeze/value");
-    abxy("/interaction_profiles/facebook/touch_controller_pro", "XR_FB_touch_controller_pro", "input/squeeze/value");
-    abxy("/interaction_profiles/meta/touch_controller_plus", "XR_META_touch_controller_plus", "input/squeeze/value");
+    abxy("/interaction_profiles/oculus/touch_controller", nullptr, "input/squeeze/value", false);
+    abxy("/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", "input/squeeze/value", true);
+    abxy("/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", "input/squeeze/click", false);
+    abxy("/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", "input/squeeze/value", false);
+    abxy("/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction", "input/squeeze/value", false);
+    abxy("/interaction_profiles/facebook/touch_controller_pro", "XR_FB_touch_controller_pro", "input/squeeze/value", false);
+    abxy("/interaction_profiles/meta/touch_controller_plus", "XR_META_touch_controller_plus", "input/squeeze/value", false);
+    // Steam Frame: the left hand has a d-pad where the others have X and Y, and a view button; the
+    // right hand has A, B, X, Y and the menu button. Close is menu and view; simulate is A, and
+    // the d-pad's bottom on the left (A's place).
+    if (has("XR_VALVE_frame_controller_interaction"))
+        m.suggest("/interaction_profiles/valve/frame_controller_valve",
+                  {{m.aim, aimPose, aimPose},
+                   {m.gripPose, gripPose, gripPose},
+                   {m.trigger, "input/trigger/value", "input/trigger/value"},
+                   {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
+                   {m.stick, "input/thumbstick", "input/thumbstick"},
+                   {m.simulate, "input/dpad_down/click", "input/a/click"},
+                   {m.close, "input/view/click", "input/menu/click"},
+                   {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/trackpad", "input/trackpad"},
-               {m.secondary, "input/menu/click", "input/menu/click"},
-               {m.arrangeToggle, "input/trackpad/click", "input/trackpad/click"}});
+               {m.close, "input/menu/click", "input/menu/click"},
+               {m.stickClick, "input/trackpad/click", "input/trackpad/click"}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
                {m.gripPose, gripPose, gripPose},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
-               {m.secondary, "input/menu/click", "input/menu/click"},
-               {m.arrangeToggle, "input/thumbstick/click", "input/thumbstick/click"}});
+               {m.close, "input/menu/click", "input/menu/click"},
+               {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
 
     for (int h = 0; h < 2; h++) {
         XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
@@ -438,16 +493,17 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
         return false;
     }
 
-    // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, right B = close,
-    // left X = recentre, left Y = follow/table, left stick click = reset the camera (F1), held =
-    // arrange menus, right stick sideways = orbit the camera, right stick click = middle click.
-    m.buttonKeys[kRight][0].keys = {"space"};
-    m.buttonKeys[kRight][1].keys = {"Escape"};
-    m.buttonKeys[kLeft][0].keys = {"Alt_L", "r"};
-    m.buttonKeys[kLeft][1].keys = {"Alt_L", "m"};
-    m.arrangeKeys.keys = {"Alt_L", "a"};
-    m.resetTap.keys = {"F1"};
+    // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, menu = close,
+    // left stick click = reset the camera (F1), right stick sideways = orbit the camera, right stick
+    // click = middle click, held = reset the camera. Left-handed mode swaps the hands' roles.
+    // Keys go to the mod as bits (ControllerResult::keys), not to the X server.
+    m.shiftKey.bit = kKeyShift;
+    m.simulateKey.bit = kKeySimulate;
+    m.closeKey.bit = kKeyEscape;
+    m.deleteKeys.bit = kKeyDelete;
+    m.resetTap.bit = kKeyResetCamera;
     m.middleTap.button = 2;
+    m.shiftKey.keys = m.simulateKey.keys = m.closeKey.keys = m.deleteKeys.keys = m.resetTap.keys = &m.keys;
 
     m.ready = true;
     return true;
@@ -462,9 +518,16 @@ bool Controllers::grip(int hand, XrTime time, XrSpace space, XrPosef& pose) {
 }
 
 void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
-                         uintptr_t window, bool focused, bool arrange, int pointerX, int pointerY,
+                         uintptr_t window, bool focused, bool leftHanded, int pointerX, int pointerY,
                          ControllerResult& out) {
     Impl& m = *impl_;
+    // The pointing hand (mouse, delete, simulate, orbit) and the other one (Shift, time knob,
+    // walk). Left-handed mode swaps them; stick directions stay as they are.
+    const int kRight = leftHanded ? 0 : 1, kLeft = 1 - kRight;
+    if (leftHanded != m.leftHandedWas) {
+        m.leftHandedWas = leftHanded;
+        m.releaseAll();
+    }
     if (!m.ready) return;
     m.head = head;
     m.haveHead = true;
@@ -476,7 +539,10 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
     sync.countActiveActionSets = 1;
     sync.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions(m.session, &sync))) return;
+    if (XR_FAILED(xrSyncActions(m.session, &sync))) {
+        out.keys = m.keys;
+        return;
+    }
 
     XrPosef aimPose[2] = {{{0, 0, 0, 1}, {0, 0, 0}}, {{0, 0, 0, 1}, {0, 0, 0}}};
     bool located[2];
@@ -496,11 +562,11 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     {
         float g = located[kLeft] ? m.getFloat(m.squeeze, kLeft) : 0.0f;
         bool pressed = g > kPressAt;
-        if (!m.knob && !arrange && pressed && !m.knobGripWas && hit[kLeft].pane < 0 && m.grab[kLeft].name.empty()) {
+        if (!m.knob && pressed && !m.knobGripWas && m.grab[kLeft].name.empty()) {
             m.knob = true;
             m.knobTurn = 0;
             m.knobLast = aimPose[kLeft].orientation;
-        } else if (m.knob && (g < kReleaseAt || !located[kLeft] || arrange)) {
+        } else if (m.knob && (g < kReleaseAt || !located[kLeft])) {
             m.knob = false;
         }
         m.knobGripWas = pressed;
@@ -520,16 +586,19 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         }
     }
 
-    // Outside arrange mode, a menu's handles: the bar under it carries it (let go next to the
-    // other controller and it docks there), the corner resizes it. A hand holding one, or
+    // A menu's handles: the bar under it carries it (let go next to the other controller and it
+    // docks there), the corner resizes it, the dot between them pins it to the view or to space. A hand holding one, or
     // pointing at one, does not drive the mouse.
-    if (!arrange) {
+    {
         for (int h = 0; h < 2; h++) {
             Grab& g = m.grab[h];
             float trig = located[h] ? m.getFloat(m.trigger, h) : 0.0f;
             bool onHandle = hit[h].pane >= 0 && isHandle(panes[size_t(hit[h].pane)]);
             bool pressed = trig > kPressAt;
-            if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle) {
+            if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle &&
+                panes[size_t(hit[h].pane)].name.compare(0, 5, "@pin:") == 0) {
+                out.toggles.push_back(handleMenu(panes[size_t(hit[h].pane)].name));   // a click, not a grab
+            } else if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle) {
                 const PaneTarget& handle = panes[size_t(hit[h].pane)];
                 std::string menu = handleMenu(handle.name);
                 for (const PaneTarget& p : panes) {
@@ -583,73 +652,14 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             if (hit[h].pane >= 0 && isHandle(panes[size_t(hit[h].pane)])) hit[h].pane = -1;
     }
 
-    if (arrange) {
-        // Grab with the trigger, carry at the grabbed distance, facing the head;
-        // the primary button flips the pin of the menu pointed at.
-        for (int h = 0; h < 2; h++) {
-            m.setButton(m.triggerDown[h], 1, false);
-            m.setButton(m.squeezeDown[h], 3, false);
-            for (HeldKeys& k : m.buttonKeys[h]) k.set(m.input, false);
-            if (!located[h]) continue;
-
-            float t = m.getFloat(m.trigger, h);
-            Grab& g = m.grab[h];
-            bool grabbable = hit[h].pane >= 0 && (panes[size_t(hit[h].pane)].slots.empty() || panes[size_t(hit[h].pane)].handle);
-            if (g.name.empty() && t > kPressAt && grabbable) {
-                g.name = panes[size_t(hit[h].pane)].name;
-                g.t = hit[h].t;
-                g.lx = hit[h].lx;
-                g.ly = hit[h].ly;
-            } else if (!g.name.empty() && t < kReleaseAt) {
-                // Let go: next to the other controller it docks there, anywhere else it stays.
-                V3 origin = of(aimPose[h].position);
-                V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
-                V3 point = add(origin, mul(dir, g.t));
-                XrQuaternionf face = carryFacing(point, aimPose[h]);
-                V3 centre = sub(point, rotate(face, {g.lx, g.ly, 0}));
-                int other = 1 - h, dock = -1;
-                XrPosef otherGrip;
-                if (grip(other, time, space, otherGrip) && length(sub(centre, of(otherGrip.position))) < kDockRadius)
-                    dock = other;
-                out.drops.push_back({g.name, dock});
-                g = Grab{};
-            }
-            if (!g.name.empty()) {
-                V3 origin = of(aimPose[h].position);
-                V3 dir = rotate(aimPose[h].orientation, {0, 0, -1});
-                V3 point = add(origin, mul(dir, g.t));
-                XrPosef pose;
-                pose.orientation = carryFacing(point, aimPose[h]);
-                pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
-                out.moves.push_back({g.name, pose});
-                XrPosef otherGrip;
-                if (grip(1 - h, time, space, otherGrip) && length(sub(of(pose.position), of(otherGrip.position))) < kDockRadius)
-                    out.nearDocks.push_back({g.name, 1 - h});
-                if (m.barHeld(h)) {  // a group's grab bar: the thumbstick sizes the group
-                    XrVector2f st = m.getStick(h);
-                    out.adjusts.push_back({g.name, std::fabs(st.x) > kStickDead ? st.x : 0, std::fabs(st.y) > kStickDead ? st.y : 0});
-                }
-            }
-
-            bool pressed = m.getBool(m.primary, h);
-            if (pressed && !m.primaryWas[h] && hit[h].pane >= 0) out.toggles.push_back(panes[size_t(hit[h].pane)].name);
-            m.primaryWas[h] = pressed;
-        }
-    } else {
-        for (int h = 0; h < 2; h++) {
-            if (m.grab[h].name.empty() || m.grab[h].name[0] != '@') m.grab[h] = Grab{};
-            m.primaryWas[h] = false;
-        }
-    }
-
-    // The hand that drives the mouse: the right one on a menu, else the left one on a
-    // menu, else -- outside arrange mode -- the right (or left) hand pointing into the
-    // world, through the pixel the mod aims its picking cameras through.
-    int onMenu = hit[kRight].pane >= 0 ? kRight : hit[kLeft].pane >= 0 ? kLeft : -1;
+    // Only the right hand drives the mouse, on a menu or into the world, through the pixel the mod
+    // aims its picking cameras through. The left trigger is Shift and the left grip the time knob,
+    // so the left ray only points (and carries menus by their handles); on the left hand's docked
+    // bars it had taken the mouse from a right ray in the world.
+    int onMenu = hit[kRight].pane >= 0 ? kRight : -1;
     int world = -1;
     bool holding[2] = {!m.grab[0].name.empty() && m.grab[0].name[0] == '@', !m.grab[1].name.empty() && m.grab[1].name[0] == '@'};
-    if (onMenu < 0 && !arrange && pointerX >= 0)
-        world = located[kRight] && !holding[kRight] ? kRight : located[kLeft] && !holding[kLeft] ? kLeft : -1;
+    if (onMenu < 0 && pointerX >= 0 && located[kRight] && !holding[kRight]) world = kRight;
     int driving = onMenu >= 0 ? onMenu : world;
     if (driving != m.pointingHand) {
         for (int h = 0; h < 2; h++) {  // buttons held by a hand that stopped driving must not stay held
@@ -687,14 +697,12 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             m.lastX = x;
             m.lastY = y;
         }
-        if (!arrange) {
+        {
             float t = m.getFloat(m.trigger, driving);
             if (t > kPressAt) m.setButton(m.triggerDown[driving], 1, true);
             else if (t < kReleaseAt) m.setButton(m.triggerDown[driving], 1, false);
             float g = m.getFloat(m.squeeze, driving);
-            if (driving == kLeft && m.knob) {
-                m.setButton(m.squeezeDown[driving], 3, false);   // the grip turns the time knob
-            } else if (driving == kRight && world == kRight) {
+            if (world == kRight) {
                 // The right grip on the world deletes what the ray is on (Besiege's Delete key on
                 // hover; held, it goes on deleting, as the key does). Elsewhere it is a right click.
                 m.setButton(m.squeezeDown[driving], 3, false);
@@ -707,12 +715,17 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         }
     }
     m.deleteKeys.set(m.input, deleting);
+    // The left trigger holds Shift (not while it carries a menu by its bar).
+    {
+        float t = m.getFloat(m.trigger, kLeft);
+        bool shift = !holding[kLeft] && (m.shiftKey.down ? t > kReleaseAt : t > kPressAt);
+        m.shiftKey.set(m.input, shift);
+    }
 
     XrVector2f left = m.getStick(kLeft);
-    bool holdingBar = m.barHeld(kLeft);  // the stick then sizes a group, it does not walk
     // The mod walks the player where the head faces (Besiege's own WASD goes where the game
     // camera looks, pitch and all).
-    if (!holdingBar && std::sqrt(left.x * left.x + left.y * left.y) > kStickDead) {
+    if (std::sqrt(left.x * left.x + left.y * left.y) > kStickDead) {
         out.walk = true;
         out.walkX = left.x;
         out.walkY = left.y;
@@ -721,51 +734,47 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     // The right stick orbits the camera (the mod turns Besiege's MouseOrbit: sideways round,
     // up and down over what it orbits); its click is a middle click where the ray points, which
     // in Besiege centres the camera on the block or object under it. Both axes go to the mod as
-    // they are: on the title they turn the planet and its worlds. Up and down is the mouse wheel
-    // only with a ray on a menu, to scroll its list; in the world the wheel zoomed the camera.
+    // they are: on the title they turn the planet and its worlds. With a ray on a menu, up and down
+    // also sends the mouse wheel there, to scroll its list; the mod holds Besiege's camera zoom
+    // off meanwhile (VrRig.HoldZoom), or the camera zoomed as well and moved unlike off the menu.
     XrVector2f right = m.getStick(kRight);
-    if (!m.barHeld(kRight) && (std::fabs(right.x) > kStickDead || std::fabs(right.y) > kStickDead)) {
+    if ((std::fabs(right.x) > kStickDead || std::fabs(right.y) > kStickDead)) {
         out.orbit = true;
         out.orbitX = right.x;
         out.orbitY = right.y;
     }
-    const bool rightStick = m.getBool(m.arrangeToggle, kRight);
-    if (!arrange && rightStick && !m.rightStickWas) m.middleTap.start(m.input);
+    const bool rightStick = m.getBool(m.stickClick, kRight) || (m.testKeys() & kTestRightStick) != 0;
+    if (rightStick && !m.rightStickWas) {
+        m.middleTap.start(m.input);
+        m.rightStickSince = std::chrono::steady_clock::now();
+        m.recenterDone = false;
+    }
+    if (rightStick && !m.recenterDone) {
+        float held = float(std::chrono::duration<double>(std::chrono::steady_clock::now() - m.rightStickSince).count());
+        if (held >= kRecenterSeconds) {
+            m.recenterDone = true;
+            m.resetTap.start(m.input);
+        } else {
+            out.recenterSeconds = held;
+        }
+    }
     m.rightStickWas = rightStick;
     m.middleTap.step(m.input);
-    if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight) && onMenu >= 0) {
+    if (std::fabs(right.y) > kStickAt && onMenu >= 0) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;
     } else {
         m.wheelHold = 0;
     }
 
-    if (!arrange) {
-        for (int h = 0; h < 2; h++) {
-            m.buttonKeys[h][0].set(m.input, m.getBool(m.primary, h));
-            m.buttonKeys[h][1].set(m.input, m.getBool(m.secondary, h));
-        }
-    }
-    // Left stick: a tap resets Besiege's camera when let go; held kLongPressSeconds it toggles
-    // arrange mode at once (Alt+A, held until the stick is let go), so it can be left again.
-    const bool leftStick = m.getBool(m.arrangeToggle, kLeft);
-    const auto now = std::chrono::steady_clock::now();
-    if (leftStick && !m.leftStickWas) {
-        m.leftStickSince = now;
-        m.longPressDone = arrange;  // in arrange mode any press leaves it, as it always did
-        if (arrange) m.arrangeKeys.set(m.input, true);
-    }
-    if (leftStick && !m.longPressDone && std::chrono::duration<double>(now - m.leftStickSince).count() >= kLongPressSeconds) {
-        m.longPressDone = true;
-        m.arrangeKeys.set(m.input, true);
-    }
-    if (!leftStick && m.leftStickWas) {
-        if (m.longPressDone) m.arrangeKeys.set(m.input, false);
-        else m.resetTap.start(m.input);
-        m.longPressDone = false;
-    }
+    m.simulateKey.set(m.input, m.getBool(m.simulate, kRight));
+    m.closeKey.set(m.input, m.getBool(m.close, -1));
+    // Left stick: a click resets Besiege's camera.
+    const bool leftStick = m.getBool(m.stickClick, kLeft);
+    if (leftStick && !m.leftStickWas) m.resetTap.start(m.input);
     m.leftStickWas = leftStick;
     m.resetTap.step(m.input);
+    out.keys = m.keys | (m.testKeys() & ~kTestRightStick);
 }
 
 }  // namespace bvr

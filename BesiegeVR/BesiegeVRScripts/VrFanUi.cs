@@ -2477,6 +2477,8 @@ namespace BesiegeVR
         // --- block tooltips, placed at draw time ------------------------------------------------
 
         readonly List<Transform> blockTips = new List<Transform>();
+        /// <summary>The block bar's cards (`_PERSISTENT/BLOCKS/Tooltips (runtime)`), shown ones.</summary>
+        public List<Transform> BlockTips { get { return blockTips; } }
         readonly List<Vector3> tipWasPos = new List<Vector3>();
         readonly List<Quaternion> tipWasRot = new List<Quaternion>();
         readonly List<Transform> placedTips = new List<Transform>();

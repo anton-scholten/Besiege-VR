@@ -15,17 +15,14 @@ namespace BesiegeVR
         const string FileName = "keys.txt";
 
         // LeftAlt: unused by Besiege's own default bindings, so no key fires twice.
+        // Retired, never to be given to another key (old keys.txt files still carry them, and are
+        // read without complaint): vr-mode, vr-turn-left, vr-turn-right (table mode); vr-arrange,
+        // vr-pin, vr-reset-panes (arrange mode; menus are reset from the VR MOD options tab).
         static readonly string[] Defaults = {
             "vr-toggle", "LeftAlt+V",
             "vr-recenter", "LeftAlt+R",
-            "vr-mode", "LeftAlt+M",
             "vr-scale-up", "LeftAlt+Equals",
             "vr-scale-down", "LeftAlt+Minus",
-            "vr-turn-left", "LeftAlt+Q",
-            "vr-turn-right", "LeftAlt+E",
-            "vr-arrange", "LeftAlt+A",
-            "vr-pin", "LeftAlt+P",
-            "vr-reset-panes", "LeftAlt+O",
         };
 
         class Binding

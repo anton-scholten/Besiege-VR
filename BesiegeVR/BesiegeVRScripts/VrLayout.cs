@@ -57,6 +57,12 @@ namespace BesiegeVR
 
         public void PlacePointer(List<VrPane> panes)
         {
+            // Kept while no menu covers it, rather than chosen afresh every frame: in the key mapper
+            // it flipped between two cells every few frames (a `3D` HUD part measured through the
+            // pointer's own camera covered it: VrPanes.CameraFor), and each flip left the mouse for
+            // a frame outside the picking camera's new viewport. The block under the ray lost its
+            // hover, and a held trigger on it looked like selecting and letting go over and over.
+            if (Pointer.width > 0f && Pointer.xMax <= Width && Pointer.yMax <= Height && !Covered(Pointer, panes)) return;
             Vector2 centre = new Vector2(Width * 0.5f, Height * 0.5f);
             Rect best = new Rect(centre.x - PointerSize * 0.5f, centre.y - PointerSize * 0.5f, PointerSize, PointerSize);
             float bestDistance = float.MaxValue;
