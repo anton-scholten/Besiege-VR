@@ -664,6 +664,14 @@ namespace BesiegeVR
                         picker.Open();
                         continue;
                     }
+                    UnityEngine.UI.Toggle toggle = g != null ? g.GetComponent<UnityEngine.UI.Toggle>() : null;
+                    if (toggle != null)
+                    {
+                        VrLog.Info("test: switching on " + name);
+                        uiClicked.Add(name);
+                        toggle.isOn = true;
+                        continue;
+                    }
                     UnityEngine.UI.Button b = g != null ? g.GetComponent<UnityEngine.UI.Button>() : null;
                     SimpleUIButton ui = g != null ? g.GetComponent<SimpleUIButton>() : null;
                     if (ui != null)
@@ -1103,7 +1111,8 @@ namespace BesiegeVR
 
         void ReturnOnFocus()
         {
-            if (Input.GetMouseButtonUp(2)) walkReturnUntil = Time.unscaledTime + 0.6f;
+            // A middle click (the right stick's press) or F1, Besiege's camera reset (the left stick's).
+            if (Input.GetMouseButtonUp(2) || Input.GetKeyDown(KeyCode.F1)) walkReturnUntil = Time.unscaledTime + 0.6f;
             if (Time.unscaledTime >= walkReturnUntil) return;
             walked = Vector3.Lerp(walked, Vector3.zero, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             if (walked.sqrMagnitude < 1e-6f)

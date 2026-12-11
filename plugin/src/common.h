@@ -68,6 +68,7 @@ inline bool fixedWindow(const std::string& name) {
            name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Title_BesiegeVRWindow" || name == "RETURN_TO_MENU" ||
            name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice" ||
            name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS" ||
+           name == "Title_TB_Announce_Window" ||   // the title's one-time store announcement
            name == "WinScreen";   // the win screen's panel: appears in front, then stays
 }
 

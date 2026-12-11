@@ -86,7 +86,11 @@ through their private `_InvokeOnClick`, Besiege's mesh ones (anything with a col
 ClickBehaviour) by sending the mouse messages and `OnClicked`
 (`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list, `Mover/MAIN/SANDBOXES` the
 sandboxes, `HUD/TopBar/Align (Top Right)/SettingsContainer/SettingsButton` the settings
-fold-out in a level). `+parent/child` switches on an
+fold-out in a level). A uGUI `Toggle` is switched on. The level editor, hosted over LAN with
+nothing on Steam: `BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer`, then
+`Canvas/MultiverseMenu/MultiverseUI/TabButtons/Host`, `…/TabContent/ContentMargin/Options/LANToggle`
+and `…/TabContent/ContentMargin/Host/Footer/HostButton` (full paths); `BESIEGEVR_TEST_WIN` presses
+Play there. `+parent/child` switches on an
 inactive child instead (it stays wherever it was put: the settings fold-out came up off screen
 that way; click its button instead).
 `BESIEGEVR_DUMP_TREE` also takes `type:Name`, every object carrying a component of that type.
@@ -274,7 +278,7 @@ What to look at after changing any of these; none of it can be seen without a he
   OptionsMenu(...)` / `Mod_List(...)` in `Player.log`), not slices of it in other menus.
 - Title screen, pointing at a planet or island with the controller: the hover label shows and
   the trigger loads it. Before the fix the pick stopped on `HUD Cam`'s click-catcher.
-- Arrange mode (`Alt+A` or left stick click): carry a menu with the right trigger and let go
+- Arrange mode (`Alt+A` or the left stick held down): carry a menu with the right trigger and let go
   next to the left controller. `vr.log` says `<name> docked to the left controller`; it
   hovers above that controller and follows it. Carry it off and let go: full size, in space.
   `panes.txt` keeps 2 or 3 (or 4, 5 stacked one up) in the second field across a restart.

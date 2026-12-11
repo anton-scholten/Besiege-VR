@@ -330,6 +330,16 @@ where arrange mode puts them. Alpha is the brightest channel
 times three, colour kept (layers are premultiplied), so text edges fade out rather than keep
 a dark fringe.
 
+**The store banner and its announcement are menus of their own** (since Besiege v1.91). Both are
+children of the logo (`TITLE BIT/DLC WISHLIST`, an `OpenSteamStore`; `TITLE BIT/TB Announce Window`, an
+`AnnouncementWindow` shown once), and measured into it the logo's picture took in the bottom left
+banner, 1600 pixels wide. `VrPanes.AddLogoParts` reports them apart and leaves them out of the
+logo's measure; drawn apart, each nested pane hides the other's renderers as the win screen's flags
+do. The banner (`Title_DLC_WISHLIST`, soft-keyed like the logo) stands left of "Join our community"
+at its height, `kBannerGap` from its end, placed every frame (`placeTitleBanner`); the announcement
+(`Title_TB_Announce_Window`) is a modal fixed window. Test it with
+`BESIEGEVR_CLICK_UI='+HUD Cam/TITLE BIT/TB Announce Window'`.
+
 **The title's own texts get a camera of their own** (`VrTitleFx`). "Join our community" is a
 DynamicText, which pixel-snaps its position through `Camera.main` whenever that camera moves; the
 world pointer holds the title camera in perspective down the controller ray, and the line snapped
@@ -471,7 +481,11 @@ found by type name strings (the loader blacklists `Type.Name`), rescanned twice 
 plugin composes a group into one texture and shows it as one layer, a fan of upright buttons
 on half-circles with a see-through background (cylinder layers looked like a bracelet and
 were removed), because runtimes cap layers per frame
-(`maxLayerCount`, logged; lowest-ranked layers are dropped past it). Group places live in
+(`maxLayerCount`, logged; lowest-ranked layers are dropped past it). SteamVR also caps the
+swapchains alive at once (`XR_ERROR_LIMIT_REACHED`); every raised part is a menu with its own, and
+unseen menus kept theirs for `kForgetFrames`, so a block's model and card came only seconds after the
+hover. At the limit the swapchain of the menu unseen the longest is freed and creation tried again
+(`freeUnseenSwapchain`); `BESIEGEVR_TEST_SWAPCHAINS=<n>` imitates the limit on Monado. Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
 **The toolbars are fanned in the game** (`VrFanUi`, on by default, `vr fan off`). Besiege's own
@@ -504,7 +518,10 @@ dragged), so that is set true first. Read back `TimeSlider.percentagey × 2`, no
 `delegateTimeScale`, which stays 1 while building. The time-scale arc takes the mouse (a MeshCollider
 over it keeps the click from the world), but not with the mouse on a window (`VrTimeArcs.Mute`): it
 lies under the win screen in the game window and took the clicks on parts of "Main menu" and "Next
-zone". The progress arc fills in Besiege's red; the left grip, pressed with the left ray on no menu, is a
+zone". Nor with the mouse on a popup raised from the bars (`VrFanUi.MouseOnPopup`: a fold-out, a tool's
+options, symmetry): the arc's drag starts from the band's own geometry, not its collider, so muting
+needs its own flag (`muted`), and the click on "view machine key mapping" turned the time scale; every
+bar collider outside that popup is sent away for the frame too (`SendAwayBut`). The progress arc fills in Besiege's red; the left grip, pressed with the left ray on no menu, is a
 knob (`ControllerResult::knob`, flag 64 at offset 212): wrist roll about the aim axis, 90° for
 100 % (180° from 0 to 200 %). Its dial is `VRTimeKnob`, a HUD child, which the plugin pins to the view
 (`knobDial`, `dialState`): 0.6 m straight ahead, 15° below the line of sight, submitted in VIEW
@@ -797,8 +814,14 @@ middle click undo it like the walk; Besiege's camera is untouched. Up and down w
 `MouseOrbit.y` raised the player over the machine round an orbit, and tilting the view about the
 head was tried too; neither was what players wanted. Pressing the stick is the middle mouse button,
 which in Besiege centres the camera on what the pointer is on (`MouseOrbit.GetTarget` on release:
-the orbit's centre moves to the hit point, the distance stays). The walk, the mod's own, would keep
-the player off that camera, so a middle click eases it back to nothing (`ReturnOnFocus`). On the title both axes turn the
+the orbit's centre moves to the hit point, the distance stays). It is sent as a tap of 6 display
+frames however long the stick is held (`Tap`, `kTapFrames`): Besiege drops the focus when the button
+is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Pressing the left stick taps `F1`,
+Besiege's camera reset (`ResetCameraButton`, not rebindable), on release; held 0.6 s it is the arrange
+toggle (`Alt+A`, `kLongPressSeconds`), and in arrange mode any press leaves it. One OpenXR action
+serves both sticks and keeps its old name, `arrange`, so bindings saved in SteamVR still find it.
+The walk, the mod's own, would keep the player off that camera, so a middle click or `F1` eases it
+back to nothing (`ReturnOnFocus`). On the title both axes turn the
 planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
 sideways about the camera's up, up/down about its right; the plugin sends y at offset 208; their
 own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`). In table mode the anchor keeps a
@@ -844,7 +867,10 @@ for its eye render. Players' name labels (`PlayerLabel`, multiplayer and the lev
 there too: Besiege squares each to `MouseOrbit`'s camera every LateUpdate, and from the headset they
 stood at a slant; at end of frame each is turned about the vertical only, upright, to face the head.
 Size and everything else stay Besiege's (their `ScaleRelativeToCamera`, if any, is left out of the
-rescale). Not tested in a multiplayer game yet.
+rescale). `PlayerLabelManager` makes all its labels (a pool of 50) at Awake and only switches them
+on, so the pool is taken whole, inactive ones too, from the template's parent: found by the scan of
+active labels every 4 s, the player's own label stood at a slant for seconds after Play. Tested in the
+level editor (LAN host); not in a game with other players yet.
 
 **The game's pixels are not the window's.** A resolution below the screen's, fullscreen, is
 stretched over the whole window: X events land in window pixels, Unity's mouse is in game pixels

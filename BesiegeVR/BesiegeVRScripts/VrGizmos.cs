@@ -20,6 +20,7 @@ namespace BesiegeVR
 
         readonly List<ScaleRelativeToCamera> found = new List<ScaleRelativeToCamera>();
         readonly List<PlayerLabel> labels = new List<PlayerLabel>();
+        PlayerLabelManager labelManager;
         // What Unity's mouse events saw the button go down on (SendMouseEvents.m_MouseDownHit,
         // private): the handle being dragged, without searching the scene.
         static readonly System.Reflection.FieldInfo downHit = DownHitField();
@@ -77,8 +78,17 @@ namespace BesiegeVR
                 // Not a name label's: Besiege sizes those, the mod only turns them.
                 foreach (ScaleRelativeToCamera s in Object.FindObjectsOfType<ScaleRelativeToCamera>())
                     if (s.GetComponentInParent<PlayerLabel>() == null) found.Add(s);
-                labels.Clear();
-                labels.AddRange(Object.FindObjectsOfType<PlayerLabel>());
+                // Besiege makes 50 labels with the scene (PlayerLabelManager's pool) and only
+                // switches them on and off: kept all, inactive too, each is turned the frame it
+                // shows. Found as active ones every few seconds, a player's label stood square to
+                // the game's camera for up to 4 s after the simulation started.
+                if (labelManager == null)
+                {
+                    labelManager = Object.FindObjectOfType<PlayerLabelManager>();
+                    labels.Clear();
+                    if (labelManager != null && labelManager.template != null && labelManager.template.transform.parent != null)
+                        labelManager.template.transform.parent.GetComponentsInChildren<PlayerLabel>(true, labels);
+                }
             }
             // Players' name labels (multiplayer, the level editor) face the player: Besiege turns
             // each, every LateUpdate, square to its own camera's view, which the head is not. Turned

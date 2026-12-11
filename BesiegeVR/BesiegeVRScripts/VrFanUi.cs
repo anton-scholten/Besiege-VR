@@ -215,7 +215,21 @@ namespace BesiegeVR
             // the mouse is on, hidden, then set outright, then as drawn.
             KeepDrawnTargets();
             bool onWindow = MouseOnWindow();
-            Arcs.Mute(onWindow);
+            Transform popup = MouseOnPopup();
+            Arcs.Mute(onWindow || popup != null);
+            // A popup (a tool's options, symmetry's, the info and toggles panels, the skins) lies over
+            // other buttons and the time arc in the game window, and in the headset it is shown
+            // larger, in front: with the mouse on it nothing else of the bars takes the click.
+            if (popup != null && !onWindow)
+            {
+                GameObject hud = GameObject.Find("HUD");
+                if (hud != null)
+                    foreach (string raw in VrSettings.FanMenus.Split(','))
+                    {
+                        Transform menu = hud.transform.Find(raw.Trim());
+                        if (menu != null) SendAwayBut(menu, popup);
+                    }
+            }
             if (onWindow)
             {
                 GameObject hud = GameObject.Find("HUD");
@@ -951,6 +965,34 @@ namespace BesiegeVR
                     drawnTargetList.Add(c);
                 }
             }
+        }
+
+        // Every collider under `t` away for this frame but those in `keep`, whatever was noted for
+        // them already (parts placed at draw time keep their drawn places first).
+        void SendAwayBut(Transform t, Transform keep)
+        {
+            t.GetComponentsInChildren<BoxCollider>(true, scratchColliders);
+            foreach (BoxCollider c in scratchColliders)
+            {
+                if (c == null || c.transform.IsChildOf(keep)) continue;
+                if (!colliderCentre.ContainsKey(c))
+                {
+                    colliderCentre[c] = c.center;
+                    colliderList.Add(c);
+                }
+                if (!colliderTargets.ContainsKey(c)) targetList.Add(c);
+                colliderTargets[c] = Away(c, c.transform.TransformPoint(colliderCentre[c]));
+            }
+        }
+        readonly List<BoxCollider> scratchColliders = new List<BoxCollider>();
+
+        // The open popup the mouse is on, by where it was drawn: what it raises (its root), or null.
+        Transform MouseOnPopup()
+        {
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            foreach (Raised up in RaisedParts)
+                if (up.Lift == 2 && up.Keep.Count > 0 && up.Keep[0] != null && up.Content.Contains(mouse)) return up.Keep[0];
+            return null;
         }
 
         // Where the last render that placed things drew their colliders. The interface is not

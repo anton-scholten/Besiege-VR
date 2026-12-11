@@ -473,8 +473,23 @@ struct XrHelper::Impl {
 
     // --- swapchains -----------------------------------------------------------
 
+    // BESIEGEVR_TEST_SWAPCHAINS=<n>: refuse a swapchain past n as SteamVR does past its limit
+    // (XR_ERROR_LIMIT_REACHED), for a test on a runtime without one.
+    const int testSwapchainLimit = std::getenv("BESIEGEVR_TEST_SWAPCHAINS") ? std::atoi(std::getenv("BESIEGEVR_TEST_SWAPCHAINS")) : 0;
+    int swapchainCount = 0;
+
+    XrResult createSwapchain(const XrSwapchainCreateInfo& ci, XrSwapchain* handle) {
+        if (testSwapchainLimit > 0 && swapchainCount >= testSwapchainLimit) return XR_ERROR_LIMIT_REACHED;
+        XrResult r = xrCreateSwapchain(session, &ci, handle);
+        if (XR_SUCCEEDED(r)) swapchainCount++;
+        return r;
+    }
+
     void destroySwapchain(Swapchain& s) {
-        if (s.handle != XR_NULL_HANDLE) xrDestroySwapchain(s.handle);
+        if (s.handle != XR_NULL_HANDLE) {
+            xrDestroySwapchain(s.handle);
+            swapchainCount--;
+        }
         s = Swapchain{};
     }
 
@@ -495,7 +510,15 @@ struct XrHelper::Impl {
         if (mips)
             for (int m = std::max(w, h); m > 1; m >>= 1) levels++;
         ci.mipCount = levels;
-        if (!check(xrCreateSwapchain(session, &ci, &s.handle), "xrCreateSwapchain")) return false;
+        // SteamVR takes only so many swapchains: past them it refuses (XR_ERROR_LIMIT_REACHED), and
+        // every raised part (a tip, the hovered tile, a model's halves) is a menu of its own. Unseen
+        // menus kept theirs for kForgetFrames, so a block's tip and model showed only once an old
+        // one had been forgotten, five seconds or more after the hover began. Then the swapchain of
+        // the menu unseen the longest goes, and the creation is tried again.
+        XrResult made;
+        while ((made = createSwapchain(ci, &s.handle)) == XR_ERROR_LIMIT_REACHED && freeUnseenSwapchain(&s)) {
+        }
+        if (!check(made, "xrCreateSwapchain")) return false;
         s.mips = mips;
         if (!backend.images(s.handle, s.images)) {
             fprintf(stderr, "[vr] cannot enumerate swapchain images\n");
@@ -843,7 +866,7 @@ struct XrHelper::Impl {
         return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
-               name == "LEVEL_SETTINGS";
+               name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window";
     }
 
     // A fixed window opening: on the title where the logo is but at head height, in a level
@@ -918,6 +941,10 @@ struct XrHelper::Impl {
             placeTitleBack(s);
             return;
         }
+        if (p.name == "Title_DLC_WISHLIST") {
+            placeTitleBanner(p, s);
+            return;
+        }
         const bool name = p.name == "Title_KingdomName";
         const bool back = p.name == "Title_BackArrow";
         const bool counts = p.name == "Title_OBJECTIVES";   // conquered / built / achieved, right of the name
@@ -979,6 +1006,33 @@ struct XrHelper::Impl {
         const V3 at = sub(mods, mul(r, 2 * dot(mods, r)));
         s.view = false;
         s.hand = -1;
+        s.world.position = xr(at);
+        s.world.orientation = facing(at, {0, 0, 0});
+    }
+
+    // The store banner Besiege shows in the title's bottom left corner stands left of "Join our
+    // community" (bottom right on the screen, low under the planet in the headset), at its height
+    // and distance, its right edge kBannerGap from that line's left end. Placed every frame (no
+    // handles), so it follows wherever that line is put; the pane loop turns it to the origin.
+    static constexpr float kBannerGap = 0.06f, kBannerScale = 1.6f;
+    void placeTitleBanner(const Pane& p, PaneState& s) {
+        auto join = states.find("Title_AlignBottomRight");
+        auto jl = live.find("Title_AlignBottomRight");
+        s.view = false;
+        s.hand = -1;
+        s.scale = kBannerScale;
+        const float mpp = metresPerPixel();
+        const float bw = p.rect.w * mpp * s.scale;
+        if (join == states.end() || jl == live.end() || join->second.view || join->second.hand >= 0) {
+            // No line to stand beside: low and left of straight ahead, as the line would be.
+            const V3 at = ahead(-28.0f * kPi / 180.0f, -38.0f * kPi / 180.0f, 1.2f);
+            const V3 pos = {at.x, at.y + head.position.y, at.z};
+            s.world.position = xr(pos);
+            s.world.orientation = facing(pos, {0, 0, 0});
+            return;
+        }
+        const float jw = jl->second.rect.w * mpp * sizeFactor(join->first, join->second, jl->second.rect.w);
+        const V3 at = add(of(join->second.world.position), rotate(join->second.world.orientation, {-(jw / 2 + kBannerGap + bw / 2), 0, 0}));
         s.world.position = xr(at);
         s.world.orientation = facing(at, {0, 0, 0});
     }
@@ -1672,6 +1726,40 @@ struct XrHelper::Impl {
         capsule(outR, line1 - up, outR + kHandleLine, line1, (lit & 2) != 0);              // up the side
         capsule(outR + kHandleLine - leg, line0, outR + kHandleLine, line1, (lit & 2) != 0);  // along the bottom
     }
+
+    // The swapchain of the menu or button group unseen the longest (not shown in the last few
+    // frames, never `keep`), destroyed and forgotten; false when there is none.
+    bool freeUnseenSwapchain(const Swapchain* keep) {
+        constexpr uint64_t kRecent = 3;
+        std::string pane, group;
+        uint64_t oldest = frameCount > kRecent ? frameCount - kRecent : 0;
+        for (const auto& kv : live)
+            if (kv.second.lastSeen < oldest && kv.second.swapchain.handle != XR_NULL_HANDLE && &kv.second.swapchain != keep) {
+                oldest = kv.second.lastSeen;
+                pane = kv.first;
+            }
+        for (const auto& kv : groups)
+            if (kv.second.lastSeen < oldest && kv.second.swapchain.handle != XR_NULL_HANDLE && &kv.second.swapchain != keep) {
+                oldest = kv.second.lastSeen;
+                group = kv.first;
+                pane.clear();
+            }
+        if (!group.empty()) {
+            destroySwapchain(groups.at(group).swapchain);
+            groups.erase(group);
+        } else if (!pane.empty()) {
+            destroySwapchain(live.at(pane).swapchain);
+            live.erase(pane);
+        } else {
+            return false;
+        }
+        if (!swapchainLimitLogged) {
+            swapchainLimitLogged = true;
+            fprintf(stderr, "[vr] the runtime takes no more swapchains: freeing those of menus unseen the longest\n");
+        }
+        return true;
+    }
+    bool swapchainLimitLogged = false;
 
     void forgetOldPanes() {
         for (auto it = live.begin(); it != live.end();) {

@@ -62,6 +62,37 @@ namespace BesiegeVR
         // The title screen's interface root, and its children that are not menus: the planets'
         // hover labels (they belong beside the planets) and a full-screen fade.
         const string TitleHudRoot = "HUD Cam";
+        // The title's logo, and what Besiege keeps inside it that is no part of it: the store
+        // banner (OpenSteamStore, its art switched by which is advertised) and the window that
+        // announces it once (AnnouncementWindow), both since 2026-12.
+        const string TitleLogo = "TITLE BIT";
+        public const string TitleBanner = "DLC WISHLIST", TitleAnnounce = "TB Announce Window";
+
+        // Reports the banner and the announcement as menus of their own and leaves them out of
+        // the logo's measure (skipMore, cleared by the caller).
+        static void AddLogoParts(Transform logo, Rect clip)
+        {
+            skipMore.Clear();
+            Transform banner = logo.Find(TitleBanner), announce = logo.Find(TitleAnnounce);
+            Rect r;
+            if (announce != null && announce.gameObject.activeInHierarchy && MeshRect(announce, clip, out r))
+            {
+                Add("Title_" + TitleAnnounce, r, clip, announce);
+                ModalOpen = true;
+            }
+            if (banner != null && banner.gameObject.activeInHierarchy && MeshRect(banner, clip, out r))
+            {
+                VrPane b = Add("Title_" + TitleBanner, Pad(r, 4f), clip, banner);
+                if (b != null)
+                {
+                    b.SeeThrough = true;
+                    b.SoftKey = true;
+                }
+            }
+            if (banner != null) skipMore.Add(banner);
+            if (announce != null) skipMore.Add(announce);
+        }
+
         static readonly string[] TitleHudSkip = { "TOOLTIPS", "FADE", "Quad Big" };   // Quad Big: the planets' glow, larger than the screen
 
         // Menus that are scene roots of their own, outside HUD and HUD Cam: the options window
@@ -359,7 +390,16 @@ namespace BesiegeVR
                         }
                         if (System.Array.IndexOf(TitleHudSkip, child.name) >= 0) continue;
                         Rect r;
-                        if (!child.gameObject.activeInHierarchy || !MeshRect(child, clip, out r)) continue;
+                        if (!child.gameObject.activeInHierarchy) continue;
+                        // The logo holds the store banner (bottom left on the screen) and the window
+                        // announcing it, which open on their own: each is a menu of its own (drawn
+                        // apart, the logo without them and they without the logo). Measured in, the
+                        // logo's picture took in the banner, 1600 pixels wide.
+                        bool logo = child.name == TitleLogo;
+                        if (logo) AddLogoParts(child, clip);
+                        bool any = MeshRect(child, clip, out r);
+                        skipMore.Clear();
+                        if (!any) continue;
                         // The logo and the corner buttons float with nothing behind them: the
                         // black they are drawn over is see-through, softly at the text's edges.
                         VrPane t = Add("Title_" + child.name, Pad(r, Margin(child.name)), clip, child);

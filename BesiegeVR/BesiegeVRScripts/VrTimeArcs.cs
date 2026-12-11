@@ -77,11 +77,16 @@ namespace BesiegeVR
         /// zone"'s clicks wherever it crossed their text.</summary>
         public void Mute(bool muted)
         {
+            this.muted = muted;
             if (catcher == null) return;
             bool on = !muted && catcherKey != -1 && catcher.sharedMesh != null;
             if (catcher.enabled != on) catcher.enabled = on;
         }
         int catcherKey = -1;
+        // Muted (VrFanUi.AfterDraw): the mouse is on a window or on a popup over the arc. The drag
+        // starts from the arc's geometry, not its collider: a click on the info panel's keys toggle,
+        // which lies over the band in the game window, moved the time scale.
+        bool muted;
         // The dial.
         GameObject dial;
         Part dialBand, dialOver;
@@ -252,7 +257,7 @@ namespace BesiegeVR
             float r = Mathf.Sqrt(dx * dx + dy * dy);
             float a = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg;
             float a0 = 90f + span * 0.5f;
-            if (Input.GetMouseButtonDown(0) && Mathf.Abs(r - rTime) < wTime * 0.8f && a <= a0 + 4f && a >= a0 - span - 4f)
+            if (Input.GetMouseButtonDown(0) && !muted && Mathf.Abs(r - rTime) < wTime * 0.8f && a <= a0 + 4f && a >= a0 - span - 4f)
                 dragging = true;
             if (!Input.GetMouseButton(0)) dragging = false;
             if (!dragging) return;

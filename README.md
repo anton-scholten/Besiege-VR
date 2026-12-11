@@ -63,6 +63,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Move yourself up / down; orbit the camera round what it looks at (push left, the view turns left). Up/down scrolls a menu the ray is on |
 | | Right stick click | Middle click: centre the camera on what you point at (and undo your walking and rising) |
+| `F1` | Left stick click | Reset the camera, as Besiege's `F1` (and undo your walking and rising) |
 | | Right A / B | `Space` (simulate) / `Escape` |
 | `Alt+V` | | VR on / off |
 | `Alt+R` | Left X | Recentre |
@@ -100,7 +101,7 @@ handles. Arrange mode, where the game ignores clicks, does the same and more:
 
 | Keys | Controller | What it does |
 | --- | --- | --- |
-| `Alt+A` | Left stick click | Arrange mode on / off |
+| `Alt+A` | Hold the left stick down (0.6 s); any press leaves | Arrange mode on / off |
 | Mouse drag | Hold trigger on a menu | Move it |
 | | Let go next to your other controller | Dock it there; carry it off again to undock |
 | `Alt+P` | A or X on a menu | Pinned in space ↔ pinned to your view |

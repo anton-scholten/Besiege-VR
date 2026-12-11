@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 
 namespace bvr {
@@ -14,6 +15,12 @@ namespace {
 
 constexpr int kLeft = 0, kRight = 1;
 constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hysteresis
+// A stick press is sent as a tap of this many display frames (a few game frames), whatever
+// how long it is held: Besiege drops a middle-click focus held over 0.3 s (MouseOrbit's
+// maxFocusTime), and a deliberate press of a stick is often longer.
+constexpr int kTapFrames = 6;
+// The left stick held this long toggles arrange mode instead of resetting the camera.
+constexpr double kLongPressSeconds = 0.6;
 constexpr int kNudgeFrames = 12;  // display frames the world pointer is held a pixel off: a few game frames
 constexpr float kRayLength = 30.0f;                   // metres of ray when it meets no menu: into the world, to aim
 constexpr float kStickAt = 0.6f;
@@ -44,6 +51,29 @@ struct HeldKeys {
             for (const std::string& k : keys) input->key(k, true);
         else
             for (size_t i = keys.size(); i-- > 0;) input->key(keys[i], false);
+    }
+};
+
+// Keys or a mouse button pressed for kTapFrames display frames, then let go.
+struct Tap {
+    std::vector<std::string> keys;
+    int button = 0;  // a mouse button instead of keys
+    int left = 0;    // display frames until released; 0: up
+    void start(Input* input) {
+        if (left > 0 || !input) return;
+        left = kTapFrames;
+        if (button) input->button(button, true);
+        for (const std::string& k : keys) input->key(k, true);
+    }
+    void step(Input* input) {
+        if (left <= 0 || --left > 0 || !input) return;
+        if (button) input->button(button, false);
+        for (size_t i = keys.size(); i-- > 0;) input->key(keys[i], false);
+    }
+    void release(Input* input) {
+        if (left <= 0) return;
+        left = 1;
+        step(input);
     }
 };
 
@@ -89,7 +119,10 @@ struct Controllers::Impl {
     bool haveHead = false;
 
     bool triggerDown[2] = {false, false}, squeezeDown[2] = {false, false};
-    bool middleDown = false;  // right stick click: Besiege's middle click (centre the camera there)
+    Tap middleTap;            // right stick click: Besiege's middle click (centre the camera there)
+    Tap resetTap;             // left stick click: F1, Besiege's camera reset
+    bool leftStickWas = false, rightStickWas = false, longPressDone = false;
+    std::chrono::steady_clock::time_point leftStickSince;
     bool primaryWas[2] = {false, false};
     bool handleTriggerWas[2] = {false, false};
     // The time knob (left grip off any menu): turned this far since it was taken, radians,
@@ -106,7 +139,7 @@ struct Controllers::Impl {
     // every level's hover (UIMask.InsideMask) until the ray crossed a menu and came back.
     int nudge = 0;
     HeldKeys buttonKeys[2][2];  // [hand][primary, secondary]
-    HeldKeys arrangeKeys;       // stick click: Alt+A, the mod's arrange toggle
+    HeldKeys arrangeKeys;       // left stick held: Alt+A, the mod's arrange toggle
     HeldKeys deleteKeys{{"Delete"}, false};  // right grip pointing into the world: Besiege's delete
     int wheelHold = 0;
     Grab grab[2];
@@ -207,7 +240,9 @@ struct Controllers::Impl {
         }
         arrangeKeys.set(input, false);
         deleteKeys.set(input, false);
-        setButton(middleDown, 2, false);
+        middleTap.release(input);
+        resetTap.release(input);
+        leftStickWas = rightStickWas = longPressDone = false;
         pointingHand = -1;
         nudge = kNudgeFrames;
     }
@@ -324,8 +359,10 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
     m.primary = m.makeAction("primary", "Primary button / pin menu", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.secondary = m.makeAction("secondary", "Secondary button", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    // Left stick click: arrange menus; right: a middle click (centre the camera on what it points at).
-    m.arrangeToggle = m.makeAction("arrange", "Arrange menus", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    // Stick clicks. Left: Besiege's camera reset, held: arrange menus; right: a middle click
+    // (centre the camera on what it points at). The action keeps its old name, "arrange", so
+    // bindings players saved in SteamVR still find it.
+    m.arrangeToggle = m.makeAction("arrange", "Stick click (left: reset camera, hold: arrange menus; right: centre camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
@@ -402,13 +439,15 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     }
 
     // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, right B = close,
-    // left X = recentre, left Y = follow/table, left stick click = arrange menus, right stick
-    // sideways = orbit the camera, right stick click = middle click.
+    // left X = recentre, left Y = follow/table, left stick click = reset the camera (F1), held =
+    // arrange menus, right stick sideways = orbit the camera, right stick click = middle click.
     m.buttonKeys[kRight][0].keys = {"space"};
     m.buttonKeys[kRight][1].keys = {"Escape"};
     m.buttonKeys[kLeft][0].keys = {"Alt_L", "r"};
     m.buttonKeys[kLeft][1].keys = {"Alt_L", "m"};
     m.arrangeKeys.keys = {"Alt_L", "a"};
+    m.resetTap.keys = {"F1"};
+    m.middleTap.button = 2;
 
     m.ready = true;
     return true;
@@ -690,7 +729,10 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         out.orbitX = right.x;
         out.orbitY = right.y;
     }
-    if (!arrange) m.setButton(m.middleDown, 2, m.getBool(m.arrangeToggle, kRight));
+    const bool rightStick = m.getBool(m.arrangeToggle, kRight);
+    if (!arrange && rightStick && !m.rightStickWas) m.middleTap.start(m.input);
+    m.rightStickWas = rightStick;
+    m.middleTap.step(m.input);
     if (std::fabs(right.y) > kStickAt && !m.barHeld(kRight) && onMenu >= 0) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;
@@ -704,7 +746,26 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             m.buttonKeys[h][1].set(m.input, m.getBool(m.secondary, h));
         }
     }
-    m.arrangeKeys.set(m.input, m.getBool(m.arrangeToggle, kLeft));
+    // Left stick: a tap resets Besiege's camera when let go; held kLongPressSeconds it toggles
+    // arrange mode at once (Alt+A, held until the stick is let go), so it can be left again.
+    const bool leftStick = m.getBool(m.arrangeToggle, kLeft);
+    const auto now = std::chrono::steady_clock::now();
+    if (leftStick && !m.leftStickWas) {
+        m.leftStickSince = now;
+        m.longPressDone = arrange;  // in arrange mode any press leaves it, as it always did
+        if (arrange) m.arrangeKeys.set(m.input, true);
+    }
+    if (leftStick && !m.longPressDone && std::chrono::duration<double>(now - m.leftStickSince).count() >= kLongPressSeconds) {
+        m.longPressDone = true;
+        m.arrangeKeys.set(m.input, true);
+    }
+    if (!leftStick && m.leftStickWas) {
+        if (m.longPressDone) m.arrangeKeys.set(m.input, false);
+        else m.resetTap.start(m.input);
+        m.longPressDone = false;
+    }
+    m.leftStickWas = leftStick;
+    m.resetTap.step(m.input);
 }
 
 }  // namespace bvr
