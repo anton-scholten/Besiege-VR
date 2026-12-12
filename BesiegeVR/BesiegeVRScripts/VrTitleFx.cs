@@ -35,6 +35,9 @@ namespace BesiegeVR
         GameObject credit;
         float nextScan;
         const string CreditText = "A VR MOD BY WIZZ6RD";
+        // Its line's distance below "BY SPIDERLING", in that text's heights: at 1.3 either one, grown
+        // 1.4 times under the pointer, covered the other.
+        const float CreditDrop = 2.0f;
         static System.Type dynamicText;
         static System.Reflection.FieldInfo camField;
 
@@ -1174,7 +1177,7 @@ namespace BesiegeVR
             credit.layer = by.layer;
             credit.transform.SetParent(parent, false);
             credit.transform.position = by.transform.position
-                                      - by.transform.up * (sourceRenderer.bounds.size.y * 1.3f);
+                                      - by.transform.up * (sourceRenderer.bounds.size.y * CreditDrop);
             credit.transform.rotation = by.transform.rotation;
             credit.transform.localScale = Vector3.one;
             Vector3 lossy = by.transform.lossyScale, own = credit.transform.lossyScale;

@@ -368,7 +368,7 @@ banner, 1600 pixels wide. `VrPanes.AddLogoParts` reports them apart and leaves t
 logo's measure; drawn apart, each nested pane hides the other's renderers as the win screen's flags
 do. The banner (`Title_DLC_WISHLIST`, soft-keyed like the logo) and "Join our community" with its
 Discord logo (`Title_AlignBottomRight`) are mirror images low under the planet: each centre the same
-way left and right of a point straight ahead of the play space (40° down, 1.2 m, 16 cm further out
+way left and right of a point straight ahead of the play space (40° down, 1.2 m, 26 cm further out
 than half the wider one's width each, from the eye height
 the head had when the title came up, kept while it shows: from the head every frame they rose and
 fell with it), both facing the origin, so turned alike; placed every frame (`placeTitleBanner`); the announcement
@@ -380,7 +380,8 @@ DynamicText, which pixel-snaps its position through `Camera.main` whenever that 
 world pointer holds the title camera in perspective down the controller ray, and the line snapped
 to the middle of the screen at another size. Its `cam` is a disabled stand-in kept to the title
 camera's own view, put back when the title is left. The same class adds the mod's credit under
-"BY SPIDERLING" (a TextMesh copied in font, size and colour) and brings the ring orbiting the planet
+"BY SPIDERLING" (a TextMesh copied in font, size and colour, two of that line's heights below it:
+at 1.3 either one grown under the pointer covered the other) and brings the ring orbiting the planet
 (`Mover/MAIN/Orbit`) `titleOrbitCloser` metres nearer, colliders and all; both undone with it.
 The achievements list is a uGUI window (`JournalCanvas_Achievement_UI_List`) opened in front.
 Mesh menus drawn apart skip the uGUI camera, or the list showed inside the logo's picture, but
@@ -601,9 +602,9 @@ turns the block or level object about to be placed and spins a build surface und
 X (but for simulate, left-handed) and Y do nothing. `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
 buttons (bit 1024: the right stick).
 
-**Only the pointing hand drives the mouse.** The other hand has jobs of its own: its trigger holds
-Left Shift (Besiege's add-to-selection and fine-move modifier; not while it carries a menu by its
-bar), its grip is the time knob anywhere, its stick walks. Its ray still points and carries menus by
+**Only the pointing hand drives the mouse.** The other hand has jobs of its own: its grip is the
+time knob anywhere, its stick walks; its trigger presses nothing (it held Left Shift, Besiege's
+add-to-selection modifier, which players did not need beside the box selection). Its ray still points and carries menus by
 their handles, but never takes the mouse: on the bars docked to it, it had taken the mouse from the
 pointing ray in the world, and that trigger clicked the bar. The pointing hand is the right one;
 `leftHanded` in settings.txt (the options tab's "Left-handed controls", `lh=1` in the request)
@@ -1145,15 +1146,17 @@ press ray, its frame level with the world), is selected live through the active 
 else `AdvancedBlockEditor.Instance.selectionController`; picked by `active`, the level editor's tool
 was taken while a machine was built in its scene and refused every box): `Select(list, true, false, empty)` and
 `Deselect(list, false)` as Besiege's own box calls them, for what comes in and goes out again.
-Without Shift (the other hand's trigger) the selection is cleared when the box opens, with it added
-to. A press starts nothing where Besiege's own would not: on a menu, on a handle (`StatMaster.Mode`
+Without Shift (the keyboard's; no controller holds it) the selection is cleared when the box opens,
+with it added to. A press starts nothing where Besiege's own would not: on a menu, on a handle (`StatMaster.Mode`
 translating, rotating, scaling), with `hudOccluding` or `gizmoOccluding`, unless the tool `CanDrag`,
 or while simulating. Besiege's own rectangle (`Canvas_SelectionBox`) is no menu (`VrPanes.DuplicateTabs`): it floated
 as a window with handles. The pyramid is drawn into the eyes (`Sprites/Default`, light blue, see-through), its edges
-dashed (thin crosses of two quads, each dash 5 cm long with a 5 cm gap and 8 mm wide in the play
-space whatever the box's size, light and dark in turn; the pattern never slides along an edge: the
-edges from the hand count from the hand, the far rectangle's from the press ray's corner, and a dash's
-colour is its place's, so sweeping larger reveals dashes and smaller hides them, like an arm in a sleeve; Besiege's own rectangle is not dashed:
+dashed white (thin crosses of two quads, dash and gap alike, 3 cm and 6 mm wide in the play space
+near the hand and beyond that a fixed angle from it, 2.5 % and 0.5 % of the distance: at a fixed 5 cm
+and 8 mm the far rectangle's edges were a few pixels thin and went unseen); the pattern never slides
+along an edge: the edges from the hand count from the hand, the far rectangle's from the press ray's
+corner in angle (so it keeps its place as that rectangle moves nearer or further), so sweeping larger
+reveals dashes and smaller hides them, like an arm in a sleeve; Besiege's own rectangle is not dashed:
 `SelectionBoxBg`, a sliced 16 px sprite with a solid 2 px border, white at 14 %), just past the farthest thing it holds (holding nothing, to what the press ray met, at most 5 m):
 out to whatever the rays met, it reached ground 200 units off, inside the level's fog, unseen. An earlier version that added only what the
 ray passed over did not work for players. `BESIEGEVR_TEST_BOX=<seconds>` sweeps a box at the machine

@@ -25,7 +25,7 @@ driving belongs on the controller.
 | Right stick | Mouse (joystick mouse) | Point at the floating panel |
 | Right trigger | Left mouse button | Place, pick, press buttons |
 | Right grip | Right mouse button (hold) | Orbit the camera |
-| Left trigger | `Left Shift` | Besiege's modifier for multi-select and fine moves |
+| Left trigger | nothing | (held `Left Shift` until December 2026; the box selection made it unneeded) |
 | Left grip | Middle mouse button (hold) | Pan |
 | A / south | `Space` | Start and stop the simulation |
 | B / east | `Escape` | Close menus |

@@ -43,9 +43,11 @@ namespace BesiegeVR
         bool logged, trisSet;
         // The dashed edges: one mesh of up to MaxDashes dashes, unused ones folded to a point.
         const int MaxDashes = 3000;
-        const float DashMetres = 0.05f, DashWidthMetres = 0.008f;   // play-space metres
-        // Light and dark dashes in turn, so the edges read against the pale sky and the ground.
-        static readonly Color Light = new Color(0.9f, 0.96f, 1f, 1f), Dark = new Color(0.1f, 0.14f, 0.2f, 0.9f);
+        // Dashes: near the hand 3 cm long and 6 mm wide (play-space metres), further out a fixed
+        // angle as seen from the hand (2.5 % and 0.5 % of the distance), so the far ones stay
+        // visible: 5 cm long and 8 mm wide all along, they were a few pixels thin beyond a metre.
+        const float DashMetres = 0.03f, DashWidthMetres = 0.006f, DashAngle = 0.025f, WidthAngle = 0.005f;
+        static readonly Color DashColour = new Color(1f, 1f, 1f, 0.95f);
         float drawScale = 1f;
         GameObject edges;
         Mesh edgeMesh;
@@ -280,46 +282,56 @@ namespace BesiegeVR
                 er.receiveShadows = false;
             }
             dashCount = 0;
-            float dash = DashMetres * drawScale, width = DashWidthMetres * drawScale;
-            // From the hand: along each edge from 0.
+            float dMin = DashMetres * drawScale, wMin = DashWidthMetres * drawScale;
+            // From the hand: each dash as long as the distance asks, its gap as long, counted
+            // from the hand, so a dash keeps its place along the edge however long it grows.
             for (int k = 1; k <= 4; k++)
             {
                 float len = verts[k].magnitude;
-                if (len > 1e-4f) Pattern(Vector3.zero, verts[k] / len, 0f, len, dash, width);
+                if (len < 1e-4f) continue;
+                Vector3 dir = verts[k] / len;
+                float at = 0f;
+                while (at < len && dashCount < MaxDashes)
+                {
+                    float d = Mathf.Max(dMin, DashAngle * at);
+                    float end = Mathf.Min(at + d, len);
+                    Dash(dir * at, dir * end, Mathf.Max(wMin, WidthAngle * (at + end) * 0.5f));
+                    at += 2f * d;
+                }
             }
-            // The far rectangle: its frame's axes r and u at `length` out; along each side the
-            // pattern counts from the press corner's coordinate, whichever way the side runs.
+            // The far rectangle: dashes a fixed angle long on the plane a unit out (so they keep
+            // their place as the rectangle moves nearer or further), counted from the press corner's
+            // coordinate along each side, whichever way the side runs.
+            float du = Mathf.Max(dMin / length, DashAngle), w = Mathf.Max(wMin, WidthAngle * length);
             Vector3 origin = (f + r * a.x + u * a.y) * length;
             float xa = Mathf.Min(a.x, b.x), xb = Mathf.Max(a.x, b.x), ya = Mathf.Min(a.y, b.y), yb = Mathf.Max(a.y, b.y);
             for (int side = 0; side < 2; side++)
             {
                 float y = side == 0 ? ya : yb;
-                Pattern(origin + u * ((y - a.y) * length), r, (xa - a.x) * length, (xb - a.x) * length, dash, width);
+                Pattern(origin + u * ((y - a.y) * length), r * length, xa - a.x, xb - a.x, du, w);
                 float x = side == 0 ? xa : xb;
-                Pattern(origin + r * ((x - a.x) * length), u, (ya - a.y) * length, (yb - a.y) * length, dash, width);
+                Pattern(origin + r * ((x - a.x) * length), u * length, ya - a.y, yb - a.y, du, w);
             }
             for (int i = dashCount * 8; i < dashVerts.Length; i++) dashVerts[i] = Vector3.zero;
+            for (int i = 0; i < dashColours.Length; i++) dashColours[i] = DashColour;
             edgeMesh.vertices = dashVerts;
             edgeMesh.colors = dashColours;
             edgeMesh.RecalculateBounds();
         }
 
-        // The dashes of a line through `zero` along `dir` between s0 and s1 (from `zero`): dash n
-        // covers [2n, 2n + 1) dashes from `zero`, cut at the line's ends, light for even n, dark for odd.
-        void Pattern(Vector3 zero, Vector3 dir, float s0, float s1, float dash, float width)
+        // The dashes of a line through `zero` along `step` (one unit of the pattern's coordinate)
+        // between s0 and s1: dash n covers [2n, 2n + 1) dashes from `zero`, cut at the line's ends.
+        void Pattern(Vector3 zero, Vector3 step, float s0, float s1, float dash, float width)
         {
-            if (s1 - s0 < 1e-4f || dash <= 0f) return;
+            if (s1 - s0 < 1e-5f || dash <= 0f) return;
             int n = Mathf.FloorToInt(s0 / (2f * dash));
             for (; dashCount < MaxDashes; n++)
             {
                 float d0 = n * 2f * dash, d1 = d0 + dash;
                 if (d0 >= s1) break;
                 float c0 = Mathf.Max(d0, s0), c1 = Mathf.Min(d1, s1);
-                if (c1 - c0 < 1e-5f) continue;
-                Color colour = (n & 1) == 0 ? Light : Dark;
-                int v = dashCount * 8;
-                for (int i = 0; i < 8; i++) dashColours[v + i] = colour;
-                Dash(zero + dir * c0, zero + dir * c1, width);
+                if (c1 - c0 < 1e-6f) continue;
+                Dash(zero + step * c0, zero + step * c1, width);
             }
         }
 

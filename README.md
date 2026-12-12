@@ -60,7 +60,6 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Aim the left controller | Points only; carries a menu by its handles |
 | | Right trigger | Left click |
 | | Right grip | On a menu: right click. In the world: `Delete`, removes the block or level object pointed at (held: keeps deleting) |
-| `Shift` | Left trigger, held | Shift: click more blocks to add them to the selection, fine moves; with a box (below) it adds to the selection |
 | | Right trigger held, sweep the ray | Box selection: a see-through pyramid from your hand selects every block or level object inside it |
 | | Left grip, held, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
@@ -75,7 +74,7 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 
 **Left-handed:** "Left-handed controls" in the VR MOD options tab swaps the two hands' jobs: the
 left controller points, clicks, deletes, starts the simulation (X) and turns the camera with its
-stick; the right one holds Shift, turns the time knob and walks. Stick directions stay as they
+stick; the right one turns the time knob and walks. Stick directions stay as they
 are.
 
 The controller buttons are named for Index, Steam Frame, Quest (Touch), WMR, HP Reverb G2, Vive,

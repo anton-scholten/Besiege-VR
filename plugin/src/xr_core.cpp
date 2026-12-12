@@ -1049,7 +1049,7 @@ struct XrHelper::Impl {
     // of the play space (kCommunityPitch below the eye, kCommunityDistance out), mirror images:
     // each centre the same way out from it, each facing the origin, so turned alike. The gap
     // between them is 2 x kBannerGap. Placed every frame (no handles); the pane loop turns them.
-    static constexpr float kBannerGap = 0.16f, kBannerScale = 1.6f;  // half the gap between them (0.06 crowded the middle)
+    static constexpr float kBannerGap = 0.26f, kBannerScale = 1.6f;  // half the gap between them (0.06 and 0.16 crowded the middle)
     float bannerEyeY = 0;
     uint64_t bannerPlacedFrame = 0;
     static constexpr float kCommunityPitch = -40.0f * kPi / 180.0f, kCommunityDistance = 1.2f;

@@ -134,7 +134,7 @@ struct Controllers::Impl {
     XrQuaternionf knobLast{0, 0, 0, 1};
     int pointingHand = -1;
     int wheelHold = 0;
-    HeldKeys shiftKey;          // the left trigger: Besiege's Shift (add to a selection, fine moves)
+    HeldKeys shiftKey;          // Besiege's Shift; no longer pressed (the left trigger held it)
     // Right stick held: a middle click at once, F1 (reset the camera) after kRecenterSeconds; the
     // mod shows a countdown dial from kRecenterShowSeconds (ControllerResult::recenterSeconds).
     std::chrono::steady_clock::time_point rightStickSince;
@@ -527,7 +527,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                          uintptr_t window, bool focused, bool leftHanded, int pointerX, int pointerY,
                          ControllerResult& out) {
     Impl& m = *impl_;
-    // The pointing hand (mouse, delete, simulate, orbit) and the other one (Shift, time knob,
+    // The pointing hand (mouse, delete, simulate, orbit) and the other one (time knob,
     // walk). Left-handed mode swaps them; stick directions stay as they are.
     const int kRight = leftHanded ? 0 : 1, kLeft = 1 - kRight;
     if (leftHanded != m.leftHandedWas) {
@@ -659,7 +659,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
 
     // Only the right hand drives the mouse, on a menu or into the world, through the pixel the mod
-    // aims its picking cameras through. The left trigger is Shift and the left grip the time knob,
+    // aims its picking cameras through. The left trigger presses nothing and the left grip is the time knob,
     // so the left ray only points (and carries menus by their handles); on the left hand's docked
     // bars it had taken the mouse from a right ray in the world.
     int onMenu = hit[kRight].pane >= 0 ? kRight : -1;
@@ -721,12 +721,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         }
     }
     m.deleteKeys.set(m.input, deleting);
-    // The left trigger holds Shift (not while it carries a menu by its bar).
-    {
-        float t = m.getFloat(m.trigger, kLeft);
-        bool shift = !holding[kLeft] && (m.shiftKey.down ? t > kReleaseAt : t > kPressAt);
-        m.shiftKey.set(m.input, shift);
-    }
+    // The other hand's trigger presses nothing: it held Shift (add to a selection), which players
+    // did not need, the box selection from the pointing trigger being enough. It still carries
+    // menus by their handles. shiftKey stays, released, for releaseAll.
 
     XrVector2f left = m.getStick(kLeft);
     // The mod walks the player where the head faces (Besiege's own WASD goes where the game
