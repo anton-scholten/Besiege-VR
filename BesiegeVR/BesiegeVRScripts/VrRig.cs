@@ -31,6 +31,8 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrCloseButtons closeButtons = new VrCloseButtons();
+        readonly VrSubButtons subButtons = new VrSubButtons();
+        readonly VrKeyMenu keyMenu = new VrKeyMenu();
         // BESIEGEVR_TRACE_HOVER: every 2 s, the block Besiege has under the mouse, whether it
         // thinks a menu covers the mouse (AddPiece.hudOccluding), and the mouse: for the hover
         // highlight in build mode.
@@ -538,6 +540,7 @@ namespace BesiegeVR
             if (!dumped && now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_AT") ?? "", 30f))
             {
                 dumped = true;
+                if (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_PREFABS") != null) VrCommands.DumpPrefabs();
                 string dump = System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_TREE");
                 if (!string.IsNullOrEmpty(dump))
                     foreach (string root in dump.Split(';'))
@@ -799,6 +802,9 @@ namespace BesiegeVR
                 VrProf.Mark("titlefx");
                 closeButtons.Update(menusChanged);
                 noDrag.Update(menusChanged);
+                subButtons.Update(fanUi);
+                keyMenu.Update();
+                godButtons.Update();
                 menusChanged = false;
                 VrProf.Mark("closebuttons");
                 TraceHover();
@@ -1107,12 +1113,26 @@ namespace BesiegeVR
         }
         float nextRiseLog;
 
+        float[] testWalk;
+
         void Walk(Quaternion anchorRotation, float scale)
         {
             if (walkedScene != Application.loadedLevelName)
             {
                 walkedScene = Application.loadedLevelName;
                 walked = Vector3.zero;
+            }
+            // BESIEGEVR_TEST_WALK=x,y,z: stood that far off (play-space metres, x and z along the view), for a test without a stick.
+            if (testWalk == null)
+            {
+                string[] tw = (System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_WALK") ?? "").Split(',');
+                testWalk = tw.Length == 3 ? new float[] { VrSettings.Parse(tw[0], 0f), VrSettings.Parse(tw[1], 0f), VrSettings.Parse(tw[2], 0f) } : new float[0];
+            }
+            if (testWalk.Length == 3)
+            {
+                float testYaw = VrMath.Yaw(anchorRotation * (Quaternion.Euler(0f, -originYaw, 0f) * Link.EyeRot[0]));
+                walked = (Quaternion.Euler(0f, testYaw, 0f) * new Vector3(testWalk[0], 0f, testWalk[2]) + Vector3.up * testWalk[1]) * scale;
+                return;
             }
             Vector2 stick = Link.Walk;
             if (stick.sqrMagnitude < 0.0001f) return;
@@ -1198,7 +1218,6 @@ namespace BesiegeVR
                 VrLog.Info(VrSettings.Enabled ? "enabled" : "disabled");
             }
             if (!active) return;
-            if (Pressed("vr-recenter")) Recenter();
             if (Pressed("vr-scale-up")) SetScale(CurrentScale() * 1.25f);
             if (Pressed("vr-scale-down")) SetScale(CurrentScale() / 1.25f);
         }
@@ -1229,6 +1248,11 @@ namespace BesiegeVR
             pace.Restore();
             titleFx.Restore();
             closeButtons.Restore();
+            subButtons.Restore();
+            godTools.Restore();
+            boxSelect.Restore();
+            godButtons.Restore();
+            keyMenu.Restore();
             fanUi.Restore();
             fanShown = false;
             fanUi.Arcs.Restore();
@@ -1236,6 +1260,7 @@ namespace BesiegeVR
             noDrag.Restore();
             VrPanes.RestoreBacks();
             VrPanes.RestoreWin();
+            VrPanes.RestoreWarning();
             pointer.Release();
             hands.Destroy();
             confetti.Destroy();
@@ -1339,6 +1364,7 @@ namespace BesiegeVR
                 Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
                 titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
             }
+            GodTools(unturn, anchorPosition, anchorRotation, scale);
             if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
             outline.BeginEyes();
             for (int e = 0; e < 2; e++)
@@ -1540,6 +1566,9 @@ namespace BesiegeVR
         // plugin draws each a little in front of it (docs/PROTOCOL.md, `n`).
         void AddRaisedPanes()
         {
+            // The machine keys float as their keys, like the bars' buttons (VrKeyMenu).
+            for (int i = 0; i < panes.Count; i++)
+                if (panes[i].Name == VrKeyMenu.Name) panes[i].SeeThrough = true;
             if (!VrSettings.FanUi) return;
             int count = panes.Count;
             // The fanned bars float as their buttons, without the black between them.
@@ -2584,6 +2613,103 @@ namespace BesiegeVR
             if (on == zoomHeld) return;
             zoomHeld = on;
             StatMaster.DisableCameraZoom(on);
+        }
+
+        // The god tools (VrGodTools): both grips and the pointing ray in the world, at the eyes' moment.
+        readonly VrGodTools godTools = new VrGodTools();
+        readonly VrBoxSelect boxSelect = new VrBoxSelect();
+        float testBox = -2f;
+        bool testBoxLevel;
+        float testIntersect = -2f;
+        readonly VrGodButtons godButtons = new VrGodButtons();
+        readonly Vector3[] godHandPos = new Vector3[2];
+        readonly Quaternion[] godHandRot = new Quaternion[2];
+        readonly bool[] godHandOk = new bool[2];
+        static string testGod;
+
+        void GodTools(Quaternion unturn, Vector3 anchorPosition, Quaternion anchorRotation, float scale)
+        {
+            bool level = titleCamera == null && !screenMode && Camera.main != null;
+            for (int h = 0; h < 2; h++)
+            {
+                godHandOk[h] = Link.HandActive[h];
+                if (!godHandOk[h]) continue;
+                godHandPos[h] = anchorPosition + anchorRotation * ((unturn * (Link.HandPos[h] - originPosition)) * scale);
+                godHandRot[h] = anchorRotation * (unturn * Link.HandRot[h]);
+            }
+            Vector3 origin = Vector3.zero, dir = Vector3.forward;
+            bool aim = Link.PointerActive;
+            if (aim)
+            {
+                origin = anchorPosition + anchorRotation * ((unturn * (Link.AimPos - originPosition)) * scale);
+                dir = anchorRotation * (unturn * Link.AimRot) * Vector3.forward;
+            }
+            // BESIEGEVR_TEST_GOD=wind|meteor|sun: that tool at the machine from 10 m while the level
+            // simulates; held throughout, the meteor pulled every 3 s.
+            if (testGod == null) testGod = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_GOD") ?? "";
+            bool test = testGod == "wind" || testGod == "meteor" || testGod == "sun";
+            if (test)
+            {
+                VrSettings.GodTool = testGod;
+                origin = anchorPosition + anchorRotation * ((unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition)) * scale);
+                dir = anchorRotation * (unturn * Link.EyeRot[0]) * Vector3.forward;
+                Machine m = Machine.Active();
+                if (m != null && m.SimulationMachine != null)
+                {
+                    Vector3 at = m.SimulationMachine.position;
+                    Rigidbody first = m.SimulationMachine.GetComponentInChildren<Rigidbody>();
+                    if (first != null) at = first.worldCenterOfMass;
+                    dir = (at - origin).normalized;
+                    origin = at - dir * 10f;
+                }
+            }
+            bool firing = test ? (testGod != "meteor" || Time.time % 3f < 0.2f) : aim && Input.GetMouseButton(0) && !MouseOnMenu();
+            godTools.Update(level, godHandPos, godHandRot, godHandOk, scale, origin, dir, firing);
+            // BESIEGEVR_TEST_BOX=<seconds>: from then, a box swept from the head, 25 degrees across in a
+            // second, at the machine, as if the trigger were held, from 30 cm right of and below the
+            // head (from the eye its edges were seen end-on); again every 6 s.
+            // BESIEGEVR_TEST_INTERSECT=<seconds>: from then, Besiege's "intersecting" warning every second,
+            // as if a block were placed into another (the first time, where its text is logged).
+            if (testIntersect == -2f) testIntersect = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_INTERSECT") ?? "", -1f);
+            if (testIntersect >= 0f && Time.realtimeSinceStartup > testIntersect && level)
+            {
+                testIntersect = Time.realtimeSinceStartup + 1f;
+                IntersectWarning.Warning();
+                IntersectWarning w = Object.FindObjectOfType<IntersectWarning>();
+                if (w != null && w.text != null)
+                {
+                    string path = w.text.name;
+                    for (Transform t = w.text.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                    VrLog.Info("intersect test: warning shown, its text at " + path + " \"" + w.text.text + "\"");
+                }
+            }
+            if (testBox == -2f) testBox = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_BOX") ?? "", -1f);
+            if (testBox >= 0f && Time.realtimeSinceStartup > testBox)
+            {
+                // In the level editor (opened from the title): three huts by the machine and the level's
+                // move tool, so the box is the level objects' (AddPiece.isEditingLevel).
+                if (StatMaster.isMP && !testBoxLevel && LevelEditor.Instance != null && Machine.Active() != null)
+                {
+                    testBoxLevel = true;
+                    Vector3 c = Machine.Active().BuildingMachine.position;
+                    for (int i = -1; i <= 1; i++)
+                        LevelEditor.Instance.AddEntity(1002, c + new Vector3(4f * i, 0f, 4f), Quaternion.identity, Vector3.one, false);
+                    LevelEditor.Instance.SetActiveTool(StatMaster.Tool.Translate);
+                    VrLog.Info("box select test: 3 huts added, level editor's move tool, editing level " + AddPiece.isEditingLevel);
+                }
+                float t = (Time.realtimeSinceStartup - testBox) % 6f;
+                Vector3 head = anchorPosition + anchorRotation * ((unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition)) * scale);
+                Machine m = Machine.Active();
+                Vector3 at = m != null && m.BuildingMachine != null ? m.BuildingMachine.position : head + Vector3.forward;
+                Vector3 look = (at - head).normalized;
+                Vector3 side = Vector3.Cross(Vector3.up, look).normalized;
+                Quaternion sweep = Quaternion.AngleAxis(-12f + 25f * Mathf.Clamp01(t - 0.5f), Vector3.up) * Quaternion.AngleAxis(-8f + 12f * Mathf.Clamp01(t - 0.5f), side);
+                boxSelect.Test = true;
+                Vector3 hand = head + (side * 0.3f - Vector3.up * 0.3f) * scale;   // where a right hand would be
+                boxSelect.Update(level, hand, sweep * (at - hand).normalized, t < 5f, true, scale);
+            }
+            else
+                boxSelect.Update(level, origin, dir, aim && Input.GetMouseButton(0), aim && !MouseOnMenu(), scale);
         }
 
         bool MouseOnMenu()

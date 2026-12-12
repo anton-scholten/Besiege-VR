@@ -107,6 +107,14 @@ namespace BesiegeVR
         /// <summary>The controllers' roles swapped: the left hand points, clicks and orbits, the right
         /// one holds Shift, turns the time knob and walks.</summary>
         public static bool LeftHanded = false;
+        /// <summary>The god tool in levels (VrGodTools): "off", "bats" (both controllers are long
+        /// rods that hit things) or "wind" (the pointing hand's trigger blows along its ray while
+        /// the level simulates).</summary>
+        public static string GodTool = "off";
+
+        /// <summary>The fanned toolbars' arc radius against the mod's own (VrFanUi): above 1 flatter,
+        /// below 1 more curved. 0.5 to 3.</summary>
+        public static float FanRadius = 1f;
         /// <summary>The hovered block or level object turns as a 3D model in front of its button (VrPreview).</summary>
         public static bool Preview3D = true;
 
@@ -176,6 +184,8 @@ namespace BesiegeVR
             Line(sb, "menusApart", MenusApart ? "true" : "false");
             Line(sb, "drawControllers", DrawControllers ? "true" : "false");
             Line(sb, "leftHanded", LeftHanded ? "true" : "false");
+            Line(sb, "godTool", GodTool);
+            Line(sb, "fanRadius", F(FanRadius));
             Line(sb, "preview3d", Preview3D ? "true" : "false");
             Line(sb, "fanMenus", FanMenus);
             Line(sb, "buttons", Buttons ? "true" : "false");
@@ -221,6 +231,8 @@ namespace BesiegeVR
                 case "menusApart": MenusApart = value == "true"; break;
                 case "drawControllers": DrawControllers = value == "true"; break;
                 case "leftHanded": LeftHanded = value == "true"; break;
+                case "godTool": GodTool = value == "bats" || value == "wind" || value == "meteor" || value == "sun" ? value : "off"; break;
+                case "fanRadius": FanRadius = Mathf.Clamp(Parse(value, FanRadius), 0.5f, 3f); break;
                 case "preview3d": Preview3D = value != "false"; break;
                 case "fanUi": break;   // always on now; `vr fan off` still turns it off until restart
                 case "fanMenus": FanMenus = value; break;

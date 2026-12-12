@@ -17,10 +17,10 @@ namespace BesiegeVR
         // LeftAlt: unused by Besiege's own default bindings, so no key fires twice.
         // Retired, never to be given to another key (old keys.txt files still carry them, and are
         // read without complaint): vr-mode, vr-turn-left, vr-turn-right (table mode); vr-arrange,
-        // vr-pin, vr-reset-panes (arrange mode; menus are reset from the VR MOD options tab).
+        // vr-pin, vr-reset-panes (arrange mode; menus are reset from the VR MOD options tab);
+        // vr-recenter (SteamVR's own recenter and the held right stick do it).
         static readonly string[] Defaults = {
             "vr-toggle", "LeftAlt+V",
-            "vr-recenter", "LeftAlt+R",
             "vr-scale-up", "LeftAlt+Equals",
             "vr-scale-down", "LeftAlt+Minus",
         };

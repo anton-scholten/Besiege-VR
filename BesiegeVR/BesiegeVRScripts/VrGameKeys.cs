@@ -13,15 +13,15 @@ namespace BesiegeVR
     /// </summary>
     public class VrGameKeys
     {
-        public const uint Simulate = 1u, Escape = 2u, Delete = 4u, ResetCamera = 8u, Shift = 32u;   // 16 was arrange mode
+        public const uint Simulate = 1u, Escape = 2u, Delete = 4u, ResetCamera = 8u, Shift = 32u, Rotate = 64u;   // 16 was arrange mode
 
         static readonly uint[] Bits = { Simulate, Escape, Delete, ResetCamera, Shift };
         static readonly KeyCode[] Codes = { KeyCode.Space, KeyCode.Escape, KeyCode.Delete, KeyCode.F1, KeyCode.LeftShift };
 
-        MethodInfo setKey;
-        bool looked;
+        static MethodInfo setKey;
+        static bool looked;
         uint held;
-        readonly object[] args = new object[3];
+        static readonly object[] args = new object[3];
 
         /// <summary>Presses and lets go of keys as `keys` says, from the next frame on.</summary>
         public void Apply(uint keys)
@@ -31,7 +31,35 @@ namespace BesiegeVR
                 bool now = (keys & Bits[i]) != 0;
                 if (now != ((held & Bits[i]) != 0)) Set(Codes[i], now);
             }
+            // Rotate: whatever Besiege's own rotate control is bound to (Controls, Building, R by
+            // default), every key of its first combination, looked up at the press.
+            bool rotate = (keys & Rotate) != 0;
+            if (rotate != ((held & Rotate) != 0))
+            {
+                if (rotate) rotateKeys = RotateBinding();
+                if (rotateKeys != null)
+                    for (int k = 0; k < rotateKeys.Length; k++) Set(rotateKeys[k], rotate);
+                if (!rotate) rotateKeys = null;
+            }
             held = keys;
+        }
+
+        KeyCode[] rotateKeys;
+
+        static KeyCode[] RotateBinding()
+        {
+            try
+            {
+                ControlScheme scheme = OptionsMaster.CustomControls;
+                if (scheme != null && scheme.Building != null && scheme.Building.Length > 2)
+                    foreach (ControlScheme.ControlOption o in scheme.Building[2].Options)
+                        if (o != null && o.Keys != null && o.Keys.Length > 0 && o.Keys[0] != KeyCode.None) return (KeyCode[])o.Keys.Clone();
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("rotate key: " + e.Message);
+            }
+            return new KeyCode[] { KeyCode.R };
         }
 
         /// <summary>Lets every key go (VR stopping).</summary>
@@ -39,10 +67,14 @@ namespace BesiegeVR
         {
             for (int i = 0; i < Bits.Length; i++)
                 if ((held & Bits[i]) != 0) Set(Codes[i], false);
+            if (rotateKeys != null)
+                for (int k = 0; k < rotateKeys.Length; k++) Set(rotateKeys[k], false);
+            rotateKeys = null;
             held = 0;
         }
 
-        void Set(KeyCode key, bool down)
+        /// <summary>Presses or lets go of one key in the game, from the next frame on.</summary>
+        public static void Set(KeyCode key, bool down)
         {
             if (!looked)
             {

@@ -8,6 +8,10 @@ namespace BesiegeVR
     public static class VrProf
     {
         public static readonly bool On = (System.Environment.GetEnvironmentVariable("BESIEGEVR_PROFILE") ?? "").Length > 0;
+        // Each section's garbage too (`BESIEGEVR_PROFILE=alloc`): the heap is read at every mark,
+        // and with those reads on the game crashed about one level load in five (a SIGSEGV in
+        // Unity's own loop, again on loading the level editor), so plain profiling leaves them out.
+        public static readonly bool Heap = On && System.Environment.GetEnvironmentVariable("BESIEGEVR_PROFILE") == "alloc";
         static readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
         static readonly System.Collections.Generic.List<string> names = new System.Collections.Generic.List<string>();
         static readonly System.Collections.Generic.List<double> totals = new System.Collections.Generic.List<double>();
@@ -23,7 +27,7 @@ namespace BesiegeVR
         {
             if (!On) return;
             last = watch.Elapsed.TotalMilliseconds;
-            lastHeap = System.GC.GetTotalMemory(false);
+            if (Heap) lastHeap = System.GC.GetTotalMemory(false);
         }
 
         /// <summary>The time since the last mark goes to `name`.</summary>
@@ -41,9 +45,12 @@ namespace BesiegeVR
             }
             totals[i] += now - last;
             // Bytes allocated in the section: the heap's growth, unless a collection shrank it.
-            long heap = System.GC.GetTotalMemory(false);
-            if (heap > lastHeap) allocs[i] += heap - lastHeap;
-            lastHeap = heap;
+            if (Heap)
+            {
+                long heap = System.GC.GetTotalMemory(false);
+                if (heap > lastHeap) allocs[i] += heap - lastHeap;
+                lastHeap = heap;
+            }
             while (frame.Count < names.Count) frame.Add(0);
             frame[i] += now - last;
             last = now;

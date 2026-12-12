@@ -64,8 +64,13 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrCloseButtons.cs         the mod list's, options' and achievements' close buttons twice as large
     VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
     VrConfetti.cs             confetti round the player when the win screen comes up
-    VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time and garbage by section, spike frames
-    VrGameKeys.cs             the controllers' Besiege keys (Space, Escape, Delete, F1), pressed in the game
+    VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time by section (=alloc: and garbage), spike frames
+    VrGameKeys.cs             the controllers' Besiege keys (Space, Escape, Delete, F1, Rotate), pressed in the game
+    VrKeyMenu.cs              while simulating, a menu of the machine's keys as Besiege's key caps; a click holds the key
+    VrGodTools.cs             god tools: bats along both grips, wind along the pointing ray, meteor, sun ray
+    VrGodButtons.cs           the god tools as Besiege-style god toggles ("VR GOD") in the settings fold-out
+    VrBoxSelect.cs            box selection in 3D: a pyramid from the hand between the ray at the press and the ray now
+    VrSubButtons.cs           small buttons in a big one's corner (set on ground, reset rotation, edit grid) take that corner
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
                               and Application.OpenURL, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -363,8 +368,10 @@ banner, 1600 pixels wide. `VrPanes.AddLogoParts` reports them apart and leaves t
 logo's measure; drawn apart, each nested pane hides the other's renderers as the win screen's flags
 do. The banner (`Title_DLC_WISHLIST`, soft-keyed like the logo) and "Join our community" with its
 Discord logo (`Title_AlignBottomRight`) are mirror images low under the planet: each centre the same
-way left and right of a point straight ahead of the play space (40° down, 1.2 m), both facing the
-origin, so turned alike; placed every frame (`placeTitleBanner`); the announcement
+way left and right of a point straight ahead of the play space (40° down, 1.2 m, 16 cm further out
+than half the wider one's width each, from the eye height
+the head had when the title came up, kept while it shows: from the head every frame they rose and
+fell with it), both facing the origin, so turned alike; placed every frame (`placeTitleBanner`); the announcement
 (`Title_TB_Announce_Window`) is a modal fixed window. Test it with
 `BESIEGEVR_CLICK_UI='+HUD Cam/TITLE BIT/TB Announce Window'`.
 
@@ -452,12 +459,15 @@ Every menu has handles, SteamVR-style: a bar below it (`@move:`,
 carry and dock), an L round the bottom right corner (`@size:`, scale by distance from
 its centre) and between them a dot (`@pin:`, a click: pinned to the view, red, or back into space;
 red too while a ray is on it, as the others;
-a docked menu goes onto the view; `pinDot`, left out when the stretch between is under three line
-widths), 6 mm thick with round ends (each a capsule of one-row scissor clears), the L's
-two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), Besiege's red
+a docked menu goes onto the view), 6 mm thick with round ends (each a capsule of one-row scissor
+clears), the L's two legs equal, 6 % of the menu's diagonal (2-5 cm, `cornerLeg`), Besiege's red
 while a ray is on one or a hand holds it (`ControllerResult::litHandle`; a pane is copied
 again when that changes). Each is hit 12 mm beyond what is drawn but never over the menu:
-the L is hit as its two arms. A carried menu stands square to the ray carrying it, facing back along it
+the L is hit as its two arms. One layout places all three (`handleLayout`, for painting and hits);
+where the stretch between bar and L is under three line widths (narrow menus, under about 7 cm)
+the L's legs shrink first, then the bar, then the bar slides left into the margin, and each is hit
+only up to halfway to the next: the dot was left out there, and a narrow menu could not be pinned.
+Menus with room keep the handles as they were. A carried menu stands square to the ray carrying it, facing back along it
 (`carryFacing`), so one held overhead faces down. Carried within reach of the other controller, a ghost (a half-ring for a fanned bar,
 a rounded rectangle otherwise; `placeGhost`, `ControllerResult::nearDocks`) shows where it would
 dock. Besiege's own window dragging (`UIDrag`, `DragWindow`, `DragableUI`...) is disabled while VR
@@ -584,7 +594,11 @@ the runtime's system button, the Steam Frame's menu (right) and view (left), B o
 neither) are OpenXR actions of their own, so SteamVR's binding screen can put them anywhere. A
 suggested path a profile lacks makes the runtime refuse the whole profile: the paths are checked
 against Monado's `bindings.json` and Valve's Steam Frame docs (`valve/frame_controller_valve`,
-`XR_VALVE_frame_controller_interaction`). B, X (but for simulate, left-handed) and Y do nothing. `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
+`XR_VALVE_frame_controller_interaction`). Rotate (`rotate`, B, or Y left-handed; the Frame's d-pad up on
+the left; none on Index, whose B is close) presses whatever Besiege's own Rotate control is bound to
+(Controls, Building, `R` by default: `OptionsMaster.CustomControls.Building[2]`, key bit 64), which
+turns the block or level object about to be placed and spins a build surface under the pointer.
+X (but for simulate, left-handed) and Y do nothing. `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
 buttons (bit 1024: the right stick).
 
 **Only the pointing hand drives the mouse.** The other hand has jobs of its own: its trigger holds
@@ -880,17 +894,96 @@ head was tried too; neither was what players wanted. Pressing the stick is the m
 which in Besiege centres the camera on what the pointer is on (`MouseOrbit.GetTarget` on release:
 the orbit's centre moves to the hit point, the distance stays). It is sent as a tap of 6 display
 frames however long the stick is held (`Tap`, `kTapFrames`): Besiege drops the focus when the button
-is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Held 2 s (`kRecenterSeconds`) the right stick taps `F1` as well
-(the middle click went out at the press): from 1 s the time knob's dial counts it down ("1.4 s",
-"Recenter view"; offset 276, `VrTimeArcs.Recenter`), and it goes at the reset or when the stick is
-let go. Pressing the left stick taps `F1`,
-Besiege's camera reset (`ResetCameraButton`, not rebindable). One OpenXR action serves both sticks
-and keeps its old name, `arrange`, so bindings saved in SteamVR still find it.
+is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Held 1.5 s (`kRecenterSeconds`) the right stick taps `F1` as well
+(the middle click went out at the press): from 0.3 s the time knob's dial counts it down ("1.2 s",
+"RECENTER" over "VIEW", centred; offset 276, `VrTimeArcs.Recenter`), and it goes at the reset or when the stick is
+let go. The other hand's stick click does nothing (it tapped `F1`, which the held right stick
+does as well). The stick click action keeps its old name, `arrange`, so bindings saved in SteamVR
+still find it.
 The walk, the mod's own, would keep the player off that camera, so a middle click or `F1` eases it
 back to nothing (`ReturnOnFocus`). On the title both axes turn the
 planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
 sideways about the camera's up, up/down about its right; the plugin sends y at offset 208; their
 own drag stops them; `BESIEGEVR_TEST_STICK=x,y` holds the stick); on the islands it turns the view (`islandYaw`).
+
+**Small buttons in a corner of a bigger one take the whole corner** (`VrSubButtons`). Set on ground
+and reset rotation sit in the top left of the machine's move and turn tools, the level editor's reset
+rotation and edit grid in a corner of its turn and grid buttons: a fifth of the tile, hard to hit with
+a ray. Each gets a second `BoxCollider` on its own object, from its box out to that corner of the big
+button's (`ButtonCollider` still finds its first one, so tiles and raised parts keep their size); Unity's
+mouse events go to the object whose collider is hit. Found among the HUD's colliders: a button whose
+middle is off the middle of a parent's or sibling's box on both axes and which is at most a quarter of
+it; not in bars (more than twice as long as high: the level editor's close cross in its title bar).
+A sibling is measured with its `ScaleOnMouseOver` at rest, the fan's moved colliders by their game
+centres (`VrFanUi.GameCentre`). The log names each with what a ray through the far corner meets;
+`BESIEGEVR_TRACE_SUB=1` logs why other pairs are not taken. Destroyed when VR stops.
+
+**While the machine simulates, its keys are a menu** (`VrKeyMenu`, pane `MachineKeys`). Every key
+mapped on the machine's blocks (`BlockBehaviour.KeyList`, emulator and ignored keys left out), each
+once, in rows of six, as Besiege's own key cap: a copy of the block mapper's `KeySelectorExtender`
+(found with `Resources.FindObjectsOfTypeAll`, once a scene; the mapper's caps are kept inactive, so
+each copy is activated), its `myKey` set and its `UpdateVisual` run, so numpad keys, arrows and
+mouse buttons look as in the mapper; then its behaviours are switched off and its colliders removed.
+Sized by the cap's own renderer: with every part in, an arrow's cap measured far wider and shrank
+to a dot. A `VrKeyCap` collider of the mod's own takes Unity's mouse events: down presses the key
+in the game (`VrGameKeys.Set`, through the loader), up or the button let go releases it. Made a HUD
+child on the buttons' layer (13; `TopBar`'s own object is on 0, which no camera draws), so VrPanes
+reports it and the plugin places it like any menu, handles and docking included. It is sent
+see-through like the fanned bars (`SeeThrough`, black is clear, no card or blur behind it), and each
+key looks like a bar's button: the cap's own red (its texture, "Icon Sprite", drawn by the cap, its
+`Background` child) and its `Shadow` are switched off and the bars' rounded tile (the play button's
+`BG` material, `VrFanUi.RoundedRect`) stands behind the key's symbol, swapped for Besiege's red
+(`Sprites/Default`) while the key is held, from the menu or the keyboard (`Input.GetKey`). Nothing grows
+on hover or press: a cap scaled up changed the menu's measured rectangle, and the menu moved and
+changed size under the pointer. `BESIEGEVR_TEST_KEYMENU=Keypad4,UpArrow,...` shows those keys instead.
+
+**Besiege's intersection warning is held in the view where the time dial shows** (`INTERSECT_WARNING`,
+`viewFixed` in the plugin: VIEW space, 15° below the line of sight, 0.6 m; no handles, no clicks).
+Besiege puts it beside the pointer (`IntersectWarning.WarningFromWorldPos`), and the pointer's pixel is near
+the bottom of the window: the pane was clipped to a 16 px strip. While VR runs the mod moves it to the
+middle of the window every frame it shows (`VrPanes.CentreWarning`, put back when VR stops if Besiege
+has not placed it since) and measures it as its text and icon with one margin all round, as wide as
+its dark card allows on every side (`WarningRect`; its arrow, which points at the block, is left out).
+`BESIEGEVR_TEST_INTERSECT=<seconds>` shows the warning every second from then.
+
+**God tools** (`VrGodTools`, `godTool` in settings.txt). Besiege VR (3R Games, Quest) has god tools of
+its own (a god grab, a time freeze); these are the mod's. They are switched in Besiege's settings
+fold-out, as a "VR GOD" group under Besiege's own GOD toggles (`VrGodButtons`): copies of the
+INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the GOD heading, the fold-out's
+`BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
+subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
+radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are level objects' `LevelPrefab.icon`
+(a log, wind, an asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
+name. Made once a scene, destroyed, and the backing put back, when VR stops.
+Bats: each controller holds a rod 1.5 m long along its grip pose (OpenXR's grip -Z runs through the
+fist), a kinematic Rigidbody moved by `MovePosition`, so what it hits takes its speed. Its collider
+is on Ignore Raycast: it lies along the pointing ray, and the picking would stop on it; what is
+drawn is a cylinder without a collider. Wind: while the level simulates and the pointing trigger is
+held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
+on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
+acceleration, weaker with distance. Meteor: each pull of that trigger drops a rock from 120 units up
+and 45 back towards the player onto where the ray meets something. It looks like a level object's mesh,
+copied (the Space DLC's `Asteroid`, without the DLC `BoulderBall`; instantiating the prefab brings level
+scripts that expect a level's setup), and lands with Besiege's own god explosion
+(`GodExplodeOnClick.Explodey`: force, effect, multiplayer message; the component sits inactive until
+Besiege's explode-on-click is switched on, so `FindObjectOfType` finds none and
+`Resources.FindObjectsOfTypeAll` is used, once a scene), setting fire round it. Sun: while the trigger
+is held, a beam (two see-through cylinders, `Sprites/Default`, and a light) comes straight down from
+200 units onto the point, onto the first thing under it, and ten times a second sets on fire what it
+falls on (`FireTag.Ignite(1f)` on the hit body, as Krolmar's desert mirror beam does, `DesertMirror1`)
+and sends `LaserHit` up the hit objects (the laser orb levels' melting enemies, `LaserHitAI`). That
+mirror and the laser orbs are scene objects of their own levels, not usable elsewhere.
+`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s).
+
+**The fanned toolbars' arc radius is a setting** (`fanRadius`, "Toolbar arc radius %", 50-300 %). It
+scales both arcs' radius in `VrFanUi` (the block bar's after its minimum from `BottomArc`); larger is
+flatter. Smaller arcs span more (`MaxArc / fanRadius`) but never past 170° (`FanArcLimit`), and the
+top bar's radius never below its rows' depth plus two and a half tiles, or the inner rows wrapped onto
+each other; the time-scale arc keeps the buttons' span (8-160°), or at 300 % it ran far past them.
+The buttons turned only while drawn (info, more) are placed by their collider's game centre in their
+own frame (`MoveTo`, `byOwnCentre`): measured by the collider where it is, which on frames without a
+render is kept where it was drawn, turned, they moved back and forth by the turn's offset every frame,
+the more the further the radius was from the default.
 
 **Held handles follow the ray** (`VrGizmos.Drag`). Besiege drags its move, turn and scale handles in
 `TransformTool.OnClickDrag` (LateUpdate), which returns unless the cursor moved a pixel; the pointer's
@@ -902,7 +995,10 @@ does not travel. So right after the pointer is aimed (end of frame), the held ha
 `SendMouseEvents.m_MouseDownHit`, no scene search) is dragged by the mod: moving with Besiege's camera
 turned for the call to face along the ray as it was when the drag began, the grab's offset taken again on
 that plane; turning by the angle the ray sweeps round the ring about the handle's middle, added to the
-tool's `deltaAngle`. Its `lastMove` is set off the cursor so the call runs; Besiege's own call then
+tool's `deltaAngle`. Both follow the ray 1:1 (`DragGain` 1): damped to half the hand's turn, which
+was tried against a far block thrown metres by a small turn of the wrist, it felt sluggish to players. The ring is met by the ray's point nearest the handle's middle, laid onto the
+ring's plane (the ray's hit on that plane ran off with the ring seen edge-on), and a ray passing
+within a third of the grab's radius of the middle is ignored (the angle spun there). Its `lastMove` is set off the cursor so the call runs; Besiege's own call then
 returns. The same `TransformTool` drives the level editor's handles (`Entity*Tool`). Mirroring is a
 click (`UseDragTool` false), no drag.
 
@@ -1023,7 +1119,7 @@ instance, forgotten every 4 s and in each new scene). Loop over a transform's ch
 `GetChild`, not `foreach` (an enumerator object each time); fill kept lists with
 `GetComponentsInChildren(bool, List)`; build log strings only once they will be logged. The block
 bar's search field and skin picker are kept once found (`VrFanUi.FindKept`), not looked up by
-name through every block twice a frame. `BESIEGEVR_PROFILE` shows each section's kilobytes.
+name through every block twice a frame. `BESIEGEVR_PROFILE=alloc` shows each section's kilobytes.
 
 **Controllers bind through every common profile.** `controllers.cpp` suggests the same actions for
 Index, Touch, Vive, WMR, the simple controller and, behind their extensions when the runtime offers
@@ -1035,3 +1131,42 @@ rebinds the actions; the mod's own `keys.txt` is for the keyboard only.
 
 [docs/TESTING.md](docs/TESTING.md): Monado's simulated headset, started through the launch
 script with `BESIEGEVR_RUNTIME`.
+
+**Box selection is a pyramid from the hand** (`VrBoxSelect`). Besiege's box selection
+(`SelectionTool.ProcessDragSelecting`) is a rectangle on the screen that starts once the cursor
+travels `Screen.height / 80` with the button down; the world pointer's pixel stands still, so it
+never starts in VR. Pulling the pointing trigger in the world and sweeping the ray opens a box once
+the ray has turned 1.5°: everything whose centre (`ISelectable.GetCenter`; blocks from
+`Machine.Active().BuildingBlocks`, level objects from `ReferenceMaster.Selectables`, Besiege's own list
+for its box, which held nothing in a level's machine) lies in the pyramid from where the hand
+was at the press, between the press ray and the ray now (a rectangle on the plane a unit out along the
+press ray, its frame level with the world), is selected live through the active tool
+(`LevelEditor.Instance.selectionController` while the level is edited, `AddPiece.isEditingLevel`,
+else `AdvancedBlockEditor.Instance.selectionController`; picked by `active`, the level editor's tool
+was taken while a machine was built in its scene and refused every box): `Select(list, true, false, empty)` and
+`Deselect(list, false)` as Besiege's own box calls them, for what comes in and goes out again.
+Without Shift (the other hand's trigger) the selection is cleared when the box opens, with it added
+to. A press starts nothing where Besiege's own would not: on a menu, on a handle (`StatMaster.Mode`
+translating, rotating, scaling), with `hudOccluding` or `gizmoOccluding`, unless the tool `CanDrag`,
+or while simulating. Besiege's own rectangle (`Canvas_SelectionBox`) is no menu (`VrPanes.DuplicateTabs`): it floated
+as a window with handles. The pyramid is drawn into the eyes (`Sprites/Default`, light blue, see-through), its edges
+dashed (thin crosses of two quads, each dash 5 cm long with a 5 cm gap and 8 mm wide in the play
+space whatever the box's size, light and dark in turn; the pattern never slides along an edge: the
+edges from the hand count from the hand, the far rectangle's from the press ray's corner, and a dash's
+colour is its place's, so sweeping larger reveals dashes and smaller hides them, like an arm in a sleeve; Besiege's own rectangle is not dashed:
+`SelectionBoxBg`, a sliced 16 px sprite with a solid 2 px border, white at 14 %), just past the farthest thing it holds (holding nothing, to what the press ray met, at most 5 m):
+out to whatever the rays met, it reached ground 200 units off, inside the level's fog, unseen. An earlier version that added only what the
+ray passed over did not work for players. `BESIEGEVR_TEST_BOX=<seconds>` sweeps a box at the machine
+every 6 s, held 5 s, from 30 cm right of and below the head; in the level editor (opened straight from
+the title with `BESIEGEVR_CLICK_ISLAND=LevelEditor`, no game hosted) it first adds three huts by the
+machine (`LevelEditor.AddEntity(1002, …)`) and picks the level's move tool (`SetActiveTool`), so the
+box is the level objects'.
+
+**On the G2 through Oasis, SteamVR's generated binding misses the menu button.** The plugin suggests
+`/input/menu/click` for `close` on `hp/mixed_reality_controller`; SteamVR writes that into its generated
+binding (`~/.local/share/Steam/config/openxr/steam.app.346010_hpmotioncontroller_<n>_binding.json`) as
+`/user/hand/*/input/menu`, but the Oasis driver's controller has `/input/application_menu` and no
+`/input/menu`, so the menu button did nothing. Changing those two paths to `application_menu` in that
+file (or binding Close in SteamVR's binding screen) is the fix; SteamVR may write a new numbered file
+when the suggested bindings change.
+

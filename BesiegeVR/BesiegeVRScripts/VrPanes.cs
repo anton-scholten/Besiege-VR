@@ -182,10 +182,12 @@ namespace BesiegeVR
             return name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List";
         }
         /// <summary>The file browser's tabs again, large, as a canvas of their own across the top
-        /// of the screen; the browser shows the same tabs in its own corner.</summary>
+        /// of the screen; the browser shows the same tabs in its own corner. Also Besiege's own box
+        /// selection rectangle (`Canvas_SelectionBox`), which floated as a window with handles: in VR
+        /// the box is VrBoxSelect's pyramid.</summary>
         static bool DuplicateTabs(string name)
         {
-            return name.StartsWith("Tabs") && name.Contains("Canvas");
+            return name.StartsWith("Tabs") && name.Contains("Canvas") || name == "Canvas_SelectionBox";
         }
 
         static Rect Pad(Rect r, float m)
@@ -351,6 +353,22 @@ namespace BesiegeVR
                     if (IsModal(name)) ModalOpen = true;
                     if (VrSettings.FanUi && IsFanMenu(name) && VrFanUi.FanRects.TryGetValue(name, out r))
                         Add(name, r, clip, child);
+                    else if (name == IntersectName)
+                    {
+                        // Besiege's "intersection" warning: put at the pointer, the bottom of the window
+                        // cut it to a strip. The plugin holds it in the view (as the time dial); here it
+                        // is centred in the window and measured without its arrow, which points at the
+                        // block from the side: counted in, the card's left margin was twice the right.
+                        CentreWarning(child);
+                        if (WarningRect(child, out r)) Add(name, r, clip, child);
+                        else
+                        {
+                            measureSkip = child.Find("VIS/Arrow");
+                            bool got = MeshRect(child, clip, out r);
+                            measureSkip = null;
+                            if (got) Add(name, r, clip, child);
+                        }
+                    }
                     else if (MeshRect(child, clip, out r))
                     {
                         if (name == FileBrowser) r = TwoRows(r);
@@ -1613,6 +1631,59 @@ namespace BesiegeVR
         }
 
         /// <summary>The win screen's scale changes put back (VR stopped, or the screen closed).</summary>
+        public const string IntersectName = "INTERSECT WARNING";
+        static Transform warning;
+        static Vector3 warningWas, warningSet;
+
+        // The warning's dark card centred in the window, every frame while shown. Where Besiege
+        // puts it anew (another warning) is taken as its place, and put back when VR stops.
+        static void CentreWarning(Transform w)
+        {
+            Transform bg = w.Find("VIS/BG");
+            Renderer br = bg != null ? bg.GetComponent<Renderer>() : null;
+            Camera camera = CameraFor(w.gameObject.layer);
+            if (br == null || camera == null) return;
+            if (warning != w || w.position != warningSet)
+            {
+                warning = w;
+                warningWas = w.position;
+            }
+            Vector3 c = br.bounds.center;
+            Vector3 sp = camera.WorldToScreenPoint(c);
+            Vector3 to = camera.ScreenToWorldPoint(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, sp.z));
+            w.position += to - c;
+            warningSet = w.position;
+        }
+
+        // The warning's text and icon with one margin all round, as wide as its dark card allows on
+        // every side: cropped to the card, the text sat 25 px from its left edge and 9 from its top.
+        static bool WarningRect(Transform w, out Rect r)
+        {
+            r = new Rect();
+            Rect bg, text, icon;
+            if (!PartRect(w, "VIS/BG", out bg) || !PartRect(w, "VIS/Text", out text) || !PartRect(w, "VIS/Icon", out icon)) return false;
+            Rect c = Rect.MinMaxRect(Mathf.Min(text.xMin, icon.xMin), Mathf.Min(text.yMin, icon.yMin),
+                                     Mathf.Max(text.xMax, icon.xMax), Mathf.Max(text.yMax, icon.yMax));
+            float m = Mathf.Min(Mathf.Min(c.xMin - bg.xMin, bg.xMax - c.xMax), Mathf.Min(c.yMin - bg.yMin, bg.yMax - c.yMax));
+            if (m < 2f) return false;
+            r = Pad(c, m);
+            return true;
+        }
+
+        static bool PartRect(Transform w, string path, out Rect r)
+        {
+            r = new Rect();
+            Transform t = w.Find(path);
+            Renderer rend = t != null ? t.GetComponent<Renderer>() : null;
+            return rend != null && rend.enabled && VrFanUi.RendRect(rend, out r);
+        }
+
+        public static void RestoreWarning()
+        {
+            if (warning != null && warning.position == warningSet) warning.position = warningWas;
+            warning = null;
+        }
+
         public static void RestoreWin()
         {
             UndoButtons();

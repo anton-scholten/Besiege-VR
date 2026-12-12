@@ -33,7 +33,11 @@ namespace BesiegeVR
             }
             if (!MainOptionsMenu.HasInstance) return;
             MainOptionsMenu menu = MainOptionsMenu.CurrentInstance;
-            if (menu != null && menu == extended && menu.gameObject.activeInHierarchy) StyleReset(menu);
+            if (menu != null && menu == extended && menu.gameObject.activeInHierarchy)
+            {
+                StyleReset(menu);
+                TestReset();
+            }
             if (menu == null || menu == extended) return;
             extended = menu;
             try
@@ -103,6 +107,7 @@ namespace BesiegeVR
             object vrTab = Enum.ToObject(currentTabField.FieldType, VrTab);
             button.Click += () =>
             {
+                resetDone = false;
                 if ((int)currentTabField.GetValue(menu) != VrTab) openMenu.Invoke(menu, new object[] { vrTab });
             };
             VrLog.Info("options: VR MOD tab added");
@@ -158,46 +163,77 @@ namespace BesiegeVR
         static MethodInfo setDynamicText;
 
         // The reset option's widget: no arrows, and its text as written (the widget puts options in
-        // capitals). Looked for in the options window only, at most four times a second, while not
-        // found; a new page makes a new widget, which starts at "Click to reset" again.
+        // capitals). Besiege pools its option widgets and hands them to other rows as the page is
+        // rebuilt, so the one holding the option is checked every frame: a widget that no longer
+        // holds it gets its arrows back, and the new holder loses them. Looked for in the options
+        // window only, at most four times a second, while none holds it.
         static void StyleReset(MainOptionsMenu menu)
         {
             if (resetOption == null) return;
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            if (widgetOption == null)
+            {
+                Type w = typeof(EnumNormalWidget);
+                widgetOption = w.GetField("enumOption", any);
+                widgetText = w.GetField("optionText", any);
+                widgetPrev = w.GetField("prevBtn", any);
+                widgetNext = w.GetField("nextBtn", any);
+                widgetClick = w.GetMethod("OnClicked", any);
+            }
+            if (widgetOption == null || widgetText == null) return;
+            if (resetWidget != null && (!resetWidget.gameObject.activeInHierarchy || widgetOption.GetValue(resetWidget) != resetOption))
+            {
+                Arrows(resetWidget, true);
+                resetWidget = null;
+            }
             if (resetWidget == null)
             {
                 if (Time.unscaledTime < nextSearch) return;
                 nextSearch = Time.unscaledTime + 0.25f;
-                const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-                if (widgetOption == null)
-                {
-                    Type w = typeof(EnumNormalWidget);
-                    widgetOption = w.GetField("enumOption", any);
-                    widgetText = w.GetField("optionText", any);
-                    widgetPrev = w.GetField("prevBtn", any);
-                    widgetNext = w.GetField("nextBtn", any);
-                }
-                if (widgetOption == null || widgetText == null) return;
-                foreach (EnumNormalWidget w in menu.GetComponentsInChildren<EnumNormalWidget>())
+                menu.GetComponentsInChildren<EnumNormalWidget>(false, widgets);
+                foreach (EnumNormalWidget w in widgets)
                     if (widgetOption.GetValue(w) == resetOption)
                     {
                         resetWidget = w;
                         break;
                     }
                 if (resetWidget == null) return;
-                resetDone = false;
                 resetShown = null;
-                foreach (FieldInfo f in new[] { widgetPrev, widgetNext })
-                {
-                    UIButton b = f != null ? f.GetValue(resetWidget) as UIButton : null;
-                    if (b != null) b.gameObject.SetActive(false);
-                }
             }
+            // Every frame: anything that switched them back on is undone at once.
+            Arrows(resetWidget, false);
             string want = resetDone ? DoneText : ResetText;
             if (want == resetShown) return;
             resetShown = want;
             // DynamicText lives in an assembly the mod does not reference: through reflection.
             if (setDynamicText == null) setDynamicText = typeof(ReferenceMaster).GetMethod("SetDynamicText", BindingFlags.Public | BindingFlags.Static);
             if (setDynamicText != null) setDynamicText.Invoke(null, new object[] { widgetText.GetValue(resetWidget), want });
+        }
+        static readonly List<EnumNormalWidget> widgets = new List<EnumNormalWidget>();
+        static MethodInfo widgetClick;
+
+        static void Arrows(EnumNormalWidget w, bool on)
+        {
+            if (w == null) return;
+            UIButton prev = widgetPrev != null ? widgetPrev.GetValue(w) as UIButton : null;
+            UIButton next = widgetNext != null ? widgetNext.GetValue(w) as UIButton : null;
+            if (prev != null && prev.gameObject.activeSelf != on) prev.gameObject.SetActive(on);
+            if (next != null && next.gameObject.activeSelf != on) next.gameObject.SetActive(on);
+        }
+
+        // BESIEGEVR_TEST_RESET=<seconds>: that long after the reset option's widget is found, clicks
+        // it as the mouse would (its label), for a screenshot of "Done".
+        static float testResetAt = -1f;
+        static void TestReset()
+        {
+            if (resetWidget == null || widgetClick == null) return;
+            string v = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_RESET");
+            if (string.IsNullOrEmpty(v)) return;
+            if (testResetAt < 0f) testResetAt = Time.unscaledTime + VrSettings.Parse(v, 3f);
+            if (testResetAt == 0f || Time.unscaledTime < testResetAt) return;
+            testResetAt = 0f;
+            VrLog.Info("test: clicking \"" + ResetText + "\"");
+            widgetClick.Invoke(resetWidget, null);
         }
 
         class ActionOption : MainOptionsMenu.OptionsCategory.StringEnumOption
@@ -242,6 +278,22 @@ namespace BesiegeVR
             resolution.getDefault = () => 100f;
             resolution.getIncrement = () => 5f;
             options.Add(resolution);
+
+            // The fanned toolbars' arc radius (fanRadius): larger is flatter.
+            MainOptionsMenu.OptionsCategory.ValueOption fan = new MainOptionsMenu.OptionsCategory.ValueOption();
+            fan.mod = true;
+            fan.name = "Toolbar arc radius %";
+            fan.Min = 50f;
+            fan.Max = 300f;
+            fan.getFunc = () => Mathf.Round(VrSettings.FanRadius * 100f);
+            fan.setFunc = x =>
+            {
+                VrSettings.FanRadius = Mathf.Clamp(x / 100f, 0.5f, 3f);
+                Changed();
+            };
+            fan.getDefault = () => 100f;
+            fan.getIncrement = () => 10f;
+            options.Add(fan);
 
             MainOptionsMenu.OptionsCategory.StringEnumOption rate = new MainOptionsMenu.OptionsCategory.StringEnumOption();
             string[] rates = { "auto", "full", "half", "off" };

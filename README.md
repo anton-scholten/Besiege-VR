@@ -60,17 +60,17 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | | Aim the left controller | Points only; carries a menu by its handles |
 | | Right trigger | Left click |
 | | Right grip | On a menu: right click. In the world: `Delete`, removes the block or level object pointed at (held: keeps deleting) |
-| `Shift` | Left trigger, held | Shift: click more blocks to add them to the selection, fine moves |
+| `Shift` | Left trigger, held | Shift: click more blocks to add them to the selection, fine moves; with a box (below) it adds to the selection |
+| | Right trigger held, sweep the ray | Box selection: a see-through pyramid from your hand selects every block or level object inside it |
 | | Left grip, held, and turn the wrist | Time knob: turn clockwise for faster, anticlockwise for slower, half a turn from 0 to 200 %; a dial in front of you, a little low, shows the time scale, catching at every 25 % |
 | | Left stick | Walk where you look |
 | | Right stick up/down / left/right | Move yourself up / down; orbit the camera round what it looks at (push left, the view turns left). The same with the ray on a menu, where up/down also scrolls it |
 | | Right stick click | Middle click: centre the camera on what you point at (and undo your walking and rising) |
-| | Right stick held down 2 s | Reset the camera, as `F1`; from 1 s a dial counts it down ("Recenter view") |
-| `F1` | Left stick click | Reset the camera, as Besiege's `F1` (and undo your walking and rising) |
+| | Right stick held down 1.5 s | Reset the camera, as `F1`; from 0.3 s a dial counts it down ("RECENTER VIEW") |
 | | Right A | `Space`: start / stop the simulation |
+| `R` | Right B | Rotate the block or level object you are about to place (Besiege's rotate key, whatever it is bound to) |
 | | Menu button | `Escape`: close, back, pause (which button on which controller: below) |
 | `Alt+V` | | VR on / off |
-| `Alt+R` | | Recentre (SteamVR's own recentre works too) |
 | `Alt+=` / `Alt+-` | | Bigger / smaller world |
 
 **Left-handed:** "Left-handed controls" in the VR MOD options tab swaps the two hands' jobs: the
@@ -94,6 +94,19 @@ they are put on. Close / back (`Escape`) is:
 A Vive wand has no A: give simulate a button there.
 The buttons press Besiege's keys inside the game, so they work whichever window has the
 keyboard.
+
+**Machine keys:** while your machine runs, a menu shows every key mapped on it, drawn as Besiege's
+own key caps (in rows of six). Point at a key and hold the trigger to hold that key down: fire a
+cannon, steer, anything bound to a key. The keys float on their own, like the toolbar buttons, and
+light red while held, from the menu or the keyboard. Like any menu it can be moved, pinned, or docked to a controller by its handles.
+
+**God tools** (the "VR GOD" buttons in Besiege's settings fold-out, under its own GOD toggles; one at a time, click again for off): *Bats* turns both controllers into long rods
+you can hit things with; *Wind* blows along your pointing ray while you hold the trigger in the
+world during a simulation; *Meteor* drops a burning rock from the sky where you point, each pull of the
+trigger; *Sun ray* shines a beam of sunlight down from the sky where you point while you hold the
+trigger, setting things on fire.
+
+**Toolbar arc radius** (VR MOD options tab, 50-300 %): how strongly the fanned toolbars curve; larger is flatter.
 
 Winning a level brings the win screen up in front of you, fixed to your view, with confetti
 falling all round.
@@ -127,6 +140,9 @@ on your left controller, the tools above the blocks ("Menu window positions" put
 on the other controller to split them.
 They are always fanned in VR (`vr fan off` in the console brings back Besiege's flat bars
 until the game restarts).
+The small buttons in a tool's corner (set the machine on the ground, reset rotation, and in the
+level editor reset rotation and edit grid) take the whole of that corner of their tool, out to its
+edges, so they are easy to point at.
 
 Under the tools are two arcs: the time scale, whose white knob you drag along it (it catches at
 every 25 % from 0 to 200 %, and follows the automatic time scale when that is on), and below it

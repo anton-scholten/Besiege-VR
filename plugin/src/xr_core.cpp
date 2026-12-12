@@ -46,15 +46,44 @@ constexpr float kHandleLine = 0.006f;      // line thickness; the ends are round
 float cornerLeg(float w, float h) {
     return std::min(std::max(0.02f, std::min(0.06f * std::sqrt(w * w + h * h), 0.05f)), 0.5f * std::min(w, h));
 }
-// The free stretch of the handle line between the move bar's right end and the resize corner's
-// left end, in metres from the menu's left edge; false when there is no room for the pin dot.
-bool pinDot(float w, float h, float& x0, float& x1) {
-    const float bar = std::min(std::max(w * 0.4f, 0.04f), 0.2f);
-    x0 = (w + bar) / 2;
-    x1 = w + kHandleGap + kHandleLine - cornerLeg(w, h);
-    return x1 - x0 >= 3 * kHandleLine;
-}
 constexpr float kFrameSide = kHandleGap + kHandleLine + 0.002f;   // margin left and right
+// Where the three handles stand on the line under a menu, metres from its left edge: the move
+// bar (barX0..barX1), the pin dot's middle (dotX) and the resize corner's legs (leg, both equal).
+// The bar is centred, 40 % of the width (4-20 cm), and the dot halfway between its end and the
+// corner's. Where that leaves the dot no room (three line widths between bar and corner), on thin
+// or small menus, the corner's legs shrink first (to two line widths), then the bar (to three), and
+// then the bar moves left, into the frame's margin at most: the pin dot was left out there, and a
+// thin menu could not be pinned. `tight`: shrunk, so the hit areas keep to their own stretch.
+struct HandleLayout {
+    float barX0, barX1, leg, dotX;
+    bool dot, tight;
+};
+HandleLayout handleLayout(float w, float h) {
+    const float line = kHandleLine, need = 3 * line;
+    const float right = w + kHandleGap + line;  // the corner's outer edge
+    HandleLayout l;
+    float bar = std::min(std::max(w * 0.4f, 0.04f), 0.2f);
+    l.leg = cornerLeg(w, h);
+    l.barX0 = (w - bar) / 2;
+    l.barX1 = (w + bar) / 2;
+    l.tight = right - l.leg - l.barX1 < need;
+    if (l.tight) {
+        l.leg = std::max(std::min(l.leg, right - l.barX1 - need), std::min(l.leg, 2 * line));
+        if (right - l.leg - l.barX1 < need) {
+            bar = std::max(std::min(bar, (right - l.leg - need) * 2 - w), std::min(bar, need));
+            l.barX0 = (w - bar) / 2;
+            l.barX1 = (w + bar) / 2;
+        }
+        if (right - l.leg - l.barX1 < need) {
+            l.barX1 = right - l.leg - need;
+            l.barX0 = std::max(l.barX1 - bar, -kFrameSide + 0.001f);
+            l.barX1 = std::max(l.barX1, l.barX0 + line);
+        }
+    }
+    l.dot = right - l.leg - l.barX1 >= need - 0.0001f;
+    l.dotX = (l.barX1 + right - l.leg) / 2;
+    return l;
+}
 constexpr float kFrameBelow = kHandleGap + kHandleLine + 0.002f;  // margin below
 // Premultiplied, with alpha: Besiege's dark see-through panels, and its red under the mouse.
 constexpr float kHandleColor[4] = {0.02f * 0.72f, 0.022f * 0.72f, 0.027f * 0.72f, 0.72f};
@@ -1020,7 +1049,9 @@ struct XrHelper::Impl {
     // of the play space (kCommunityPitch below the eye, kCommunityDistance out), mirror images:
     // each centre the same way out from it, each facing the origin, so turned alike. The gap
     // between them is 2 x kBannerGap. Placed every frame (no handles); the pane loop turns them.
-    static constexpr float kBannerGap = 0.06f, kBannerScale = 1.6f;
+    static constexpr float kBannerGap = 0.16f, kBannerScale = 1.6f;  // half the gap between them (0.06 crowded the middle)
+    float bannerEyeY = 0;
+    uint64_t bannerPlacedFrame = 0;
     static constexpr float kCommunityPitch = -40.0f * kPi / 180.0f, kCommunityDistance = 1.2f;
     void placeTitleBanner(const Pane& p, PaneState& s) {
         const bool banner = p.name == "Title_DLC_WISHLIST";
@@ -1028,8 +1059,13 @@ struct XrHelper::Impl {
         s.hand = -1;
         if (banner) s.scale = kBannerScale;
         const float mpp = metresPerPixel();
+        // At the eye height the head had when the title came up, kept while it shows: taken every
+        // frame, both rose and fell with the head (and the right stick's rise), while the logo and
+        // the corner menus stand still.
+        if (frameCount - bannerPlacedFrame > 30) bannerEyeY = head.position.y;
+        bannerPlacedFrame = frameCount;
         V3 centre = ahead(0, kCommunityPitch, kCommunityDistance);
-        centre.y += head.position.y;
+        centre.y += bannerEyeY;
         const XrQuaternionf o = facing(centre, {0, 0, 0});
         // Half of each one's width, the other's from its pane and state when it is shown.
         float bw = 0, jw = 0;
@@ -1627,16 +1663,21 @@ struct XrHelper::Impl {
     mutable std::unordered_map<std::string, float> flagYaw;  // each flag's centre yaw, from its size (set where the targets are sized)
     static constexpr float kFlagWidth = 1.0f;     // a flag group: metres across at most
     static constexpr float kFlagHeight = 1.6f;    // metres high at most
-    // Menus held in the view by name: the dial and the win screen's flags. No handles, never in space.
-    static bool viewFixed(const std::string& name) { return knobDial(name) || winFlag(name); }
+    // Besiege's "intersection" warning (a block placed into another): put by the game at the
+    // pointer, it is held where the time dial shows, as a notice to read; no handles, no clicks.
+    static bool intersectWarning(const std::string& name) { return name == "INTERSECT_WARNING"; }
+    // Menus held in the view by name: the dial, the intersection warning and the win screen's
+    // flags. No handles, never in space.
+    static bool viewFixed(const std::string& name) { return knobDial(name) || intersectWarning(name) || winFlag(name); }
     PaneState viewFixedState(const std::string& name, PaneState s) const {
         s.view = true;
         s.hand = -1;
         auto fy = flagYaw.find(name);
         const float yaw = fy != flagYaw.end() ? fy->second : kFlagEdge - 0.4f;
         s.yaw = name == "WinFlagL" ? -yaw : name == "WinFlagR" ? yaw : 0.0f;
-        s.pitch = knobDial(name) ? kDialPitch : 0.0f;
-        s.dist = knobDial(name) ? kDialDistance : kWinDistance;
+        const bool dialPlace = knobDial(name) || intersectWarning(name);
+        s.pitch = dialPlace ? kDialPitch : 0.0f;
+        s.dist = dialPlace ? kDialDistance : kWinDistance;
         return s;
     }
 
@@ -1692,15 +1733,14 @@ struct XrHelper::Impl {
         };
         const float left = kFrameSide, right = kFrameSide + tw;
         const float line0 = th + kHandleGap, line1 = line0 + kHandleLine;
-        const float bar = clampf(tw * 0.4f, 0.04f, 0.2f);
-        capsule(left + (tw - bar) / 2, line0, left + (tw + bar) / 2, line1, (lit & 1) != 0);
-        const float leg = cornerLeg(tw, th), up = leg;
+        const HandleLayout hl = handleLayout(tw, th);
+        capsule(left + hl.barX0, line0, left + hl.barX1, line1, (lit & 1) != 0);
+        const float leg = hl.leg, up = leg;
         const float outR = right + kHandleGap;
         capsule(outR, line1 - up, outR + kHandleLine, line1, (lit & 2) != 0);              // up the side
         capsule(outR + kHandleLine - leg, line0, outR + kHandleLine, line1, (lit & 2) != 0);  // along the bottom
-        float p0, p1;
-        if (pinDot(tw, th, p0, p1)) {   // a dot, red while pointed at or the menu is pinned to the view
-            const float cx = left + (p0 + p1) / 2;
+        if (hl.dot) {   // a dot, red while pointed at or the menu is pinned to the view
+            const float cx = left + hl.dotX;
             capsule(cx - kHandleLine / 2, line0, cx + kHandleLine / 2, line1, (lit & 4) != 0);
         }
     }
@@ -1792,6 +1832,7 @@ struct XrHelper::Impl {
     }
 
     // The menus on show this frame, placed, for controllers and layers.
+    static constexpr float kMinMenuScale = 0.25f;  // the resize corner's least, of Besiege's own size
     static constexpr float kPopupScale = 1.6f;  // popups on the bars, shown larger (targets())
 
     std::vector<PaneTarget> targets() const {
@@ -1897,7 +1938,7 @@ struct XrHelper::Impl {
                 }
                 t.pose = localPose(viewFixedState(p.name, s->second));
                 t.back = false;
-                t.noHit = knobDial(p.name);
+                t.noHit = knobDial(p.name) || intersectWarning(p.name);
             }
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
@@ -1948,22 +1989,25 @@ struct XrHelper::Impl {
                         r.pose = paneSurfacePose(t, (x0 + x1) / 2, (y0 + y1) / 2, 0.002f);
                         out.push_back(r);
                     };
-                    const float half = clampf(t.width * 0.4f, 0.04f, 0.2f) / 2 + kHandleReach;
-                    add(bar, -half, -hh - outer, half, -hh);
+                    // Shrunk to fit the pin dot (handleLayout), each is hit only up to halfway to
+                    // the next, or the bar's and the corner's reach covered the dot.
+                    const HandleLayout hl = handleLayout(t.width, t.height);
+                    const float leg = hl.leg, up = leg;
+                    const float rightEdge = hw + kHandleGap + kHandleLine;
+                    const float gapR = (rightEdge - leg) - (hl.barX1 - hw);   // bar end to corner, metres
+                    const float inner = hl.tight ? std::min(kHandleReach, gapR / 4) : kHandleReach;
+                    add(bar, hl.barX0 - hw - kHandleReach, -hh - outer, hl.barX1 - hw + inner, -hh);
                     PaneTarget corner = bar;
                     corner.name = "@size:" + p.name;
-                    const float leg = cornerLeg(t.width, t.height), up = leg;
-                    const float rightEdge = hw + kHandleGap + kHandleLine;
                     add(corner, hw, -hh - outer, rightEdge + kHandleReach, -hh - kHandleGap - kHandleLine + up + kHandleReach);
-                    add(corner, rightEdge - leg - kHandleReach, -hh - outer, hw, -hh);
+                    add(corner, rightEdge - leg - inner, -hh - outer, hw, -hh);
                     // The pin dot, halfway between the bar's end and the corner's, hit up to
                     // halfway to either (with a reach round it when there is room).
-                    float px0, px1;
-                    if (pinDot(t.width, t.height, px0, px1)) {
+                    if (hl.dot) {
                         PaneTarget pin = bar;
                         pin.name = "@pin:" + p.name;
-                        const float mid = (px0 + px1) / 2 - hw;   // from the menu's centre
-                        const float half = std::min(kHandleLine / 2 + kHandleReach, (px1 - px0) / 2);
+                        const float mid = hl.dotX - hw;   // from the menu's centre
+                        const float half = std::min(kHandleLine / 2 + kHandleReach, hl.tight ? gapR / 2 - inner : gapR / 2);
                         add(pin, mid - half, -hh - outer, mid + half, -hh);
                     }
                 } else {
@@ -2443,7 +2487,10 @@ struct XrHelper::Impl {
             if (it == states.end()) continue;
             auto base = resizeBase.find(resize.first);
             if (base == resizeBase.end()) base = resizeBase.insert({resize.first, it->second.scale}).first;
-            it->second.scale = clampf(base->second * resize.second, 0.1f, 4.0f);
+            // Never under a quarter of the size Besiege draws it at (scale 1): at a tenth a menu
+            // was too small to read or to find its handles again. One smaller already (docked,
+            // shrunk) does not jump up when taken by its corner.
+            it->second.scale = clampf(base->second * resize.second, std::min(kMinMenuScale, base->second), 4.0f);
             statesDirty = true;
         }
         for (const std::string& name : result.resizeEnds) resizeBase.erase(name);

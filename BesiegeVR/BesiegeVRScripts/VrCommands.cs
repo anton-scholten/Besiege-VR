@@ -128,7 +128,7 @@ namespace BesiegeVR
         /// <summary>Every active object under `t`, with what draws it (BESIEGEVR_DUMP_TREE).</summary>
         public static void DumpTree(Transform t, string indent)
         {
-            string what = t.gameObject.activeSelf ? "" : " (off)";
+            string what = "";
             Renderer r = t.GetComponent<Renderer>();
             if (r != null && r.enabled)
             {
@@ -143,7 +143,13 @@ namespace BesiegeVR
                 if (VrFanUi.RendRect(r, out rect)) what += " at " + rect;
                 what += "]";
             }
-            if (t.GetComponent<Collider>() != null) what += " collider";
+            Collider col = t.GetComponent<Collider>();
+            if (col != null)
+            {
+                what += " collider" + (col.enabled ? "" : " (off)");
+                BoxCollider box = col as BoxCollider;
+                if (box != null) what += " box c=" + box.center.ToString("F2") + " s=" + box.size.ToString("F2");
+            }
             string parts = "";
             foreach (Component c in t.GetComponents<Component>())
                 if (c != null && !(c is Transform)) parts += c.GetType().ToString().Replace("UnityEngine.", "") + " ";
@@ -153,8 +159,64 @@ namespace BesiegeVR
             if (rt != null) what += " rect=" + rt.rect.ToString("F0") + " anchors=" + rt.anchorMin.ToString("F2") + rt.anchorMax.ToString("F2");
             UnityEngine.UI.Graphic gr = t.GetComponent<UnityEngine.UI.Graphic>();
             if (gr != null) what += " graphic=" + (gr.enabled ? "on" : "off") + " a=" + gr.color.a.ToString("F2");
-            VrLog.Info("tree " + indent + t.name + what);
+            VrLog.Info("tree " + indent + t.name + (t.gameObject.activeSelf ? "" : " (off)") + what);
             foreach (Transform c in t) DumpTree(c, indent + "  ");
+        }
+
+        /// <summary>
+        /// Every level object Besiege keeps (`_PERSISTENT`'s OBJECTS/Prefabs, the Unused folder too),
+        /// with its folder, category, ID, DLC and the parts that matter for a god tool
+        /// (BESIEGEVR_DUMP_PREFABS).
+        /// </summary>
+        public static void DumpPrefabs()
+        {
+            PrefabMaster master = Object.FindObjectOfType<PrefabMaster>();
+            Transform container = master != null ? master.transform.Find("OBJECTS/Prefabs") : null;
+            if (container == null)
+            {
+                VrLog.Info("prefabs: no OBJECTS/Prefabs");
+                return;
+            }
+            // DlcManager is internal: its prefab ID -> DLC map through reflection.
+            System.Collections.IDictionary dlcTypes = null;
+            System.Type dm = typeof(PrefabMaster).Assembly.GetType("BesiegeDlc.DlcManager");
+            if (dm != null)
+            {
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                System.Reflection.PropertyInfo inst = dm.GetProperty("Instance", any);
+                System.Reflection.FieldInfo instF = inst == null ? dm.GetField("Instance", any) : null;
+                object manager = inst != null ? inst.GetValue(null, null) : instF != null ? instF.GetValue(null) : null;
+                System.Reflection.FieldInfo map = dm.GetField("levelPrefabs", any);
+                if (manager != null && map != null) dlcTypes = map.GetValue(manager) as System.Collections.IDictionary;
+            }
+            VrLog.Info("prefabs: DLC map " + (dlcTypes != null ? dlcTypes.Count + " entries" : "not found"));
+            for (int f = 0; f < container.childCount; f++)
+            {
+                Transform folder = container.GetChild(f);
+                for (int i = 0; i < folder.childCount; i++)
+                {
+                    Transform t = folder.GetChild(i);
+                    LevelPrefab lp = t.GetComponent<LevelPrefab>();
+                    string dlc = "";
+                    if (lp != null && dlcTypes != null)
+                    {
+                        object found = null;
+                        System.Collections.IDictionary map = dlcTypes;
+                        if (map.Contains(lp.ID)) found = map[lp.ID];
+                        if (found != null) dlc = " dlc=" + found;
+                    }
+                    string parts = "";
+                    foreach (Component c in t.GetComponentsInChildren<Component>(true))
+                    {
+                        if (c == null) continue;
+                        string n = c.GetType().Name;
+                        if (n.Contains("Explo") || n.Contains("Fire") || n == "Rigidbody" || n.Contains("Particle") || n == "Light"
+                            || n.Contains("Laser") || n.Contains("Meteor") || n.Contains("Asteroid") || n.Contains("Bomb") || n.Contains("Damage"))
+                            if (!parts.Contains(" " + n)) parts += " " + n;
+                    }
+                    VrLog.Info("prefab " + folder.name + "/" + t.name + (lp != null ? " id=" + lp.ID + " cat=" + lp.category : " (no LevelPrefab)") + dlc + " |" + parts);
+                }
+            }
         }
 
         public static void Dump()

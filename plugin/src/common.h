@@ -29,6 +29,7 @@ inline constexpr uint32_t kKeyDelete = 4;       // Delete: removes what the mous
 inline constexpr uint32_t kKeyResetCamera = 8;  // F1
 // 16 was the arrange-mode toggle (arrange mode is gone); not to be reused.
 inline constexpr uint32_t kKeyShift = 32;       // Left Shift: add to a selection
+inline constexpr uint32_t kKeyRotate = 64;      // Besiege's rotate key (R): the block or object to place
 
 // Window pixels, top-left origin.
 struct Rect {

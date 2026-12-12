@@ -167,7 +167,9 @@ namespace BesiegeVR
             // The time scale's value just under its arc, then the progress arc.
             rProgress = rTime - wTime * 0.5f - LabelPixels - 18f - wProgress * 0.5f;
             // As long as the bar's longest row, so the arcs read as part of the fan.
-            span = Mathf.Clamp(widest / Mathf.Max(1f, rTime) * Mathf.Rad2Deg, 40f, 110f);
+            // As wide as the buttons above, whatever the fan's radius (fanRadius): a fixed least
+            // span stretched it far past them on a flat fan.
+            span = Mathf.Clamp(widest / Mathf.Max(1f, rTime) * Mathf.Rad2Deg, 8f, 160f);
             if (rProgress - wProgress < tallest) return;
             float half = span * 0.5f * Mathf.Deg2Rad;
             float outer = rTime + wTime * 0.5f;
@@ -326,7 +328,7 @@ namespace BesiegeVR
                 SetScale(want);
                 scale = Scale();
             }
-            DrawDial(Mathf.Clamp01(scale / Max), true, Percent(scale), "Time scale", backing);
+            DrawDial(Mathf.Clamp01(scale / Max), true, Percent(scale), "TIME SCALE", backing);
         }
 
         /// <summary>The camera reset's countdown on the same dial: the right stick held `seconds`
@@ -341,10 +343,10 @@ namespace BesiegeVR
                 return;
             }
             DrawDial(seconds / RecenterSeconds, false, seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s",
-                     "Recenter view", backing);
+                     "RECENTER\nVIEW", backing);
         }
 
-        public const float RecenterShowSeconds = 1f, RecenterSeconds = 2f;
+        public const float RecenterShowSeconds = 0.3f, RecenterSeconds = 1.5f;
 
         // The dial: a band filled to `f` (0..1), the time scale's ticks if `ticks`, `value` large in
         // the middle and `caption` under it.
@@ -402,7 +404,8 @@ namespace BesiegeVR
             {
                 if (dialCaption.text != caption) dialCaption.text = caption;
                 dialCaption.color = new Color(1f, 1f, 1f, 0.75f);
-                dialCaption.transform.localPosition = new Vector3(0f, -34f, lift);
+                // Two lines (RECENTER / VIEW) sit lower, clear of the value.
+                dialCaption.transform.localPosition = new Vector3(0f, caption.IndexOf('\n') >= 0 ? -50f : -34f, lift);
             }
         }
 

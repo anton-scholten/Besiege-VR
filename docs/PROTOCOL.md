@@ -66,8 +66,8 @@ Answer `200`, 280 bytes, little-endian:
 | 212 | f32 | the time knob, if flags bit 6: the left grip holds it (pressed anywhere); degrees the wrist has turned about the controller's pointing axis since, clockwise as the player sees it. The mod moves Besiege's time scale 100 % per 120° from where it was when taken |
 | 216 | 28 bytes | left controller's aim pose, if flags bit 16: its ray is on no menu (the mod answers with `ra`) |
 | 244 | 28 bytes | right controller's aim pose, if flags bit 17 |
-| 272 | u32 | Besiege keys the controllers hold down: bit 0 Space (simulate), 1 Escape, 2 Delete (right grip in the world), 3 F1 (camera reset), 5 Left Shift (the other hand's trigger); 4 is retired (arrange mode). The mod presses them in the game through the loader's patched `Input.GetKey`, from the frame after it reads them |
-| 276 | f32 | the right stick held for a camera reset: seconds so far, 0 when not held or once the reset (`F1`, at 2 s) went out. The mod shows its countdown dial from 1 s |
+| 272 | u32 | Besiege keys the controllers hold down: bit 0 Space (simulate), 1 Escape, 2 Delete (right grip in the world), 3 F1 (camera reset), 5 Left Shift (the other hand's trigger), 6 Besiege's Rotate key (B, whatever Rotate is bound to); 4 is retired (arrange mode). The mod presses them in the game through the loader's patched `Input.GetKey`, from the frame after it reads them |
+| 276 | f32 | the right stick held for a camera reset: seconds so far, 0 when not held or once the reset (`F1`, at 1.5 s) went out. The mod shows its countdown dial from 0.3 s |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR

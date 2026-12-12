@@ -104,7 +104,7 @@ for the ray jump and the block pop-ups as well as stutter:
 - [x] (redone with task 8, uGUI's state added) **`IslandPickCheck`**: on the islands, a ray that meets a level while Unity's mouse events hit
   nothing for 3 s logs the cameras, masks and uGUI under the pointer, once a scene (a diagnostic for
   task 8).
-- [ ] **Profiling**: `BESIEGEVR_PROFILE=alloc` for the kilobytes per section, kept apart from plain
+- [x] **Profiling**: `BESIEGEVR_PROFILE=alloc` for the kilobytes per section, kept apart from plain
   profiling (heap reads at every mark were suspected in a level-load crash, 1 in 5). Also the
   `docs/STUTTER.md` write-up of the sleeping-cores cause and its measurements.
 

@@ -47,10 +47,21 @@ box and how many of 25 rays from the eye over that box reach it (`islands: <leve
 Monado's simulated window opens over the middle of the screen and takes the pointer there: move
 it aside (`XMoveWindow`) before clicking the game through XTest. `BESIEGEVR_CLICK_ISLAND` takes
 `LevelSelect` (Ipsilon), `LevelSelect2` (Tolbrynd), `LevelSelect3` (Valfross), `LevelSelect4`
-(Krolmar) or `LevelEditor`; `BESIEGEVR_CLICK_LEVEL=<LoadALevel object>` then clicks that level 8 s
+(Krolmar) or `LevelEditor` (the level editor straight from the title, scene `MasterSceneMultiplayer`,
+building a machine; nothing has to be hosted, and level objects are there to place and select); `BESIEGEVR_CLICK_LEVEL=<LoadALevel object>` then clicks that level 8 s
 after the islands load (Ipsilon's first is `Cottage`). For the progress arc: Cottage, load the
 machine `1st_level_test` and start it, which wins the level.
 `BESIEGEVR_TRACE_HOVER=buttons` adds where each tool button's collider is, in the game's pixels.
+`BESIEGEVR_TRACE_SUB=1` logs why a small button in a big one's corner was not given that corner
+(`VrSubButtons`); the ones given it are always logged, with what a ray through the far corner meets.
+`BESIEGEVR_TEST_KEYMENU=Keypad4,UpArrow,Mouse0,...` (KeyCode names) gives the machine keys menu those
+keys when the simulation starts (press Play with `BESIEGEVR_TEST_KEYS="1@70~0.2"`).
+`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that god tool at the machine from 10 m while it simulates
+(a meteor every 3 s); the log counts the wind's bodies every 2 s and names each meteor's target.
+`BESIEGEVR_DUMP_PREFABS=1` (with `BESIEGEVR_DUMP_AT`) logs every level object Besiege keeps, with its
+category, ID, DLC and its fire, explosion and physics parts.
+`BESIEGEVR_TEST_RESET=<seconds>` clicks the VR MOD tab's "Menu window positions" that long after it
+shows (open the tab with `BESIEGEVR_CLICK_UI="HUD Cam/AlignTopRight/OPTIONS;~BesiegeVR Tab"`).
 `BESIEGEVR_TRACE_HOVER=blocks` adds the block bar's buttons the same way and every raised part's
 content and tile; hover one (times 1.5 in a 4K window) and the block's card rises. Monado's
 window and the game window are captured whole with `spectacle -b -n -f -o <file>` (ImageMagick's
@@ -70,7 +81,8 @@ name, e.g. `BARREN EXPANSE`, `CREDITS`, or build index) 20 s after the start and
 title has loaded (a slow start was still in `INITIALISER` at 20 s, and the switch did nothing), and `BESIEGEVR_STATS_EVERY=15`
 logs `vr stats` every 15 s; with `BESIEGEVR_PROFILE=1` as well, the mod's main-thread time by
 section (ms a frame: `detect`, `fan.apply` and its `fa.*` parts, `eyes`, `ui.*`, `titlefx`...).
-Each section also shows the kilobytes it allocated a frame (`/13k`), and every frame over 1.5
+With `BESIEGEVR_PROFILE=alloc` instead, each section also shows the kilobytes it allocated a frame (`/13k`;
+the heap read at every mark was suspected in a level-load crash, so plain profiling leaves it out), and every frame over 1.5
 times the target is logged as `spike:` with its sections and whether a garbage collection ran
 in it; `stats frames:` gives the shortest and longest frame, the long ones, collections and the
 heap ([STUTTER.md](STUTTER.md)).
@@ -301,3 +313,16 @@ What to look at after changing any of these; none of it can be seen without a he
 - Pacing: `vr stats` ends with `held to 90 fps (auto)` (or 45 after `game at .. fps ...: holding
   it to 45` in `Player.log`). `vr.log`'s `missed` column stays near 0;
   `vrcmd --stats` (see MODDING-NOTES) gives SteamVR's own dropped-frame count.
+
+`BESIEGEVR_TEST_WALK=x,y,z` stands the player that far off on the islands (play-space metres, x and z
+along the view), for a test of what is seen from there.
+
+Box selection: `BESIEGEVR_TEST_BOX=<seconds>` sweeps a box at the machine every 6 s (held 5 s) from
+where a right hand would be. In a level (`BESIEGEVR_CLICK_ISLAND=LevelSelect BESIEGEVR_CLICK_LEVEL=Cottage`,
+with `BESIEGEVR_CLICK_UI=~Translate Tool` for Besiege's `CanDrag`) it selects blocks; with
+`BESIEGEVR_CLICK_ISLAND=LevelEditor` it adds three huts and picks the level's move tool first, and
+selects level objects. The log says `box select: opened with BlockSelectionTool` or
+`EntitySelectionTool`, then `N in`; the eye shows the pyramid with its dashes and the selected outline.
+`BESIEGEVR_TEST_INTERSECT=<seconds>` shows Besiege's intersection warning every second from then
+(`IntersectWarning.Warning()`), as when a block is placed into another; the `menus:` line then has
+`INTERSECT_WARNING`, and the eye shows it below the line of sight.

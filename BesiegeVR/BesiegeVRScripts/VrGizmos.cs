@@ -59,6 +59,10 @@ namespace BesiegeVR
         TransformTool dragging;
         Vector3 dragFacing, lastRing;
         bool haveRing;
+        float ringRadius;
+        // The ray a held handle follows turns this much of the hand's turn (its origin moves with
+        // the hand in full). Players asked for 1:1 again after trying a half.
+        const float DragGain = 1f;
         float nextDragLog;
         float nextScan;
         int scanScene = -1;
@@ -126,6 +130,10 @@ namespace BesiegeVR
         /// drag began, the offset of the grab taken again on that plane; turning by the angle the
         /// ray swept round the ring (its hit on the ring's plane about the handle's middle), added to
         /// the tool's own angle. Besiege's own call that frame then sees no cursor move and returns.
+        /// Both follow a damped ray (DragGain), the main camera's view set down it for the call. The
+        /// ring is met by the ray's nearest point to the handle's middle, laid onto the ring's plane:
+        /// the ray's hit on that plane ran off to infinity with the ring seen edge-on, and the angle
+        /// spun when the ray passed near the middle, so that is ignored (a third of the grab's radius).
         /// </summary>
         public void Drag(Vector3 origin, Vector3 direction)
         {
@@ -146,6 +154,11 @@ namespace BesiegeVR
                 dragFacing = direction;
                 haveRing = false;
             }
+            // The damped ray: from the hand, its direction a part of the way from the grab's to now.
+            direction = Vector3.Slerp(dragFacing, direction, DragGain).normalized;
+            Matrix4x4 keepView = cam.worldToCameraMatrix;
+            Quaternion along = Quaternion.LookRotation(direction, cam.transform.rotation * Vector3.up);
+            cam.worldToCameraMatrix = VrMath.View(origin - direction * cam.nearClipPlane, along);
             Transform ct = cam.transform;
             Quaternion keep = ct.rotation;
             try
@@ -153,13 +166,12 @@ namespace BesiegeVR
                 if (turning)
                 {
                     Vector3 n = held.transform.up, c = held.GizmoPosition;
-                    Plane ring = new Plane(n, c);
-                    Ray ray = new Ray(origin, direction);
-                    float d;
-                    if (ring.Raycast(ray, out d))
+                    float along2 = Vector3.Dot(c - origin, direction);
+                    Vector3 nearest = origin + direction * Mathf.Max(0f, along2);
                     {
-                        Vector3 v = Vector3.ProjectOnPlane(ray.GetPoint(d) - c, n);
-                        if (v.sqrMagnitude > 1e-8f)
+                        Vector3 v = Vector3.ProjectOnPlane(nearest - c, n);
+                        if (!haveRing) ringRadius = v.magnitude;
+                        if (v.sqrMagnitude > 1e-8f && v.magnitude >= ringRadius / 3f)
                         {
                             if (haveRing && deltaAngle != null && localDir != null)
                             {
@@ -195,6 +207,7 @@ namespace BesiegeVR
             finally
             {
                 ct.rotation = keep;
+                cam.worldToCameraMatrix = keepView;
             }
             if (Time.unscaledTime >= nextDragLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
             {

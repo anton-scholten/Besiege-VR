@@ -20,7 +20,7 @@ constexpr float kPressAt = 0.7f, kReleaseAt = 0.4f;  // trigger and grip hystere
 // maxFocusTime), and a deliberate press of a stick is often longer.
 constexpr int kTapFrames = 6;
 constexpr uint32_t kTestRightStick = 1024;  // BESIEGEVR_TEST_KEYS: the right stick pressed
-constexpr float kRecenterSeconds = 2.0f;  // the right stick held this long resets the camera (F1)
+constexpr float kRecenterSeconds = 1.5f;  // the right stick held this long resets the camera (F1)
 constexpr int kNudgeFrames = 12;  // display frames the world pointer is held a pixel off: a few game frames
 constexpr float kRayLength = 30.0f;                   // metres of ray when it meets no menu: into the world, to aim
 constexpr float kStickAt = 0.6f;
@@ -114,7 +114,7 @@ struct Controllers::Impl {
 
     XrActionSet set = XR_NULL_HANDLE;
     XrAction aim = XR_NULL_HANDLE, gripPose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
-             simulate = XR_NULL_HANDLE, close = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE;
+             simulate = XR_NULL_HANDLE, close = XR_NULL_HANDLE, rotateAction = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE;
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
@@ -177,7 +177,8 @@ struct Controllers::Impl {
     int nudge = 0;
     uint32_t keys = 0;          // Besiege's keys held down (kKey*), sent to the mod
     HeldKeys simulateKey;       // the simulate action (right A): Space
-    HeldKeys closeKey;          // the close action (right B): Escape
+    HeldKeys closeKey;          // the close action (menu button): Escape
+    HeldKeys rotateKey;         // the rotate action (right B): Besiege's rotate key
     HeldKeys deleteKeys;        // right grip pointing into the world: Besiege's delete
     Grab grab[2];
 
@@ -276,6 +277,7 @@ struct Controllers::Impl {
         }
         simulateKey.set(input, false);
         closeKey.set(input, false);
+        rotateKey.set(input, false);
         shiftKey.set(input, false);
         recenterDone = true;
         deleteKeys.set(input, false);
@@ -398,11 +400,12 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     // anywhere. Simulate is bound to both hands' bottom face button (A, X) and read from the
     // pointing hand's only (left-handed mode swaps the hands); close from either hand.
     m.simulate = m.makeAction("simulate", "Start / stop the simulation (Space)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.rotateAction = m.makeAction("rotate", "Rotate the block or object to place (Besiege's rotate key, R)", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.close = m.makeAction("close", "Close / back (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
     // Stick clicks. Walking hand: Besiege's camera reset; pointing hand: a middle click (centre the
     // camera on what it points at), held 2 s the camera reset. The action keeps its old name,
     // "arrange", so bindings players saved in SteamVR still find it.
-    m.stickClick = m.makeAction("arrange", "Stick click (walking hand: reset camera; pointing hand: centre camera, hold: reset camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.stickClick = m.makeAction("arrange", "Stick click (pointing hand: centre camera, hold: reset camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
@@ -435,6 +438,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
                             {m.squeeze, squeeze, squeeze},
                             {m.stick, "input/thumbstick", "input/thumbstick"},
                             {m.simulate, "input/x/click", "input/a/click"},
+                            {m.rotateAction, "input/y/click", "input/b/click"},
                             {m.close, "input/menu/click", rightMenu ? "input/menu/click" : nullptr},
                             {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     };
@@ -456,6 +460,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
                    {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                    {m.stick, "input/thumbstick", "input/thumbstick"},
                    {m.simulate, "input/dpad_down/click", "input/a/click"},
+                   {m.rotateAction, "input/dpad_up/click", "input/b/click"},
                    {m.close, "input/view/click", "input/menu/click"},
                    {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/htc/vive_controller",
@@ -494,16 +499,17 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     }
 
     // Left stick walks (the mod, ControllerResult::walk); buttons: right A = simulate, menu = close,
-    // left stick click = reset the camera (F1), right stick sideways = orbit the camera, right stick
+    // right stick sideways = orbit the camera, right stick
     // click = middle click, held = reset the camera. Left-handed mode swaps the hands' roles.
     // Keys go to the mod as bits (ControllerResult::keys), not to the X server.
     m.shiftKey.bit = kKeyShift;
     m.simulateKey.bit = kKeySimulate;
     m.closeKey.bit = kKeyEscape;
+    m.rotateKey.bit = kKeyRotate;
     m.deleteKeys.bit = kKeyDelete;
     m.resetTap.bit = kKeyResetCamera;
     m.middleTap.button = 2;
-    m.shiftKey.keys = m.simulateKey.keys = m.closeKey.keys = m.deleteKeys.keys = m.resetTap.keys = &m.keys;
+    m.shiftKey.keys = m.simulateKey.keys = m.closeKey.keys = m.rotateKey.keys = m.deleteKeys.keys = m.resetTap.keys = &m.keys;
 
     m.ready = true;
     return true;
@@ -769,10 +775,8 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
 
     m.simulateKey.set(m.input, m.getBool(m.simulate, kRight));
     m.closeKey.set(m.input, m.getBool(m.close, -1));
-    // Left stick: a click resets Besiege's camera.
-    const bool leftStick = m.getBool(m.stickClick, kLeft);
-    if (leftStick && !m.leftStickWas) m.resetTap.start(m.input);
-    m.leftStickWas = leftStick;
+    m.rotateKey.set(m.input, m.getBool(m.rotateAction, kRight));
+    // The walking hand's stick click does nothing: holding the pointing hand's stick resets the camera.
     m.resetTap.step(m.input);
     out.keys = m.keys | (m.testKeys() & ~kTestRightStick);
 }

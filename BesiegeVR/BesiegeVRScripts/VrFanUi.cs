@@ -27,6 +27,7 @@ namespace BesiegeVR
     {
         const float Gap = 10f;           // pixels between neighbouring backings, at their inner corners
         const float MaxArc = 150f;       // degrees one arc may span before the row continues on the next
+        const float FanArcLimit = 170f;  // the most any arc spans, whatever fanRadius
         const float Top = 360f;          // pixels from the top of the screen to the top bar's outer arc: room for its drop-downs
         const float Bottom = 40f;        // pixels from the bottom of the screen to the block bar's inner arc's ends
         const float BottomArc = 100f;    // degrees the block bar's categories span
@@ -152,8 +153,9 @@ namespace BesiegeVR
                 VrProf.Mark("fa.find");
                 List<List<Moved>> rows = blockBar ? BlockRows(found) : TopBarRows(found);
                 VrProf.Mark("fa.rows");
+                // fanRadius (VR MOD tab) scales both arcs: larger is flatter.
                 if (blockBar) Fan(rows, false, 520f, BlocksPerArc);
-                else Fan(rows, true, Screen.width * 0.45f / Mathf.Sin(MaxArc * 0.5f * Mathf.Deg2Rad), 0);
+                else Fan(rows, true, Screen.width * 0.45f / Mathf.Sin(MaxArc * 0.5f * Mathf.Deg2Rad) * VrSettings.FanRadius, 0);
                 VrProf.Mark("fa.fan");
                 HideBackground(menu, found);
                 VrProf.Mark("fa.hidebg");
@@ -619,6 +621,9 @@ namespace BesiegeVR
             if (tallest <= 0f) return;
             // The top row's drop-downs open outwards, so rows sit close.
             float step = fromTop ? -(tallest + 24f) : tallest + Gap;
+            // fanRadius (VR MOD tab) scales the radius. A smaller one must still leave room inwards for
+            // every row and the time arcs under them, or rows ran out of room and the arcs vanished.
+            if (fromTop) radius = Mathf.Max(radius, rows.Count * (tallest + 24f) + tallest * 2.5f);
             float cx = Screen.width * 0.5f;
             float r0 = radius;
             float cy;
@@ -639,14 +644,18 @@ namespace BesiegeVR
                 float length = 0f;
                 if (rows.Count > 0)
                     foreach (Moved m in rows[0]) length += m.TW + Gap;
-                r0 = Mathf.Max(radius, length / (BottomArc * Mathf.Deg2Rad));
+                // Scaled by fanRadius, but the categories stay one arc (at most FanArcLimit degrees).
+                r0 = Mathf.Max(Mathf.Max(radius, length / (BottomArc * Mathf.Deg2Rad)) * VrSettings.FanRadius,
+                               length / (FanArcLimit * Mathf.Deg2Rad));
                 float half = Mathf.Min(length / r0, MaxArc * Mathf.Deg2Rad) * 0.5f;
                 float drop = r0 * (1f - Mathf.Cos(half));
                 cy = Screen.height - Bottom - tallest * 0.5f - drop + r0;
                 blockCentre = new Vector2(cx, cy);
                 blockInner = r0 - tallest * 0.5f;
             }
-            float maxArc = MaxArc * Mathf.Deg2Rad;
+            // A row wraps where it would at the default radius: the limit grows as the radius
+            // shrinks (the same buttons span more degrees), up to FanArcLimit.
+            float maxArc = Mathf.Min(MaxArc / VrSettings.FanRadius, FanArcLimit) * Mathf.Deg2Rad;
             for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
             {
                 List<Moved> row = rows[rowIndex];
@@ -687,7 +696,7 @@ namespace BesiegeVR
                         float half2 = m.TW * 0.5f;
                         float rb = Mathf.Sqrt(Mathf.Max(0f, inner * inner - half2 * half2));
                         float rc = rb + m.TH * 0.5f;
-                        MoveTo(m.T, new Vector2(cx + rc * Mathf.Cos(angle), cy - rc * Mathf.Sin(angle)));
+                        MoveTo(m.T, new Vector2(cx + rc * Mathf.Cos(angle), cy - rc * Mathf.Sin(angle)), m.TurnAtDraw);
                         angle -= half;
                     }
                     start = end;
@@ -777,13 +786,30 @@ namespace BesiegeVR
         }
 
         /// <summary>Moves a button so its centre, measured now, lands on `target` (top-left pixels).</summary>
-        void MoveTo(Transform t, Vector2 target)
+        /// <remarks>
+        /// A button turned only while drawn (info, more) is measured by its collider's game centre in
+        /// its own frame: its collider is kept where it was drawn, turned about that centre, on frames
+        /// without a render, and measured there the button was moved by the turn's offset, back the
+        /// next frame, jittering ever faster as the arc's radius left the default.
+        /// </remarks>
+        void MoveTo(Transform t, Vector2 target, bool byOwnCentre = false)
         {
             Rect now;
             Camera camera = VrPanes.CameraFor(t.gameObject.layer);
-            if (camera == null || !Measure(t, out now)) return;
+            if (camera == null) return;
             float depth = camera.WorldToScreenPoint(t.position).z;
-            Vector3 from = camera.ScreenToWorldPoint(new Vector3(now.center.x, Screen.height - now.center.y, depth));
+            Vector3 from;
+            Rect local;
+            if (byOwnCentre && ColliderLocal(t, out local))
+            {
+                from = t.TransformPoint(new Vector3(local.center.x, local.center.y, 0f));
+                from = camera.ScreenToWorldPoint(new Vector3(camera.WorldToScreenPoint(from).x, camera.WorldToScreenPoint(from).y, depth));
+            }
+            else
+            {
+                if (!Measure(t, out now)) return;
+                from = camera.ScreenToWorldPoint(new Vector3(now.center.x, Screen.height - now.center.y, depth));
+            }
             Vector3 to = camera.ScreenToWorldPoint(new Vector3(target.x, Screen.height - target.y, depth));
             t.position += to - from;
         }
@@ -1044,7 +1070,8 @@ namespace BesiegeVR
             return keys;
         }
 
-        Vector3 GameCentre(BoxCollider c)
+        /// <summary>A collider's centre where the game has it (the fan moves some for a frame).</summary>
+        public Vector3 GameCentre(BoxCollider c)
         {
             Vector3 centre;
             return colliderCentre.TryGetValue(c, out centre) ? centre : c.center;
@@ -1756,7 +1783,7 @@ namespace BesiegeVR
             }
         }
 
-        static float PerPixel(Camera camera, Vector3 at)
+        public static float PerPixel(Camera camera, Vector3 at)
         {
             float depth = camera.WorldToScreenPoint(at).z;
             return (camera.ScreenToWorldPoint(new Vector3(1f, 0f, depth)) - camera.ScreenToWorldPoint(new Vector3(0f, 0f, depth))).magnitude;
@@ -2126,7 +2153,7 @@ namespace BesiegeVR
         const string BackingName = "VR backing";
         readonly Dictionary<Transform, GameObject> backings = new Dictionary<Transform, GameObject>();
         readonly List<GameObject> backingList = new List<GameObject>();
-        readonly Dictionary<int, Mesh> backingMeshes = new Dictionary<int, Mesh>();
+        static readonly Dictionary<int, Mesh> backingMeshes = new Dictionary<int, Mesh>();
         Material backingMaterial;
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
 
@@ -2267,7 +2294,7 @@ namespace BesiegeVR
 
         // A w x h pixel rectangle with rounded corners, centred, facing a camera looking down +z,
         // every vertex sampling the middle of the texture: a flat colour from the material.
-        Mesh RoundedRect(int w, int h)
+        public static Mesh RoundedRect(int w, int h)
         {
             int key = w * 10000 + h;
             Mesh mesh;
