@@ -129,7 +129,7 @@ namespace BesiegeVR
                 bool keyed = p.Lift > 0 || p.SeeThrough;
                 if (p.Group.Length > 0 || keyed) sb.Append(',').Append(p.Group).Append(',').Append(p.Order);
                 if (keyed) sb.Append(',').Append(p.Lift).Append(',').Append(p.Parent);
-                int flags = (p.SoftKey ? 1 : 0) | (p.EyeOnly == 1 ? 2 : p.EyeOnly == 2 ? 4 : 0) | (p.Linear ? 8 : 0) | (p.Solid ? 16 : 0);
+                int flags = (p.SoftKey ? 1 : 0) | (p.EyeOnly == 1 ? 2 : p.EyeOnly == 2 ? 4 : 0) | (p.Linear ? 8 : 0) | (p.Solid ? 16 : 0) | (p.Big ? 32 : 0);
                 bool anchored = keyed && p.Anchor.x >= 0f && p.Anchor.y >= 0f;
                 if (keyed && (flags != 0 || anchored)) sb.Append(',').Append(flags);
                 if (anchored) sb.Append(',').Append((int)p.Anchor.x).Append(',').Append((int)p.Anchor.y);

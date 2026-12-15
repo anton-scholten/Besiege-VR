@@ -339,3 +339,20 @@ selects level objects. The log says `box select: opened with BlockSelectionTool`
 `BESIEGEVR_TEST_INTERSECT=<seconds>` shows Besiege's intersection warning every second from then
 (`IntersectWarning.Warning()`), as when a block is placed into another; the `menus:` line then has
 `INTERSECT_WARNING`, and the eye shows it below the line of sight.
+
+Rays and menus, traces:
+- `BESIEGEVR_TRACE_RAY=1` logs every 2 s what the world pointer's ray meets (`ray trace: Main Camera
+  60.9 m, hit LEVEL 1 COTTAGE/FloorBig`): a ray that ends near the hand ends on a collider there.
+- `BESIEGEVR_TRACE_POPUP=1` (plugin) logs each popup's rectangle, anchor, grown centre and parent
+  whenever one of them changes (`popup UpBottomBar_skins now ...`): a popup that moves in the
+  headset shows here. `BESIEGEVR_TEST_PICKER=<seconds>` (or `BESIEGEVR_CLICK_UI=~SkinUIHolder/SkinSelectorUI`)
+  opens the block bar's skin picker; with it set the mod logs the picker's rectangle whenever it
+  changes and the renderers on its edges (`picker rect ... on its edges:`).
+- Under `BESIEGEVR_TEST_SKINS` the Paint tool's list logs its page (`skins list: page 1`), its top
+  row's click areas and drawn places, and, right after the click areas are put where drawn, every
+  collider along the mouse's ray (`skins list ray: ... hits <path> [components] size ...@<distance>`).
+  Unity's mouse events take the nearest. Clicking Prev and Next with `clickseq.sh` at their drawn
+  places (logged as `top .../Custom/Next ... drawn at`) turns the page.
+- `BESIEGEVR_DUMP_TREE=meshes:<text>` lists every loaded mesh and object whose name holds the text,
+  with its size: what a model could be copied from (`meshes:sword` finds the level object
+  `Props/Sword`).

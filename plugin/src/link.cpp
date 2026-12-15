@@ -60,6 +60,7 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                         p.eyeOnly = (flags & 2) ? 1 : (flags & 4) ? 2 : 0;
                         p.linearKey = (flags & 8) != 0;
                         p.solid = (flags & 16) != 0;
+                        p.big = (flags & 32) != 0;   // a popup shown twice as large again (the Paint tool's skin list)
                         // Then optionally ",ax,ay": a popup's anchor, the point it grows from.
                         size_t axAt = softAt == std::string::npos ? std::string::npos : item.find(',', softAt + 1);
                         size_t ayAt = axAt == std::string::npos ? std::string::npos : item.find(',', axAt + 1);

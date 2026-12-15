@@ -209,11 +209,15 @@ struct XrHelper::Impl {
     bool canClick = false;
 
     Swapchain eyes[2];
-    // The cursor, each hand's ray colour and the handle colour: four kCursorSize squares side by
+    // The cursor and the handle colour (and the rays' colours, read for rayColor): four kCursorSize squares side by
     // side in one swapchain (side by side: where GL puts a row's origin, runtimes disagree) (kSolid*). SteamVR keeps only so many swapchains alive
     // (XR_ERROR_LIMIT_REACHED), and each of these had its own: four fewer for menus, and the
     // Paint tool's skin list, one menu too many, never showed.
     Swapchain solids;
+    // The rays are not in it: SteamVR mipmaps quad layers, and a ray 3 mm wide and up to 30 m
+    // long is drawn from the smallest mips, where its square of the atlas had run together with
+    // the cursor's black. Into the world (long) the rays did not show; to a menu (short) they did.
+    Swapchain rayColor[2];
     // Where a carried menu would dock if let go now: a light outline of it on that controller,
     // a half-ring for a fanned bar (ghostFan), a rounded rectangle for any other menu.
     Swapchain ghostSc;
@@ -300,6 +304,7 @@ struct XrHelper::Impl {
         for (auto& kv : live) destroySwapchain(kv.second.swapchain);
         for (auto& kv : groups) destroySwapchain(kv.second.swapchain);
         destroySwapchain(solids);
+        for (Swapchain& r : rayColor) destroySwapchain(r);
         destroySwapchain(ghostSc);
         destroySwapchain(spinnerSc);
         controllers.shutdown();
@@ -622,6 +627,15 @@ struct XrHelper::Impl {
             }
         if (!ensureSwapchain(solids, W, H) || !fill(solids, [&](uint64_t image) { backend.paintPixels(image, W, H, px.data()); }))
             destroySwapchain(solids);
+        // Each ray one colour all over, so every mip is that colour.
+        for (int h = 0; h < 2; h++) {
+            std::vector<uint8_t> ray(size_t(kCursorSize) * kCursorSize * 4, 255);
+            for (size_t i = 0; i < ray.size(); i += 4)
+                for (int c = 0; c < 3; c++) ray[i + size_t(c)] = colors[kSolidRay + h][c];
+            if (!ensureSwapchain(rayColor[h], kCursorSize, kCursorSize) ||
+                !fill(rayColor[h], [&](uint64_t image) { backend.paintPixels(image, kCursorSize, kCursorSize, ray.data()); }))
+                destroySwapchain(rayColor[h]);
+        }
     }
 
     bool paintSpinner() {
@@ -1907,13 +1921,16 @@ struct XrHelper::Impl {
                         continue;
                     const bool anchored = q.anchorX >= 0 && q.anchorY >= 0;
                     const float ax = anchored ? q.anchorX : qr.x + qr.w * 0.5f, ay = anchored ? q.anchorY : float(qr.y + qr.h);
-                    cx = ax + (cx - ax) * kPopupScale;
-                    cy = ay + (cy - ay) * kPopupScale;
-                    grow = kPopupScale;
+                    // The Paint tool's skin list (flag 32) twice as large again: its skins and page
+                    // buttons were small to aim at.
+                    const float S = q.big ? 2 * kPopupScale : kPopupScale;
+                    cx = ax + (cx - ax) * S;
+                    cy = ay + (cy - ay) * S;
+                    grow = S;
                     // Over (or under) its tool: centred on it across. Besiege put symmetry's options
                     // off to one side of the tool, and grown they stood further off.
                     const float qcx = qr.x + qr.w * 0.5f;
-                    if (anchored && ax > qr.x + 2 && ax < qr.x + qr.w - 2) cx += ax - (ax + (qcx - ax) * kPopupScale);
+                    if (anchored && ax > qr.x + 2 && ax < qr.x + qr.w - 2) cx += ax - (ax + (qcx - ax) * S);
                     break;
                 }
                 float lx = (cx - pmx) * k;
@@ -1926,6 +1943,18 @@ struct XrHelper::Impl {
                         fprintf(stderr, "[vr] popup %s rect %d,%d %dx%d anchor %.0f,%.0f centre %.0f,%.0f grow %.2f k %.5f parent %d,%d %dx%d\n",
                                 p.name.c_str(), r.x, r.y, r.w, r.h, p.anchorX, p.anchorY, cx, cy, grow, k,
                                 parent->rect.x, parent->rect.y, parent->rect.w, parent->rect.h);
+                    }
+                }
+                static const bool tracePopup = std::getenv("BESIEGEVR_TRACE_POPUP") != nullptr;
+                if (tracePopup && p.lift == 2) {
+                    static std::map<std::string, std::string> lastPopup;
+                    char line[400];
+                    snprintf(line, sizeof line, "rect %d,%d %dx%d anchor %.0f,%.0f centre %.0f,%.0f grow %.2f parent %d,%d %dx%d w %.3f",
+                             r.x, r.y, r.w, r.h, p.anchorX, p.anchorY, cx, cy, grow, parent->rect.x, parent->rect.y,
+                             parent->rect.w, parent->rect.h, parent->width);
+                    if (lastPopup[p.name] != line) {
+                        lastPopup[p.name] = line;
+                        fprintf(stderr, "[vr] popup %s now %s\n", p.name.c_str(), line);
                     }
                 }
                 PaneTarget t;
@@ -2297,12 +2326,12 @@ struct XrHelper::Impl {
                 addQuad(q, kRankBar, 0);
             }
             for (int h = 0; h < 2; h++) {
-                if (!rays[h].show || !solids.released) continue;
+                if (!rays[h].show || !rayColor[h].released) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                q.subImage.swapchain = solids.handle;
-                q.subImage.imageRect = solidRect(kSolidRay + h);
+                q.subImage.swapchain = rayColor[h].handle;
+                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
                 q.pose = rays[h].pose;
                 q.size = {0.003f, rays[h].length};
                 addQuad(q, kRankRay, 0);

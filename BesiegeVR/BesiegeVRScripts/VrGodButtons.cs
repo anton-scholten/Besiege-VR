@@ -8,7 +8,7 @@ namespace BesiegeVR
     /// group: a copy of that group ("VR GOD", two rows of two) below it, its backing (`BG`) stretched
     /// over them. Each button is a copy of one of Besiege's god buttons with its toggle swapped for
     /// VrGodToggle (a ToggleGodModeButton, so Besiege's red/dark look, click and lock work as for
-    /// its own), its icon a level object's (`LevelPrefab.icon`) and its tip rewritten. At most one
+    /// its own), its icon the mod's own (`BesiegeVR/Icons/god-<tool>.png`, else a level object's `LevelPrefab.icon`) and its tip rewritten. At most one
     /// is on: they set `godTool` in settings.txt. Made once a scene in each fold-out that has a GOD
     /// group (the fanned bar's and Besiege's own), destroyed and the backing put back when VR stops.
     /// </summary>
@@ -164,7 +164,34 @@ namespace BesiegeVR
             }
             Transform icon = b.Find("Icon");
             Texture tex;
-            if (icon != null && icons.TryGetValue(Tools[k], out tex) && tex != null)
+            Texture2D own = OwnIcon(k);
+            if (icon != null && own != null)
+            {
+                // The mod's own glyph (BesiegeVR/Icons), white on clear like Besiege's. At the
+                // template's size it came out two thirds as large as theirs. Grown, and its rest
+                // size with it: a hover scaler (ScaleOnMouseOver's private startScale, kept from
+                // Awake) put three of the four back to the template's size.
+                Renderer r = icon.GetComponent<Renderer>();
+                if (r != null && r.sharedMaterial != null)
+                {
+                    const float grow = 1.3f;
+                    icon.localScale = new Vector3(icon.localScale.x * grow, icon.localScale.y * grow, icon.localScale.z);
+                    foreach (MonoBehaviour mb in icon.GetComponents<MonoBehaviour>())
+                    {
+                        System.Reflection.FieldInfo rest = mb != null ? mb.GetType().GetField("startScale",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) : null;
+                        if (rest == null || rest.FieldType != typeof(Vector3)) continue;
+                        Vector3 v = (Vector3)rest.GetValue(mb);
+                        rest.SetValue(mb, new Vector3(v.x * grow, v.y * grow, v.z));
+                    }
+                    Material m = new Material(r.sharedMaterial);
+                    m.mainTexture = own;
+                    m.mainTextureScale = Vector2.one;
+                    m.mainTextureOffset = Vector2.zero;
+                    r.sharedMaterial = m;
+                }
+            }
+            else if (icon != null && icons.TryGetValue(Tools[k], out tex) && tex != null)
             {
                 Renderer r = icon.GetComponent<Renderer>();
                 if (r != null && r.sharedMaterial != null)
@@ -198,6 +225,38 @@ namespace BesiegeVR
         {
             foreach (MonoBehaviour mb in g.GetComponents<MonoBehaviour>())
                 if (mb != null && mb.GetType().ToString().StartsWith("Localisation")) Object.DestroyImmediate(mb);
+        }
+
+        // The mod's icons, one per tool in Tools' order, read once: BesiegeVR/Icons/god-<tool>.png.
+        static readonly Texture2D[] ownIcons = new Texture2D[4];
+        static readonly bool[] ownTried = new bool[4];
+
+        static Texture2D OwnIcon(int k)
+        {
+            if (k < 0 || k >= ownIcons.Length) return null;
+            if (ownTried[k]) return ownIcons[k];
+            ownTried[k] = true;
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), "BesiegeVR");
+            string file = System.IO.Path.Combine(System.IO.Path.Combine(dir, "Icons"), "god-" + Tools[k] + ".png");
+            try
+            {
+                if (!System.IO.File.Exists(file)) return null;
+                Texture2D t = new Texture2D(2, 2, TextureFormat.RGBA32, true);
+                if (!t.LoadImage(System.IO.File.ReadAllBytes(file)))
+                {
+                    Object.Destroy(t);
+                    return null;
+                }
+                t.wrapMode = TextureWrapMode.Clamp;
+                t.name = "god-" + Tools[k];
+                Object.DontDestroyOnLoad(t);
+                ownIcons[k] = t;
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Info("god buttons: icon " + file + " not read: " + e.Message);
+            }
+            return ownIcons[k];
         }
 
         static Dictionary<string, Texture> IconTextures()

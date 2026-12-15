@@ -583,6 +583,22 @@ namespace BesiegeVR
                         }
                         continue;
                     }
+                    if (root.StartsWith("meshes:"))
+                    {
+                        // Loaded meshes whose name holds that text (any case), with their size: what
+                        // a model could be copied from.
+                        string want = root.Substring(7).ToLowerInvariant();
+                        foreach (Mesh mesh in Resources.FindObjectsOfTypeAll<Mesh>())
+                            if (mesh.name.ToLowerInvariant().Contains(want))
+                                VrLog.Info("dump: mesh " + mesh.name + " " + mesh.vertexCount + " vertices, " + mesh.subMeshCount + " parts, bounds " + mesh.bounds.size.ToString("F2"));
+                        foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
+                            if (go.name.ToLowerInvariant().Contains(want))
+                            {
+                                MeshFilter mf = go.GetComponent<MeshFilter>();
+                                VrLog.Info("dump: object " + VrCommands.PathOf(go.transform) + " scene=" + go.scene.IsValid() + (mf != null && mf.sharedMesh != null ? " mesh " + mf.sharedMesh.name : ""));
+                            }
+                        continue;
+                    }
                     if (root.StartsWith("asset:"))
                     {
                         // Loaded objects of that name, scene or not (prefabs in memory).
@@ -925,9 +941,18 @@ namespace BesiegeVR
                 if (sea > 0f && (units <= 0f || sea < units)) units = sea;
                 float metres = units / camScale[i];
                 if (metres > 0f && (best <= 0f || metres < best)) best = metres;
+                if (rayTrace && Time.unscaledTime > nextRayTrace)
+                {
+                    nextRayTrace = Time.unscaledTime + 2f;
+                    VrLog.Info("ray trace: " + c.name + " " + metres.ToString("F3") + " m, hit "
+                               + (lastRayHit != null ? VrCommands.PathOf(lastRayHit.transform) + " layer " + lastRayHit.gameObject.layer + " trigger " + lastRayHit.isTrigger : "nothing"));
+                }
             }
             return best;
         }
+        static readonly bool rayTrace = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_RAY") != null;
+        static float nextRayTrace;
+        static Collider lastRayHit;
 
         /// <summary>What Unity's own mouse events hit last (SendMouseEvents.m_LastHit, private): "object@camera" each.</summary>
         public static string MouseEventHits()
@@ -1023,6 +1048,7 @@ namespace BesiegeVR
         {
             RaycastHit hit;
             float best = Physics.Raycast(from, along, out hit, reach, mask, QueryTriggerInteraction.Ignore) ? hit.distance : 0f;
+            lastRayHit = best > 0f ? hit.collider : null;
             if (VrTitleFx.TitleBoxCount > 0)
             {
                 int n = Physics.RaycastNonAlloc(from, along, triggerHits, best > 0f ? best : reach, mask, QueryTriggerInteraction.Collide);
@@ -1748,6 +1774,7 @@ namespace BesiegeVR
                 p.SeeThrough = true;
                 p.Linear = r.Linear;
                 p.Solid = r.Solid;
+                p.Big = r.Big;
                 p.OwnPicture = true;
                 panes.Add(p);
             }

@@ -285,6 +285,52 @@ namespace BesiegeVR
                 if (r != null) r.enabled = true;
             drawHidden.Clear();
             ApplyColliders();
+            PushAreas();
+            TracePaintRay();
+        }
+
+        // The pushed hover areas' boxes back behind the list's buttons. A box placed where drawn
+        // (ApplyColliders, afresh every frame) goes back from there; one the fan never placed keeps
+        // its own centre, put back when the list is no longer shrunk or VR stops.
+        readonly Dictionary<BoxCollider, Vector3> areaHome = new Dictionary<BoxCollider, Vector3>();
+        readonly List<BoxCollider> areaHomeList = new List<BoxCollider>();
+        void PushAreas()
+        {
+            bool active = Time.frameCount - pushedFrame <= 10;
+            for (int i = areaHomeList.Count - 1; i >= 0; i--)
+            {
+                BoxCollider c = areaHomeList[i];
+                if (active && c != null && pushedAreas.Contains(c)) continue;
+                if (c != null && !colliderCentre.ContainsKey(c)) c.center = areaHome[c];
+                areaHome.Remove(c);
+                areaHomeList.RemoveAt(i);
+            }
+            if (!active) return;
+            foreach (BoxCollider c in pushedAreas)
+            {
+                if (c == null) continue;
+                Vector3 back = c.transform.InverseTransformVector(pushedBack * AreaPush);
+                if (colliderCentre.ContainsKey(c)) c.center += back;   // placed afresh this frame
+                else
+                {
+                    if (!areaHome.ContainsKey(c))
+                    {
+                        areaHome[c] = c.center;
+                        areaHomeList.Add(c);
+                    }
+                    c.center = areaHome[c] + back;
+                }
+            }
+        }
+
+        void UnpushAreas()
+        {
+            foreach (BoxCollider c in areaHomeList)
+                if (c != null) c.center = areaHome[c];
+            areaHome.Clear();
+            areaHomeList.Clear();
+            pushedAreas.Clear();
+            pushedFrame = -100;
         }
 
         /// <summary>
@@ -338,6 +384,7 @@ namespace BesiegeVR
 
         public void Restore()
         {
+            UnpushAreas();
             FanRects.Clear();
             AfterDraw();
             drawnTargets.Clear();
@@ -1342,8 +1389,36 @@ namespace BesiegeVR
                 Draw(panel);
                 panel.localScale *= k;
                 panel.position = pivot + (panel.position - pivot) * k;
+                // Its hover areas' boxes (the skin list's BGs/COL, UIHoverAreas over the whole list)
+                // behind its buttons: click areas are kept where drawn by their middles only, not
+                // shrunk with the panel, and one, a little nearer the camera than the page buttons,
+                // reached over them at full size: Prev and Next took no click. Only the boxes go
+                // back (ApplyColliders), not their objects, which hold the list's buttons.
+                if (pushedFrame != Time.frameCount) pushedAreas.Clear();
+                panel.GetComponentsInChildren<UIHoverArea>(false, hoverAreas);
+                foreach (UIHoverArea a in hoverAreas)
+                {
+                    // A bare hover area only: the page buttons, sort and the search field carry one too.
+                    BoxCollider box = a.GetComponent<BoxCollider>();
+                    if (box == null || a.GetComponent<Renderer>() != null || a.GetComponents<MonoBehaviour>().Length != 1) continue;
+                    if (!pushedAreas.Contains(box)) pushedAreas.Add(box);
+                }
+                pushedFrame = Time.frameCount;
+                pushedBack = camera.transform.forward;
+                if (skinsTrace && Time.unscaledTime > nextPushLog)
+                {
+                    nextPushLog = Time.unscaledTime + 2f;
+                    VrLog.Info("skins fit: shrunk " + k + ", " + pushedAreas.Count + " hover areas pushed back, frame " + Time.frameCount);
+                }
             }
         }
+        // Hover areas whose click boxes stand back behind their list's buttons, while it is shrunk.
+        readonly List<BoxCollider> pushedAreas = new List<BoxCollider>();
+        int pushedFrame = -100;
+        Vector3 pushedBack;
+        const float AreaPush = 3f;
+        readonly List<UIHoverArea> hoverAreas = new List<UIHoverArea>();
+        float nextPushLog;
 
         // A popup holding the value box pressed on keeps the rectangle it had before the press,
         // until the drag ends: measured afresh, it changed with the box's text, and the plugin, which
@@ -2175,14 +2250,59 @@ namespace BesiegeVR
             }
             if (skinPicker != null) skinOpen = !skinPicker.collapsed;
             else if (any) skinOpen = open;
+            if (any && open && pickerTrace && skinOpen && (Mathf.Abs(rect.xMin - skinRect.xMin) > 1f || Mathf.Abs(rect.xMax - skinRect.xMax) > 1f
+                                                         || Mathf.Abs(rect.yMin - skinRect.yMin) > 1f || Mathf.Abs(rect.yMax - skinRect.yMax) > 1f))
+            {
+                string edges = "";
+                foreach (Renderer rend in skinParts)
+                {
+                    Rect q;
+                    if (!rend.enabled || skinOff.Contains(rend) || VrPanes.Transparent(rend) || InTooltip(rend.transform, holder) || !RendRect(rend, out q)) continue;
+                    if (Mathf.Abs(q.xMin - rect.xMin) < 1f || Mathf.Abs(q.xMax - rect.xMax) < 1f || Mathf.Abs(q.yMin - rect.yMin) < 1f || Mathf.Abs(q.yMax - rect.yMax) < 1f)
+                        edges += " | " + VrCommands.PathOf(rend.transform) + " " + q;
+                }
+                VrLog.Info("picker rect " + skinRect + " -> " + rect + ", mouse " + (int)Input.mousePosition.x + "," + (Screen.height - (int)Input.mousePosition.y) + ", on its edges:" + edges);
+            }
             if (any && open) skinRect = rect;
             skinOpenFrame = Time.frameCount;
+            if (pickerTrace && skinPicker != null && skinPicker.collapsed && !pickerOpened && Time.timeSinceLevelLoad > pickerAt)
+            {
+                pickerOpened = true;
+                skinPicker.Open();
+                VrLog.Info("test: block skin picker opened");
+            }
         }
-        float nextSkinTrace;
+        float nextSkinTrace, nextPaintRayLog;
+        static readonly bool pickerTrace = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_PICKER") != null;
+        static readonly float pickerAt = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_PICKER") ?? "", 20f);
+        bool pickerOpened;
 
         // BESIEGEVR_TRACE_HOVER: each skin's click area and the picker's state, every 2 s, for a
         // test click. Outside rendering: Collider.bounds read from the camera callbacks, where the
         // picker is placed, went with native crashes at a level's load.
+        void TracePaintRay()
+        {
+            if (paintList != null && !paintList.collapsed && Time.unscaledTime >= nextPaintRayLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SKINS") != null)
+            {
+                nextPaintRayLog = Time.unscaledTime + 2f;
+                Camera pcam = VrPanes.CameraFor(paintList.gameObject.layer);
+                string along = "";
+                if (pcam != null)
+                    foreach (RaycastHit h in Physics.RaycastAll(pcam.ScreenPointToRay(Input.mousePosition), 100000f))
+                    {
+                        string comps = "";
+                        foreach (Component cp in h.collider.GetComponents<Component>()) comps += cp.GetType().Name + " ";
+                        along += " " + VrCommands.PathOf(h.collider.transform) + " [" + comps + "] size " + ((BoxCollider)h.collider).size + "@" + h.distance.ToString("F2");
+                    }
+                BoxCollider colBox = null;
+                foreach (UIHoverArea a in paintList.GetComponentsInChildren<UIHoverArea>(false)) if (colBox == null) colBox = a.GetComponent<BoxCollider>();
+                if (colBox != null) along += " | COL centre " + colBox.center + " world " + colBox.bounds.center + (colliderTargets.ContainsKey(colBox) ? " targeted" : "") + (drawnTargets.ContainsKey(colBox) ? " drawn " + drawnTargets[colBox] : "");
+                along += " | pushed " + pushedAreas.Count + " " + (Time.frameCount - pushedFrame) + " frames ago, homes " + areaHomeList.Count;
+                foreach (BoxCollider pb in pushedAreas) if (pb != null) along += " " + VrName.Of(pb.transform.parent) + "/" + VrName.Of(pb.transform) + (colliderCentre.ContainsKey(pb) ? "(placed)" : "");
+                VrLog.Info("skins list ray: mouse " + (int)Input.mousePosition.x + "," + (Screen.height - (int)Input.mousePosition.y) + " hits" + along);
+            }
+        }
+
         void TraceSkins()
         {
             Transform holder = skinHolder;
@@ -2873,6 +2993,7 @@ namespace BesiegeVR
             // A panel of block skins: opaque all over but at its corners. Keyed black see-through as
             // popups are, a black skin (bottom left of Ballast's twelve) showed the world through it.
             public bool Solid;
+            public bool Big;           // shown twice as large again by the plugin (flag 32): the Paint tool's skin list
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -3103,7 +3224,7 @@ namespace BesiegeVR
             Rect b;
             if (up == null || tool == null || !ToolRect(tool, out b)) return;
             Vector2 d = up.Rect.center - b.center;
-            const float S = PluginPopupScale;
+            float S = up.Big ? 2f * PluginPopupScale : PluginPopupScale;
             // A cleared popup stands above or below its tool, whichever way its middle lies: the skin
             // list's middle is more beside the Paint tool than above it, and grown from the tool's
             // side it still covered the tool.
@@ -3235,8 +3356,27 @@ namespace BesiegeVR
                                     nextPaintLog = Time.unscaledTime + 2f;
                                     Rect tool;
                                     VrPanes.ColliderRect(m.T, out tool);
+                                    System.Reflection.FieldInfo pageF = typeof(SkinPaintTool).GetField("currentPage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                                    string along = "";
+                                    Camera hcam = VrPanes.CameraFor(options.gameObject.layer);
+                                    if (hcam != null)
+                                        foreach (RaycastHit h in Physics.RaycastAll(hcam.ScreenPointToRay(Input.mousePosition), 100000f, 1 << options.gameObject.layer))
+                                            along += " " + VrCommands.PathOf(h.collider.transform).Replace("HUD/TopBar/Mover/Align (Middle)/Buttons/5th slot/Paint Tool/", "") + "@" + h.distance.ToString("F2");
+                                    VrLog.Info("skins list: page " + (pageF != null ? pageF.GetValue(paint) : "?") + ", mouse hits" + VrRig.MouseEventHits() + ", along the ray:" + along);
                                     VrLog.Info("skins list: " + (drawn ? "drawn " : "") + r + ", noted " + (Time.frameCount - paintDrawnFrame) + " frames ago, layer " + options.gameObject.layer + ", tool " + tool);
                                     Camera pc = VrPanes.CameraFor(options.gameObject.layer);
+                                    Component[] tops = { paint.prevPageButton, paint.nextPageButton, paint.sortButton, paint.machineSkinsButton, paint.searchField };
+                                    for (int k = 0; pc != null && k < tops.Length; k++)
+                                    {
+                                        if (tops[k] == null) continue;
+                                        Collider col = tops[k].GetComponentInChildren<Collider>();
+                                        Renderer rr = tops[k].GetComponentInChildren<Renderer>();
+                                        Rect drawnAt;
+                                        Vector3 sc = col != null ? pc.WorldToScreenPoint(col.bounds.center) : Vector3.zero;
+                                        VrLog.Info("skins list: top " + VrCommands.PathOf(tops[k].transform) + " active " + tops[k].gameObject.activeInHierarchy
+                                                   + (col != null ? " collider " + col.GetType().Name + " at " + sc.x + "," + (Screen.height - sc.y) + " enabled " + col.enabled + " layer " + col.gameObject.layer : " no collider")
+                                                   + (rr != null && RendRect(rr, out drawnAt) ? " drawn at " + drawnAt : ""));
+                                    }
                                     if (pc != null && paint.icons != null)
                                         for (int k = 0; k < paint.icons.Count; k += 4)
                                         {
@@ -3259,6 +3399,9 @@ namespace BesiegeVR
                             }
                             else ok = Open(options, 30f, 30f, out r);
                             Raised dropped = ok ? AddRaised(menu, 2, "drop", options, HoldWhileDragged(options, r)) : null;
+                            // The skin list, open, twice as large again (flag 32): its skins and
+                            // page buttons were small to aim at. Set before its anchor is worked out.
+                            if (dropped != null && paint != null && !paint.collapsed) dropped.Big = true;
                             if (dropped != null) AdoptTips(dropped, m.T, options, true);
                             // The skin list on the dark card: its empty slots draw their block shapes
                             // in black, and a popup is see-through where it is black (key 5), so the

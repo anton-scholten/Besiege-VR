@@ -75,6 +75,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrValueDrag.cs            value boxes dragged left and right with the trigger, over a ruler of snap marks
     VrRulers.cs               the rulers' marks and ranges, per field, from Rulers/*.txt
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
+  Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
                               and Application.OpenURL, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -544,9 +545,12 @@ hover. At the limit the swapchain of the menu unseen the longest is freed and cr
 (`freeUnseenSwapchain`); `BESIEGEVR_TEST_SWAPCHAINS=<n>` imitates the limit on Monado. A player's
 SteamVR session refused a swapchain with only 4-7 menus up, the Paint tool's list among those left out:
 the plugin's own fixed swapchains were eight (eyes, cursor, two ray colours, bar colour, spinner, ghost).
-The cursor and the solid colours now share one (`solids`, a 64 × 16 picture, each square its own
-`solidRect`), and the spinner's and ghost's are destroyed after 180 frames unused, so five are fixed
-and two come and go. A refusal logs the count alive and the menus holding one (`the runtime refused`
+The cursor and the handles' colour now share one (`solids`, a 64 × 16 picture, each square its own
+`solidRect`), and the spinner's and ghost's are destroyed after 180 frames unused, so seven are fixed
+and two come and go. The rays keep one swapchain each (`rayColor`), one colour all over: SteamVR
+mipmaps quad layers, and a ray 3 mm wide and up to 30 m long drew from the atlas's smallest mips,
+where its square ran together with the cursor's black; on the G2 the rays showed only on menus
+(short), never into the world. Monado showed them either way. A refusal logs the count alive and the menus holding one (`the runtime refused`
 in vr.log), and the stats line shows the count: SteamVR's real limit is not known. Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
@@ -985,8 +989,10 @@ fold-out, as a "VR GOD" group under Besiege's own GOD toggles (`VrGodButtons`): 
 INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the GOD heading, the fold-out's
 `BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
 subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
-radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are level objects' `LevelPrefab.icon`
-(a log, wind, an asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
+radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are the mod's own
+(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.3 times the template icon's size
+to match Besiege's; a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
+asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
 name. Made once a scene, destroyed, and the backing put back, when VR stops.
 Bats: each controller holds a rod 1.5 m long along its grip pose (OpenXR's grip -Z runs through the
 fist), a kinematic Rigidbody moved by `MovePosition`, so what it hits takes its speed. Its collider
@@ -1035,7 +1041,8 @@ within a third of the grab's radius of the middle is ignored (the angle spun the
 returns. The same `TransformTool` drives the level editor's handles (`Entity*Tool`). Mirroring is a
 click (`UseDragTool` false), no drag.
 
-**Popups on the bars are shown 1.6 times their size** (`kPopupScale`, `targets()` in `xr_core.cpp`):
+**Popups on the bars are shown 1.6 times their size** (`kPopupScale`, `targets()` in `xr_core.cpp`;
+the Paint tool's open skin list twice that, flag 32, `Raised.Big`, its anchor worked out for 3.2):
 a tool's options, symmetry, the skins panel; grown from the middle of the opening tool's edge that
 faces them (`VrFanUi.AnchorAt`, sent as `,ax,ay` after the flags) and centred across on that tool:
 grown from their own bottom edge, symmetry's stood off its tool (its rectangle takes in a hidden square
@@ -1298,6 +1305,13 @@ top, and grown 1.6 times from the tool's edge it covered the tool. Popups
 on the bars (`L` 2) are opaque wherever not black (key 5, as tips): see-through, the block bar docked
 above the tools showed through the list. Screenshots of it docked on the left controller come from
 Monado with `BESIEGEVR_TEST_HANDS` (docs/TESTING.md).
+Click areas are kept where drawn by their middles only (`ApplyColliders`), never shrunk with what they
+belong to: shrunk to fit, the list's hover area `Custom/BGs/COL` (a bare `UIHoverArea` box over the
+whole list, 0.27 units nearer the camera than its buttons) reached over Prev and Next at full size, and
+the pages could not be turned. While the list is shrunk, bare hover areas' boxes (no renderer, no other
+behaviour: Prev, Next, sort and the search field carry a `UIHoverArea` too) stand 3 units further back
+(`PushAreas`, after `ApplyColliders`; a box the fan never placed keeps its own centre, put back when
+the list is no longer shrunk or VR stops).
 Both skin lists are solid (`Raised.Solid`, flag 16, key 9 in `backend_unity_gl.cpp`): opaque, and a
 black pixel is clear only where some direction has no non-black pixel within 64 px, so the margins round
 the list go but a black skin inside it stays. Keyed as a popup, the Ballast's and the wooden block's

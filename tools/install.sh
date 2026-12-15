@@ -10,7 +10,7 @@
 #   ./tools/install.sh --no-build   skip the build steps
 #
 # Puts into the Besiege folder:
-#   BesiegeVR/            BesiegeVR.dll, BesiegeVR.Loader.dll and Rulers/ (a link to the repo's, or a copy)
+#   BesiegeVR/            BesiegeVR.dll, BesiegeVR.Loader.dll, Rulers/ and Icons/ (a link to the repo's, or a copy)
 #   run_besiegevr.sh      doorstop's start script, pointed at the loader
 #   libdoorstop.so
 #   Besiege_Data/Plugins/x86_64/libbesiegevr.so   the OpenXR side (plugin/, CMake target besiegevr),
@@ -116,7 +116,7 @@ remove "$DEST"
 if [[ "$MODE" == "copy" ]]; then
     mkdir -p "$DEST"
     cp "$SRC/BesiegeVR.dll" "$SRC/BesiegeVR.Loader.dll" "$DEST/"
-    cp -r "$SRC/Rulers" "$DEST/"
+    cp -r "$SRC/Rulers" "$SRC/Icons" "$DEST/"
     echo "Copied the mod to $DEST"
 else
     ln -s "$SRC" "$DEST"
