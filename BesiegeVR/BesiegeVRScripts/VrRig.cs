@@ -698,6 +698,10 @@ namespace BesiegeVR
                         System.Reflection.MethodInfo fire = typeof(SimpleUIButton).GetMethod("_InvokeOnClick",
                             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
                         if (fire != null) fire.Invoke(ui, null);
+                        // UIButtonExtended (symmetry's Placement, Select, Erase) acts on the press.
+                        System.Reflection.MethodInfo down = ui.GetType().GetMethod("_InvokeOnDown",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        if (down != null) down.Invoke(ui, null);
                         continue;
                     }
                     if (b == null && ui == null && g.GetComponent<Collider>() == null && g.GetComponent<ClickBehaviour>() == null)

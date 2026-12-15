@@ -41,6 +41,9 @@ namespace BesiegeVR
         readonly List<Color> rc = new List<Color>();
         readonly List<int> rt = new List<int>();
         Material rulerMaterial;
+        bool rulerPlaced;
+        Vector3 rulerLocalPos, rulerLocalScale;
+        Quaternion rulerLocalRot;
 
         static readonly System.Reflection.MethodInfo onValueChanged = typeof(ValueHolder).GetMethod("OnValueChanged",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
@@ -48,6 +51,8 @@ namespace BesiegeVR
         public bool Dragging { get { return dragging; } }
 
         const string RulerName = "BesiegeVR Ruler Tooltip";
+        const float TickHalf = 1.5f;   // half a tick's width
+        const float RulerTop = 44f;    // above the tallest value (20 px glyphs from 6 up)
 
         /// <summary>The ruler, raised as a tip: keyed by brightness alone (VrPane.Linear).</summary>
         /// <summary>The box being dragged now (or held off typing just after), else null: the fan
@@ -114,6 +119,7 @@ namespace BesiegeVR
             {
                 if (Mathf.Abs(dx) < StartPixels) return;
                 dragging = true;
+                rulerPlaced = false;
                 Dragged = held.transform;
                 string where;
                 marks = MarksFor(held, out where);
@@ -249,15 +255,31 @@ namespace BesiegeVR
             ruler.layer = held.gameObject.layer;
             for (int i = 0; i < labels.Count; i++) labels[i].gameObject.layer = ruler.layer;
             ruler.SetActive(true);
-            Bounds b = box.bounds;
-            Vector3 top = heldCamera.WorldToScreenPoint(new Vector3(b.center.x, b.max.y, b.center.z));
-            float upp = heldCamera.orthographic ? 2f * heldCamera.orthographicSize / heldCamera.pixelHeight
-                                                : (heldCamera.ScreenToWorldPoint(top + Vector3.right).x - heldCamera.ScreenToWorldPoint(top).x);
-            Vector3 at = heldCamera.ScreenToWorldPoint(top + new Vector3(0f, 48f, 0f));
-            ruler.transform.position = at - heldCamera.transform.forward * (upp * 20f);
-            ruler.transform.rotation = heldCamera.transform.rotation;
-            Vector3 lossyParent = ruler.transform.parent.lossyScale;
-            ruler.transform.localScale = new Vector3(upp / Mathf.Max(1e-6f, lossyParent.x), upp / Mathf.Max(1e-6f, lossyParent.y), 1f);
+            // Placed once a drag, then kept in the box's own frame: Besiege sizes the box's backing
+            // to its text, and centred on it afresh every frame the ruler slid along the tool as the
+            // value changed.
+            if (!rulerPlaced)
+            {
+                Bounds b = box.bounds;
+                Vector3 top = heldCamera.WorldToScreenPoint(new Vector3(b.center.x, b.max.y, b.center.z));
+                float upp = heldCamera.orthographic ? 2f * heldCamera.orthographicSize / heldCamera.pixelHeight
+                                                    : (heldCamera.ScreenToWorldPoint(top + Vector3.right).x - heldCamera.ScreenToWorldPoint(top).x);
+                Vector3 at = heldCamera.ScreenToWorldPoint(top + new Vector3(0f, 48f, 0f));
+                ruler.transform.position = at - heldCamera.transform.forward * (upp * 20f);
+                ruler.transform.rotation = heldCamera.transform.rotation;
+                Vector3 lossyParent = ruler.transform.parent.lossyScale;
+                ruler.transform.localScale = new Vector3(upp / Mathf.Max(1e-6f, lossyParent.x), upp / Mathf.Max(1e-6f, lossyParent.y), 1f);
+                rulerLocalPos = ruler.transform.localPosition;
+                rulerLocalRot = ruler.transform.localRotation;
+                rulerLocalScale = ruler.transform.localScale;
+                rulerPlaced = true;
+            }
+            else
+            {
+                ruler.transform.localPosition = rulerLocalPos;
+                ruler.transform.localRotation = rulerLocalRot;
+                ruler.transform.localScale = rulerLocalScale;
+            }
 
             rv.Clear(); rc.Clear(); rt.Clear();
             // No backing: the marks and their values over a base line, as wide at every value so
@@ -269,11 +291,16 @@ namespace BesiegeVR
             // towards the ends rather than to grey.
             float half = Spacing * Shown * 0.5f + 30f;
             // The base line runs from the first mark to the last, no further: past them it went on
-            // to the ruler's ends as if there were values there. Two clear quads at the ends keep
-            // the rectangle the same at every value.
-            Quad(-half, -26f, -half + 1f, -23f, Color.clear);
-            Quad(half - 1f, -26f, half, -23f, Color.clear);
-            float lineFrom = Mathf.Max(-half, -u * Spacing), lineTo = Mathf.Min(half, (marks.Length - 1 - u) * Spacing);
+            // to the ruler's ends as if there were values there. It ends at the end ticks' outer
+            // edges (half a tick past their middles), or their outer corners were left open.
+            // Clear quads at the four corners keep the rectangle the same at every value: measured
+            // by what it draws, the values' glyphs ("1", "0.25") changed its height, and the plugin,
+            // which places a tip by its rectangle, moved the ruler and its numbers as it was dragged.
+            Quad(-half, -30f, -half + 1f, -29f, Color.clear);
+            Quad(half - 1f, -30f, half, -29f, Color.clear);
+            Quad(-half, RulerTop - 1f, -half + 1f, RulerTop, Color.clear);
+            Quad(half - 1f, RulerTop - 1f, half, RulerTop, Color.clear);
+            float lineFrom = Mathf.Max(-half, -u * Spacing - TickHalf), lineTo = Mathf.Min(half, (marks.Length - 1 - u) * Spacing + TickHalf);
             const int Pieces = 24;
             for (int i = 0; i < Pieces && lineTo > lineFrom; i++)
             {
@@ -288,7 +315,7 @@ namespace BesiegeVR
                 if (Mathf.Abs(x) > half - 4f) continue;
                 bool on = Mathf.Abs(k - u) < 0.01f;
                 float fade = Fade(x, half);
-                Quad(x - 1.5f, -23f, x + 1.5f, -8f, on ? new Color(0.9f, 0.2f, 0.2f, 1f) : new Color(1f, 1f, 1f, 0.9f * fade));
+                Quad(x - TickHalf, -23f, x + TickHalf, -8f, on ? new Color(0.9f, 0.2f, 0.2f, 1f) : new Color(1f, 1f, 1f, 0.9f * fade));
                 if (li < labels.Count)
                 {
                     TextMesh t = labels[li++];

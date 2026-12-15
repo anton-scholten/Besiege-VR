@@ -1042,7 +1042,10 @@ grown from their own bottom edge, symmetry's stood off its tool (its rectangle t
 behind the tool), and Besiege has it off to one side. Grown from a corner they went sideways. What
 rises inside one (its hovered toggle, its tips: wholly inside and under half its area) goes with it,
 nothing else: hovered tools whose middle fell in a popup's rectangle moved and grew. The ray maps
-through the target's width, so clicks land where they are drawn. A selected
+through the target's width, so clicks land where they are drawn. A tool's options (translate, rotate,
+symmetry, the skin list) stand wholly above the tool, their bottom edge on its top: `AnchorAt(..., clear)`
+sends the anchor that, grown from, puts it there; grown from the tool's edge they kept their gap or
+overlap in the game, 1.6 times over. A selected
 look drawn inside a button's own backing (the skins tool's `BG/Active`, red) is the rounded tile's
 look (`VrFanUi.ShownInside`): drawn deeper than the tile, it was hidden behind it.
 
@@ -1238,7 +1241,12 @@ plugin, which centres a popup across its tool, moved the box and its text about 
 It holds from the press (`VrValueDrag.Pressed`, `PressedFrame`), with the last rectangle measured
 before that frame: held only once the drag began, it took the press frame's own measure, and the box
 jumped a little between the press and the drag. The ruler's base line runs from its lowest mark to its
-highest, no further; two clear quads at its ends keep its rectangle the same at every value.
+highest, to the end ticks' outer edges (ended at their middles, the outer corners were open), no further.
+Clear quads at its four corners keep its rectangle the same at every value: the values' glyphs changed
+its height, and the plugin, which places a tip by its rectangle, moved the ruler as it was dragged. It
+is placed once a drag and kept in its box's frame (Besiege sizes the box's backing to its text: centred
+on that every frame, it slid along the tool), and mirrored above a tool with the box's backing, not the
+whole box (`MirrorUp`'s tip move; the box's text changed it).
 The tools' steps and the level editor's snap fields (`Snap left/.../DivisionFields`) match the same
 lines of fields.txt, without 0 (the level editor turns a step at or under
 `OptionsMaster.minComponentUnit`, 0.001, into that). Every number box rises
@@ -1277,12 +1285,16 @@ opened from the headset. The
 block bar's skin picker's tips take the picker's anchor (`AdoptTips`' rule): the plugin shows the
 picker 1.6 times its size, and tips raised by their own place stood off their skin.
 The list is measured without its `BLUR` quad (730 px tall where the list ends at 470: half the
-picture was empty; `FitBelowTop` too, which shrank the list to fit that), is drawn upright, turned
-about the middle of its bottom edge (`FitBelowTop`; turned with its tool it stood at a slant), stands
+picture was empty; `FitBelowTop` too, which shrank the list to fit that), and is laid out by
+`FitBelowTop` as one piece, moved as one transform for the draw: turned upright about the middle of its
+bottom edge (turned with its tool it stood at a slant), then moved whole so that edge's middle is on the
+middle of the tool's top, then shrunk about it to fit below the screen's top. `MirrorUp` leaves it
+alone; its colliders go with the transform and are noted where drawn like any drawn part's. Mirrored
+piece by piece (each skin by its own rectangle, each collider apart) and then turned, the skins were
+drawn up to 50 px from where they took the click, and could not be picked. It stands
 on the dark card (`Raised.Backing`: its empty slots draw block shapes in black, which the popup key
-made holes in the list), and stands wholly above the Paint tool: in the game it runs down past the tool's
-top, and grown 1.6 times from the tool's edge it covered the tool. `AnchorAt(..., clear)` sends the
-anchor that, grown from by the plugin's popup scale, puts the list's bottom on the tool's top. Popups
+made holes in the list), wholly above the Paint tool: in the game it runs down past the tool's
+top, and grown 1.6 times from the tool's edge it covered the tool. Popups
 on the bars (`L` 2) are opaque wherever not black (key 5, as tips): see-through, the block bar docked
 above the tools showed through the list. Screenshots of it docked on the left controller come from
 Monado with `BESIEGEVR_TEST_HANDS` (docs/TESTING.md).
@@ -1299,6 +1311,14 @@ the panel unmirrored) and no toggle took a click: each part's own `BoxCollider` 
 middle as drawn (`TileAt`, noted with the drawn targets). Mirrored above its tool (`MirrorUp`) every
 renderer flips by its own rectangle, which put Select's arrow below its tile (Besiege sets the arrow's
 quad off to match its picture): a part with a `BG` beside it under an ancestor keeps its offset from
-that tile. A tool's drop-down is measured without its tips (`OpenNoTips`): set pivot's tip, two lines
+that tile. A toggle that is off has its tile inactive (Besiege's `UIButtonExtended.BG`, `ToggleBG`), so
+it is no part to flip: `MirrorUp` flips that tile and its icon together all the same (only a
+`UIButtonExtended`'s own `BG`: the skin list's skins have inactive `BG`s beside their icons too, and
+it fell apart), and `TileAt` reads the tile's place from its mesh: an inactive renderer's bounds are
+empty at the world's origin. Left as they were, an off toggle's icon stood 470 px above the screen
+(it showed black) and its click area went to the origin (it could not be switched on again). The row
+spans the button across, as in Besiege, its backing `Advanced/BG` moved with it: laid along that
+backing, which Besiege places in screen terms, row and backing stood 15 % of a tile beside the turned
+button and its column. A tool's drop-down is measured without its tips (`OpenNoTips`): set pivot's tip, two lines
 beside the panel, made it 397 px wide instead of 174, and the plugin, centring it across its tool,
 moved the panel and its buttons while the tip showed. The tips rise apart (`AdoptTips`).

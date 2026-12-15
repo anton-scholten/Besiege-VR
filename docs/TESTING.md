@@ -98,7 +98,8 @@ button by its `levelToLoad`, or `LevelEditor` for the level editor's button;
 `BESIEGEVR_CLICK_UI` presses buttons by path (`;`-separated), each once when it shows, not
 before `BESIEGEVR_CLICK_AT` seconds (default 20): uGUI ones through `onClick`, Besiege's
 `UIButton`s (the options window's tabs, which take clicks from their own raycast in LateUpdate)
-through their private `_InvokeOnClick`, Besiege's mesh ones (anything with a collider or a
+through their private `_InvokeOnClick` (and a `UIButtonExtended`, symmetry's Placement, Select and
+Erase, which acts on the press, through `_InvokeOnDown` too: `~Advanced/Erase` switches Erase), Besiege's mesh ones (anything with a collider or a
 ClickBehaviour) by sending the mouse messages and `OnClicked`
 (`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list, `Mover/MAIN/SANDBOXES` the
 sandboxes, `HUD/TopBar/Align (Top Right)/SettingsContainer/SettingsButton` the settings
@@ -113,7 +114,12 @@ are done. A button whose collider is on a child is clicked through that child.
 `~/.cache/besiegevr-test/runflat.sh` (the test machine's) starts the game without VR
 (`BESIEGEVR_RUNTIME=/nonexistent.json`), to see how flat Besiege shows something. The Monado window
 is best captured by its own content (`import -window <id>`, the id from `xwininfo -root -tree`, caption
-"Monado"): a desktop screenshot shows whatever covers it.
+"Monado"): a desktop screenshot shows whatever covers it. To click a menu as the ray would, move the X
+pointer with XTest onto the game window at a game pixel (the window maps to the game's 2560 × 1440 by its
+size) while `BESIEGEVR_TEST_HANDS` points the hands into the world; `clickseq.sh` there does a list of
+`x,y` or `x,y,c` (click) points and grabs the Monado window after each. Positions of the fan's parts
+read while they are moved for drawing (in a render or at end of frame) are where they are drawn, not
+where they take clicks: a click settles it.
 `BESIEGEVR_DUMP_TREE` also takes `type:Name`, every object carrying a component of that type.
 For 40 s after such a click
 the mod logs slow frames and every change of the loading flags.
