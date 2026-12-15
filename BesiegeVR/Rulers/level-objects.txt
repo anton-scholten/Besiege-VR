@@ -1,0 +1,49 @@
+# Value rulers for level objects' number fields, as the level editor's modify tool shows them
+# (Besiege's block mapper with a level object in it). Besiege's sliders themselves are left as
+# they are. Read by the mod when a drag starts (VrRulers.cs).
+#
+#   <object> / <field>: <marks> [| <min> <max>]
+#
+# <object>: as the level object is named (the log says it: "value drag: level-objects.txt: ..."),
+# or * for every object. A line for the object itself wins over a * line.
+# <field>: the field's title as the mapper shows it, or its key.
+# <marks>: the values the ruler stops at, rising; shown evenly spaced, the value catches on one
+# it comes near and moves in proportion between two. "| min max" keeps the drag inside that range.
+# Without a line, a field with a range gets ten even steps over it, one without gets round numbers.
+# A file of the same name in the config folder (~/.config/besiege-vr) is read first and wins.
+
+# Generated from Besiege's own fields (BESIEGEVR_DUMP_FIELDS, 2026-12-12): one line per field
+# for every object (by its key), over the widest range any object gives it, in round steps;
+# marks outside a field's own range are left out for it. Add "<object> / <field>" lines above
+# these for an object of its own.
+
+* / angular-drag: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100    # Angular drag
+* / bounciness: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1    # Bounciness
+* / density: 0.5, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20    # DENSITY
+* / drag: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100    # Drag
+* / friction: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1    # Friction
+* / lel-AD: 0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000    # Attack Damage
+* / lel-AS: 0.1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20    # Attack Speed
+* / lel-AttackForce: 0, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000    # Attack Force
+* / lel-BD: 0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000    # Block Damage
+* / lel-RP: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1    # Ranged Prediction
+* / lel-base_intensity: -4, -3, -2, -1, 0, 1, 2, 3, 4    # MAGNITUDE
+* / lel-break-force: 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000    # Break Force
+* / lel-breakForce: 0, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000    # Break Force
+* / lel-circling: 10, 20, 30, 40, 50, 60, 70, 80, 90, 100    # Radius
+* / lel-destroy-threshold: 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000    # Destroy Threshold
+* / lel-exp_incr: 0.01, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10    # FALLOFF
+* / lel-force: 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000    # Force
+* / lel-health: 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000    # Health
+* / lel-hitpoints: 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50    # Health
+* / lel-limits: 15, 30, 45, 60, 90, 135, 180, 270, 360    # Limits
+* / lel-mass: 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100    # Mass
+* / lel-power: 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50    # Power
+* / lel-range: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 250    # RANGE
+* / lel-rate: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10    # Rate of Fire
+* / lel-speed: 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5    # SPEED
+* / lel-turning: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2    # [[lel-turning]]
+* / marker-size: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20    # Marker Size
+* / textsize0: 20, 40, 60, 80, 100, 120, 140, 160, 180    # Size0
+* / textsize1: 20, 40, 60, 80, 100, 120, 140, 160, 180    # Size1
+* / textsize2: 20, 40, 60, 80, 100, 120, 140, 160, 180    # Size2

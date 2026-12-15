@@ -1,0 +1,193 @@
+# Value rulers for blocks' number fields in Besiege's block mapper (the box beside a slider, or a
+# value on its own). Besiege's sliders themselves are left as they are. Read by the mod when a
+# drag starts (VrRulers.cs).
+#
+#   <block> / <field>: <marks> [| <min> <max>]
+#
+# <block>: as the block's object is named (the log says it: "value drag: blocks.txt: Wheel / Speed"),
+# or * for every block. A line for the block itself wins over a * line.
+# <field>: the field's title as the mapper shows it, or its key.
+# <marks>: the values the ruler stops at, rising; shown evenly spaced, the value catches on one
+# it comes near and moves in proportion between two. "| min max" keeps the drag inside that range.
+# Without a line, a field with a range gets ten even steps over it, one without gets round numbers.
+# A file of the same name in the config folder (~/.config/besiege-vr) is read first and wins.
+
+# Generated from Besiege's own fields (BESIEGEVR_DUMP_FIELDS, 2026-12-12): each field's
+# range in round steps. Edit freely; the range Besiege gives a field still bounds the drag.
+
+Altimeter / Height: 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 250
+
+Anglometer / MAX: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+Anglometer / MIN: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+Anglometer / VIEW BIAS: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+Ballast / Mass: 0.2, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Balloon / Height: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 250
+Balloon / LIFT: 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+Balloon / String Length: 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6
+
+BigBarrel / Buoyancy: 0.1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+BigBarrel / RISE AMOUNT: 0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+BigBarrel / SINK AMOUNT: 0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+Booster / START FUEL: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+Booster / THRUST: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+BouncyPad / SLACK: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+BouncyPad / Spring: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+BuildSurface / Luminosity: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+BuildSurface / Mass: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+BuildSurface / Saturation: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+BuildSurface / THICKNESS: 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08
+BuildSurface / TINT: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+Buoyancy / Buoyancy: 0.1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+Buoyancy / RISE AMOUNT: 0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+Buoyancy / SINK AMOUNT: 0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+CameraBlock / Distance: 1, 10, 20, 30, 40, 50, 60, 70, 80
+CameraBlock / Field Of View: 30, 35, 40, 45, 50, 55, 60, 65, 70
+CameraBlock / Height: -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90
+CameraBlock / Prediction: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+CameraBlock / Roll: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+CameraBlock / Rotation: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+CameraBlock / Smooth: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+CameraBlock / Tilt: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+CameraBlock / Yaw: -180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180
+
+Cannon / Power: 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+CircularSaw / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+CircularSaw / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+CogMediumPowered / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+CogMediumPowered / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Crossbow / Power: 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+Crossbow / Rate of Fire: 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4
+
+Decoupler / Power: 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+DragBlock / MAGNITUDE: 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Drill / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+Drill / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Flamethrower / Range: 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.25
+Flamethrower / START FUEL: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+FlyingBlock / Flying Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+FlyWheel / INERTIA: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+FlyWheel / LOCK RATE: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+FlyWheel / Power: 1, 2, 5, 10, 20, 50, 100
+
+FuelBarrel / START FUEL: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+FuelBarrelBig / START FUEL: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100
+
+FuelCannon / Power: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+FuelCannon / Rate of Fire: 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+FuelCannon / START FUEL: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+FuelCoupler / Power: 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+FuelCoupler / TIME: 0.25, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+FuelGauge / THRESHOLD: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+FuelGauge / UPPER: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+FuelPump / Speed: 0.1, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25
+
+Grenade / Wait: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+GridFin / Rotation Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Harpoon / POWER: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+Harpoon / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+
+LargeWheel / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+LargeWheel / INFLATION: 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5
+LargeWheel / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+LargeWheelUnpowered / INFLATION: 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5
+
+MetalJaw / Force: 0.25, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+MetalJaw / Limit Angle: 1, 10, 20, 30, 40, 50, 60, 70, 80, 90
+
+NauticalScrew / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+NauticalScrew / Speed: 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Parachute / PARACHUTE SIZE: 1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.4, 2.5
+Parachute / String Length: 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6
+
+Piston / Power: 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2
+Piston / Speed: 0.1, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+ReactionSteeringBlock / DAMPER: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+ReactionSteeringBlock / SPEED: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Rocket / Explosive Charge: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+Rocket / Flight Duration: 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+Rocket / Thrust: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+RopeMeasure / LENGTH: 0.1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+RopeWinch / Mass: 0.01, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+RopeWinch / Speed: 0.3, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5
+RopeWinch / String Length: 0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27
+
+Rudder / Rotation Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+
+Sail / FOLD SPEED: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+Sail / MAX SIZE: 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+ScalingBlock / DENSITY: 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5
+ScalingBlock / Mass: 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Sensor / Distance: 0.5, 1, 2, 5, 10, 20, 50, 100
+Sensor / OFFSET: 0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25
+Sensor / Radius: 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5
+
+ShrapnelCannon / Power: 0.1, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4
+
+SkateWheel / TENSION: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
+
+SpaceWheel / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+SpaceWheel / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Speedometer / SPEED: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 250
+
+SpinningBlock / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+SpinningBlock / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+Spring / Strength: 0.3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+SqrBalloon / Height: 0, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 250
+SqrBalloon / LIFT: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+
+SteeringBlock / Rotation Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+SteeringBlock / TENSION: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+SteeringFin / Rotation Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.5
+
+SteeringHinge / Rotation Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+SteeringHinge / TENSION: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+SteeringThruster / THRUST: 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Suspension / DAMPER: 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+Suspension / Spring: 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Timer / Wait: 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60
+
+Vacuum / Power: 0.5, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+WaterCannon / Power: 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3
+
+Wheel / Acceleration: 0.1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+Wheel / INFLATION: 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5
+Wheel / Speed: 0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 1.8, 2
+
+WheelUnpowered / INFLATION: 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5

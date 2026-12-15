@@ -33,7 +33,6 @@ const int kOptUrl = 10002, kOptWriteFunction = 20011, kOptWriteData = 10001, kOp
 const int kInfoResponseCode = 0x200000 + 2;
 
 std::mutex g_mutex;
-std::thread g_thread;
 std::atomic<int> g_status{0};  // 0 running or idle, > 0 HTTP status, < 0 failed
 std::vector<uint8_t> g_body;
 std::string g_error;
@@ -107,11 +106,12 @@ extern "C" {
 __attribute__((visibility("default"))) int bvr_fetch(const char* url) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_busy && g_status == 0) return 0;
-    if (g_thread.joinable()) g_thread.join();
     g_busy = true;
     g_status = 0;
     g_body.clear();
-    g_thread = std::thread(run, std::string(url ? url : ""));
+    // Detached: a joinable std::thread left in a global calls std::terminate when the game
+    // exits (Besiege aborted on every quit after an update check).
+    std::thread(run, std::string(url ? url : "")).detach();
     return 1;
 }
 

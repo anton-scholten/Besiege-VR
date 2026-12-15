@@ -18,7 +18,9 @@ namespace BesiegeVR
         public int Lift;         // raised over its menu in VR (VrFanUi.Raised): 1 a hovered button, 2 a popup, 3 a tip (drawn only)
         public string Parent = "";  // the menu it rises from
         public bool SoftKey;     // with SeeThrough: alpha from brightness, edges soft (the title's text)
+        public bool Linear;      // with SeeThrough: alpha is the brightness, white at a quarter is a quarter opaque (the value ruler)
         public bool SeeThrough;  // drawn over black, black see-through in VR (the fanned bars, raised parts)
+        public bool Solid;       // with SeeThrough: opaque all over but at its corners (the skin lists: a black skin showed the world through)
         public bool OwnPicture;  // drawn alone into a picture of its own (VrRig.RenderRaised)
         public int EyeOnly;      // 1 left, 2 right: one eye's half of the hovered item's model (VrPreview)
         public Vector2 Anchor = new Vector2(-1f, -1f);   // a popup: where the plugin grows it from (VrFanUi.Raised.Anchor)

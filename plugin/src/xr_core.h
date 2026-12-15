@@ -27,7 +27,7 @@ struct XrOptions {
     bool menus = true;           // capture menu tiles (off: eyes only, for measuring)
     // Ask the runtime for its controller models (XR_EXT_render_model). Off by default: the mod
     // draws no controllers unless drawControllers is set (they lagged the hand and helped little).
-    bool runtimeModels = false;
+    bool runtimeModels = true;   // the runtime's own controller models when drawn (no-runtime-models: the stand-in)
     bool verbose = false;
     // Eyes as one far quad layer per eye, placed in the room where that eye's view was when
     // drawn, so the runtime holds them still as the head turns. Off: a projection layer,

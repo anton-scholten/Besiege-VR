@@ -26,6 +26,7 @@ cmake --build "$PLUGIN_BUILD" -j"$(nproc)" --target besiegevr
 rm -rf "$STAGE"
 mkdir -p "$STAGE/BesiegeVR" "$STAGE/Besiege_Data/Plugins/x86_64"
 cp "$REPO_DIR/BesiegeVR/BesiegeVR.dll" "$REPO_DIR/BesiegeVR/BesiegeVR.Loader.dll" "$STAGE/BesiegeVR/"
+cp -r "$REPO_DIR/BesiegeVR/Rulers" "$STAGE/BesiegeVR/"
 install -m 755 "$REPO_DIR/third_party/doorstop/run_besiegevr.sh" "$REPO_DIR/third_party/doorstop/libdoorstop.so" "$STAGE/"
 cp "$PLUGIN_BUILD/libbesiegevr.so" "$STAGE/Besiege_Data/Plugins/x86_64/"
 cp -L "$LIB_DIR/libopenxr_loader.so.1" "$LIB_DIR/libjsoncpp.so.26" "$STAGE/Besiege_Data/Plugins/x86_64/"

@@ -52,10 +52,14 @@ void parsePanes(const std::string& v, std::vector<Pane>& panes) {
                     if (parentAt != std::string::npos) {
                         size_t softAt = item.find(',', parentAt + 1);
                         p.parent = item.substr(parentAt + 1, softAt == std::string::npos ? std::string::npos : softAt - parentAt - 1);
-                        // Then optionally flags: 1 soft key, 2 left eye only, 4 right eye only.
+                        // Then optionally flags: 1 soft key, 2 left eye only, 4 right eye only,
+                        // 8 linear key (alpha is the brightness: the value ruler), 16 solid (opaque but
+                        // at its corners: the skin lists).
                         int flags = softAt != std::string::npos ? atoi(item.c_str() + softAt + 1) : 0;
                         p.softKey = (flags & 1) != 0;
                         p.eyeOnly = (flags & 2) ? 1 : (flags & 4) ? 2 : 0;
+                        p.linearKey = (flags & 8) != 0;
+                        p.solid = (flags & 16) != 0;
                         // Then optionally ",ax,ay": a popup's anchor, the point it grows from.
                         size_t axAt = softAt == std::string::npos ? std::string::npos : item.find(',', softAt + 1);
                         size_t ayAt = axAt == std::string::npos ? std::string::npos : item.find(',', axAt + 1);
@@ -124,7 +128,7 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                          const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
-                   const float* orbit, const float* knob, const WirePose* const* aims, bool onBar, uint32_t keys, float recenterSeconds) {
+                   const float* orbit, const float* knob, const WirePose* const* aims, bool onBar, uint32_t keys, float recenterSeconds, uint32_t pad, float dragX) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -159,6 +163,8 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
     if (onBar) flags |= kFlagOnBar;
     put32(p + 272, keys);
     putF(p + 276, recenterSeconds);
+    put32(p + 280, pad);
+    putF(p + 284, dragX);
     put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);

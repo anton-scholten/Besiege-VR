@@ -168,7 +168,34 @@ struct Controllers::Impl {
             if (t >= p.at && t < p.at + p.hold) bits |= p.bits;
         return bits;
     }
+    // BESIEGEVR_TEST_PAD="bits@seconds[~hold];...": controller inputs as held (kPad*, right << 16),
+    // for a test of machine keys and the world's scale without controllers.
+    std::vector<TestPress> testPads;
+    bool testPadParsed = false;
+    uint32_t testPad() {
+        if (!testPadParsed) {
+            testPadParsed = true;
+            const char* e = getenv("BESIEGEVR_TEST_PAD");
+            for (const char* q = e; q && *q;) {
+                unsigned bits = 0;
+                double at = 0, hold = 0.5;
+                if (sscanf(q, "%u@%lf~%lf", &bits, &at, &hold) >= 2) testPads.push_back({bits, at, hold});
+                q = strchr(q, ';');
+                if (q) q++;
+            }
+        }
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        uint32_t bits = 0;
+        for (const TestPress& p : testPads)
+            if (t >= p.at && t < p.at + p.hold) bits |= p.bits;
+        return bits;
+    }
     int lastX = -1, lastY = -1;
+    // A trigger press on a menu holds the mouse to that menu until let go (see update).
+    bool captureArmed = false;
+    bool captured = false;
+    PaneTarget capture;        // as last seen; looked up again by name each frame (docked menus move)
+    float captureLx = 0, captureLy = 0;
     // Frames left to hold the world pointer one pixel off its pixel. uGUI's input module looks at
     // the pointer again only when the mouse moves, and Unity raises no motion for a move to where
     // the pointer already is: after a scene load the pointer pixel was where it had been on the
@@ -304,11 +331,31 @@ struct Controllers::Impl {
         pose.position = xr(add(shoulder, rotate(pose.orientation, {0, 0, -0.35f})));
     }
 
+    // BESIEGEVR_TEST_HANDS: a hand the runtime does not locate (Monado's simulated headset has
+    // none) is held still in front of the head, pointing ahead and 30 degrees down (or the
+    // variable's value in degrees up), so menus
+    // docked to it can be seen and screenshotted without controllers.
+    bool testHand(int h, XrPosef& pose) const {
+        static const char* on = getenv("BESIEGEVR_TEST_HANDS");
+        if (!on || !haveHead) return false;
+        static const float pitch = std::atof(on) != 0 ? float(std::atof(on)) * 3.14159265f / 180.0f : -0.524f;
+        V3 forward = rotate(head.orientation, {0, 0, -1});
+        forward.y = 0;
+        forward = length(forward) < 1e-3f ? V3{0, 0, -1} : normalize(forward);
+        V3 right = cross(forward, {0, 1, 0});
+        V3 down = normalize(add(forward, {0, std::tan(pitch), 0}));
+        V3 up = cross(right, down);
+        pose.orientation = fromBasis(right, up, mul(down, -1.0f));
+        float side = h == kLeft ? -1.0f : 1.0f;
+        pose.position = xr(add(add(of(head.position), mul(right, 0.18f * side)), add(mul(forward, 0.35f), {0, -0.3f, 0})));
+        return true;
+    }
+
     bool locate(XrSpace actionSpace, int h, XrTime time, XrSpace space, XrPosef& pose) {
-        if (actionSpace == XR_NULL_HANDLE) return false;
+        if (actionSpace == XR_NULL_HANDLE) return testHand(h, pose);
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        if (XR_FAILED(xrLocateSpace(actionSpace, space, time, &loc))) return false;
-        if (!(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return false;
+        if (XR_FAILED(xrLocateSpace(actionSpace, space, time, &loc))) return testHand(h, pose);
+        if (!(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) return testHand(h, pose);
         pose = loc.pose;
         if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) return true;
         if (!haveHead) return (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
@@ -662,6 +709,59 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     // aims its picking cameras through. The left trigger presses nothing and the left grip is the time knob,
     // so the left ray only points (and carries menus by their handles); on the left hand's docked
     // bars it had taken the mouse from a right ray in the world.
+    // A press on a menu holds the mouse to that menu, on its plane past its edges, until the
+    // trigger is let go: dragging a value or a slider off the menu went on in the world, the
+    // mouse jumped to the world pointer's pixel (the value to its end) and the mod's box
+    // selection started behind the menu. Not on groups' buttons or handles.
+    std::vector<PaneTarget> capturedList;
+    {
+        float t = located[kRight] ? m.getFloat(m.trigger, kRight) : 0.0f;
+        if (t < kReleaseAt || !located[kRight]) {
+            m.captureArmed = false;
+            m.captured = false;
+        } else if (t > kPressAt && !m.captureArmed) {
+            m.captureArmed = true;
+            const Hit& h0 = hit[kRight];
+            if (h0.pane >= 0 && h0.slot < 0 && m.grab[kRight].name.empty()) {
+                m.captured = true;
+                m.capture = panes[size_t(h0.pane)];
+                m.captureLx = h0.lx;
+                m.captureLy = h0.ly;
+            }
+        }
+        if (m.captured) {
+            int idx = -1;
+            for (size_t i = 0; i < panes.size(); i++)
+                if (panes[i].name == m.capture.name) idx = int(i);
+            if (idx >= 0) m.capture = panes[size_t(idx)];
+            if (hit[kRight].pane < 0 || hit[kRight].pane != idx) {
+                V3 origin = of(aimPose[kRight].position);
+                V3 dir = rotate(aimPose[kRight].orientation, {0, 0, -1});
+                V3 centre = of(m.capture.pose.position);
+                V3 normal = rotate(m.capture.pose.orientation, {0, 0, 1});
+                float facing = dot(dir, normal);
+                if (facing < -1e-3f) {
+                    float tt = dot(sub(centre, origin), normal) / facing;
+                    if (tt > 0) {
+                        V3 local = rotate(conjugate(m.capture.pose.orientation), sub(add(origin, mul(dir, tt)), centre));
+                        m.captureLx = std::max(-2.5f * m.capture.width, std::min(2.5f * m.capture.width, local.x));
+                        m.captureLy = std::max(-2.5f * m.capture.height, std::min(2.5f * m.capture.height, local.y));
+                    }
+                }
+                Hit c;
+                c.pane = 0;
+                c.t = hit[kRight].pane >= 0 ? hit[kRight].t : 1.0f;
+                c.lx = m.captureLx;
+                c.ly = m.captureLy;
+                hit[kRight] = c;
+                capturedList.push_back(m.capture);
+            } else {
+                m.captureLx = hit[kRight].lx;
+                m.captureLy = hit[kRight].ly;
+            }
+        }
+    }
+    const std::vector<PaneTarget>& hitPanes = capturedList.empty() ? panes : capturedList;
     int onMenu = hit[kRight].pane >= 0 ? kRight : -1;
     int world = -1;
     bool holding[2] = {!m.grab[0].name.empty() && m.grab[0].name[0] == '@', !m.grab[1].name.empty() && m.grab[1].name[0] == '@'};
@@ -681,12 +781,13 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     int x = -1, y = -1;
     if (onMenu >= 0) {
         const Hit& ht = hit[onMenu];
-        const PaneTarget& p = panes[size_t(ht.pane)];
+        const PaneTarget& p = hitPanes[size_t(ht.pane)];
         if (ht.slot >= 0) {
             slotWindowPixel(p.slots[size_t(ht.slot)], ht.px, ht.py, x, y);
         } else {
-            x = p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w));
-            y = p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h));
+            out.dragX = float(p.rect.x) + (ht.lx / p.width + 0.5f) * float(p.rect.w);
+            x = std::max(0, p.rect.x + int((ht.lx / p.width + 0.5f) * float(p.rect.w)));
+            y = std::max(0, p.rect.y + int((0.5f - ht.ly / p.height) * float(p.rect.h)));
         }
         out.cursor = true;
         out.cursorPose = paneSurfacePose(p, ht.lx, ht.ly, 0.004f);
@@ -776,6 +877,23 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     // The walking hand's stick click does nothing: holding the pointing hand's stick resets the camera.
     m.resetTap.step(m.input);
     out.keys = m.keys | (m.testKeys() & ~kTestRightStick);
+    // Every input of each hand as held, for the mod's machine keys and world scale.
+    for (int h = 0; h < 2; h++) {
+        uint32_t b = 0;
+        if (m.getFloat(m.trigger, h) > 0.5f) b |= kPadTrigger;
+        if (m.getFloat(m.squeeze, h) > 0.5f) b |= kPadGrip;
+        if (m.getBool(m.simulate, h)) b |= kPadBottom;
+        if (m.getBool(m.rotateAction, h)) b |= kPadTop;
+        if (m.getBool(m.stickClick, h)) b |= kPadStickClick;
+        if (m.getBool(m.close, h)) b |= kPadMenu;
+        XrVector2f s = m.getStick(h);
+        if (s.y > 0.6f) b |= kPadStickUp;
+        if (s.y < -0.6f) b |= kPadStickDown;
+        if (s.x < -0.6f) b |= kPadStickLeft;
+        if (s.x > 0.6f) b |= kPadStickRight;
+        out.pad |= b << (16 * h);
+    }
+    out.pad |= m.testPad();
 }
 
 }  // namespace bvr

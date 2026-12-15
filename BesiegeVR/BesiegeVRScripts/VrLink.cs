@@ -21,6 +21,8 @@ namespace BesiegeVR
         public const int SizeWithAims = 272;
         public const int SizeWithKeys = 276;
         public const int SizeWithRecenter = 280;
+        public const int SizeWithPad = 284;
+        public const int SizeWithDragX = 288;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
@@ -57,6 +59,11 @@ namespace BesiegeVR
         public uint Keys;
         /// <summary>The right stick held for a camera reset: seconds so far (0: not held, or done).</summary>
         public float RecenterSeconds;
+        /// <summary>Every controller input as held (VrPad bits; the right hand shifted by 16).</summary>
+        public uint Pad;
+        /// <summary>The pointing hand's x on its menu in game pixels, not held inside the window (the
+        /// mouse is): a value drag goes on past the window's edge. NaN while it is on no menu.</summary>
+        public float DragX = float.NaN;
         public uint PoseId;
         public uint Flags;
         public int RecommendedWidth;
@@ -185,6 +192,9 @@ namespace BesiegeVR
             OrbitY = orbit ? F32(d, 208) : 0f;
             Keys = d.Length >= SizeWithKeys ? U32(d, SizeWithAims) : 0u;
             RecenterSeconds = d.Length >= SizeWithRecenter ? F32(d, SizeWithKeys) : 0f;
+            Pad = d.Length >= SizeWithPad && U32(d, SizeWithRecenter) != ModelMagic ? U32(d, SizeWithRecenter) : 0u;
+            float dx = d.Length >= SizeWithDragX && models0(d) ? F32(d, SizeWithPad) : -1e9f;
+            DragX = dx > -1e8f ? dx : float.NaN;
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
             for (int h = 0; h < 2; h++)
@@ -203,6 +213,8 @@ namespace BesiegeVR
             if (models == SizeWithKnob && d.Length >= SizeWithAims && U32(d, SizeWithKnob) != ModelMagic) models = SizeWithAims;
             if (models == SizeWithAims && d.Length >= SizeWithKeys && U32(d, SizeWithAims) != ModelMagic) models = SizeWithKeys;
             if (models == SizeWithKeys && d.Length >= SizeWithRecenter && U32(d, SizeWithKeys) != ModelMagic) models = SizeWithRecenter;
+            if (models == SizeWithRecenter && d.Length >= SizeWithPad && U32(d, SizeWithRecenter) != ModelMagic) models = SizeWithPad;
+            if (models == SizeWithPad && d.Length >= SizeWithDragX && U32(d, SizeWithPad) != ModelMagic) models = SizeWithDragX;
             ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
@@ -216,6 +228,12 @@ namespace BesiegeVR
         }
 
         // The controller-model trailer after the fixed answer, if the plugin sent one.
+        // The fixed answer reaches the drag x (not the controller models' magic in its place).
+        static bool models0(byte[] d)
+        {
+            return U32(d, SizeWithRecenter) != ModelMagic && U32(d, SizeWithPad) != ModelMagic;
+        }
+
         void ParseModels(byte[] d, int start)
         {
             int o = start;

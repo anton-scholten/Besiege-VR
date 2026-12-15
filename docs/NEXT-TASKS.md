@@ -57,6 +57,15 @@ Tasks 6, 2 and 4 are small and well bounded. Task 1 needs the strongest model an
 11. **Achievements from a level's Home menu.** While the list is open, the win screen and the
     tools and block bars show behind it. Only the list (modal) should be drawn
     (`VrAtlas.ModalPane`, the plugin's `modalWindow`, `Canvas_Achievement_UI_List`).
+12. **Camera passthrough (2026-12-12).** The player sees the room through the G2's cameras,
+    behind or instead of the world. An app can only show it through a see-through environment
+    blend mode (`XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND` or `ADDITIVE`); the plugin logs what the
+    runtime offers at start (`[vr] headset: ... blend modes`). Monado and SteamVR with Oasis
+    both offered only `1` (opaque) so far. SteamVR's own camera ("Enable Camera", Room View) with
+    Oasis crashed `vrserver` on every start on 2026-12-12, game or none (HP-Reverb-G2-V2-on-Linux,
+    "Setup traps"), so SteamVR's route is closed for now; Monado's WMR driver or a later Oasis may
+    open one. Only once a runtime offers a see-through blend mode: submit the eyes with alpha and
+    that mode, behind a setting.
 
 ### Shelved after `6dd39ca`, not yet redone
 

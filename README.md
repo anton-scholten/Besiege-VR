@@ -70,7 +70,26 @@ manifest path instead of `monado`. VR then starts whenever that runtime has a he
 | `R` | Right B | Rotate the block or level object you are about to place (Besiege's rotate key, whatever it is bound to) |
 | | Menu button | `Escape`: close, back, pause (which button on which controller: below) |
 | `Alt+V` | | VR on / off |
-| `Alt+=` / `Alt+-` | | Bigger / smaller world |
+| `Alt+=` / `Alt+-` | Left Y held + right stick right / left | Bigger / smaller world, around your head: the view stays, only how large everything looks changes; a dial shows the size (the right hand's B when left-handed) |
+| Mouse wheel | Left Y held + right stick up / down | Zoom the camera in / out; a dial shows the distance |
+
+**Controllers as machine keys:** in Besiege's key mapper, point at a key slot and press any
+controller input (a trigger, grip, face button, menu, stick click or stick direction) to map it,
+as you would press a key: a flamethrower on "right stick up" or on X. The slot shows its label
+(`LT` left trigger, `RG` right grip, `LU`/`LD`/`LL`/`LR` left stick directions, `LS`/`RS` stick
+clicks, `LM`/`RM` menu; A, B, X, Y as Besiege's own face icons). The pointing hand's trigger and grip are
+not taken while mapping, since they click. Mapped inputs still do their usual job as well.
+
+**Dragging values:** any number box in Besiege's menus (the move, turn and scale tools' steps,
+the level editor's snapping, a block's settings in the key mapper, a level object's in the level
+editor's modify tool) can be held with the trigger and dragged left or right. Besiege's sliders stay
+as they are. A ruler (ticks on a line, the values nearest the middle readable, fading out towards
+its ends) shows above it with values of interest, and the value catches on each mark. Each field
+has its own marks and range, in three files in the game folder's `BesiegeVR/Rulers/`:
+`blocks.txt` (block settings), `level-objects.txt` (level object settings) and `fields.txt`
+(everything else, such as rotation 0, 1, 5, 11.25, 15, 22.5, 30, 45, 60, 90, 180 and the move step
+0.01 to 5). Copy one into `~/.config/besiege-vr/` and edit it there to change a ruler; your lines win.
+A click without dragging still types into the box as before.
 
 **Left-handed:** "Left-handed controls" in the VR MOD options tab swaps the two hands' jobs: the
 left controller points, clicks, deletes, starts the simulation (X) and turns the camera with its

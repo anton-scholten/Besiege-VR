@@ -195,7 +195,7 @@ namespace BesiegeVR
         /// <summary>Cameras this mod adds, which must never be posed, nested or rendered as eyes.</summary>
         public static bool IsOwnCamera(Camera c)
         {
-            return Instance != null && (c == Instance.compositor || Instance.panel.IsOwn(c));
+            return Instance != null && (c == Instance.compositor || c == Instance.nearCamera || Instance.panel.IsOwn(c));
         }
 
         /// <summary>A camera the world pointer holds: its viewport is the pointer's square.</summary>
@@ -541,6 +541,7 @@ namespace BesiegeVR
             {
                 dumped = true;
                 if (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_PREFABS") != null) VrCommands.DumpPrefabs();
+                if (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_FIELDS") != null) VrRulers.Dump();
                 string dump = System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_TREE");
                 if (!string.IsNullOrEmpty(dump))
                     foreach (string root in dump.Split(';'))
@@ -633,7 +634,7 @@ namespace BesiegeVR
                     }
             }
             if (now < traceUntil) TraceLoading(now);
-            // BESIEGEVR_CLICK_UI: buttons to press, ';'-separated, each once when it shows: uGUI
+            // BESIEGEVR_CLICK_UI: buttons to press, ';'-separated, in order, each once when it shows: uGUI
             // ones by onClick, Besiege's mesh ones by the mouse messages its ClickBehaviours take.
             // Not before BESIEGEVR_CLICK_AT seconds (default 20).
             if (now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_AT") ?? "", 20f) && now >= nextUiClick)
@@ -649,7 +650,7 @@ namespace BesiegeVR
                         int slash = name.LastIndexOf('/');
                         GameObject holder = slash > 1 ? GameObject.Find(name.Substring(1, slash - 1)) : null;
                         Transform child = holder != null ? holder.transform.Find(name.Substring(slash + 1)) : null;
-                        if (child == null) continue;
+                        if (child == null) break;   // in order: each waits for the one before
                         VrLog.Info("test: showing " + name.Substring(1));
                         uiClicked.Add(name);
                         child.gameObject.SetActive(true);
@@ -669,6 +670,7 @@ namespace BesiegeVR
                         }
                     }
                     else g = GameObject.Find(name);
+                    if (g == null) break;   // in order: a tab's blocks show only once it is clicked
                     PrefabVisualUI picker = g != null ? g.GetComponent<PrefabVisualUI>() : null;
                     if (picker != null)
                     {
@@ -697,6 +699,12 @@ namespace BesiegeVR
                             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
                         if (fire != null) fire.Invoke(ui, null);
                         continue;
+                    }
+                    if (b == null && ui == null && g.GetComponent<Collider>() == null && g.GetComponent<ClickBehaviour>() == null)
+                    {
+                        // A button whose collider is on a child (the block bar's category tabs).
+                        Collider inner = g.GetComponentInChildren<Collider>();
+                        if (inner != null) g = inner.gameObject;
                     }
                     if (b == null && g != null && (g.GetComponent<Collider>() != null || g.GetComponent<ClickBehaviour>() != null))
                     {
@@ -800,6 +808,7 @@ namespace BesiegeVR
                 pace.Update(Link.RefreshRate);
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
                 VrProf.Mark("titlefx");
+                if (menusChanged) VrPad.FindCaps();
                 closeButtons.Update(menusChanged);
                 noDrag.Update(menusChanged);
                 subButtons.Update(fanUi);
@@ -814,7 +823,10 @@ namespace BesiegeVR
                     fanUi.Arcs.Knob(true, knobAt * Time.realtimeSinceStartup, fanUi.BackingMaterial);   // a test: the knob held, turning this many degrees a second
                 else
                     fanUi.Arcs.Knob(Link.KnobHeld, Link.Knob, fanUi.BackingMaterial);
-                fanUi.Arcs.Recenter(Link.RecenterSeconds, fanUi.BackingMaterial);
+                if (ZoomShown && MouseOrbit.hasInstance())
+                    fanUi.Arcs.Zoom(MouseOrbit.Instance.distance, MouseOrbit.Instance.minZoom, MouseOrbit.maxZoom, fanUi.BackingMaterial);
+                else if (WorldSizeShown) fanUi.Arcs.WorldSize(1f / Mathf.Max(1e-4f, CurrentScale()), fanUi.BackingMaterial);
+                else fanUi.Arcs.Recenter(Link.RecenterSeconds, fanUi.BackingMaterial);
             }
             else
             {
@@ -823,6 +835,56 @@ namespace BesiegeVR
             Link.Poll(BuildQuery);
             // Controller buttons press Besiege's keys inside the game (VrGameKeys).
             if (active) gameKeys.Apply(Link.Keys);
+            // The other hand's Y (B left-handed), held, turns the right stick into the world's size
+            // (sideways, about the head: only the eyes' spacing changes) and Besiege's zoom (up and
+            // down); ScaleWorld, ZoomCamera. Both hands' inputs as machine keys: VrPad.
+            if (active)
+            {
+                int other = VrSettings.LeftHanded ? 16 : 0;
+                uint pad = Link.Pad;
+                uint now = (pad >> other) & VrPad.Top;
+                sizeHeld = now != 0;
+                if (now == 0 && scalePadWas != 0 && sizeChanged)
+                {
+                    sizeChanged = false;
+                    VrSettings.Save();
+                    VrLog.Info("scale " + CurrentScale());
+                }
+                scalePadWas = now;
+                VrPad.Apply(pad);
+                // Value boxes as drag sliders (VrValueDrag); BESIEGEVR_TEST_DRAG drives one.
+                TestSkins();
+                if (testDrag == -2f) testDrag = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DRAG") ?? "", -1f);
+                // BESIEGEVR_TEST_MAPPER=<seconds>: then a wheel is added above the machine and Besiege's
+                // block mapper opened on it, for BESIEGEVR_TEST_DRAG on a block's field.
+                if (testMapper == -2f) testMapper = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_MAPPER") ?? "", -1f);
+                if (testMapper >= 0f && Time.realtimeSinceStartup > testMapper && titleCamera == null && Machine.Active() != null)
+                {
+                    testMapper = -1f;
+                    BlockBehaviour wheel;
+                    Machine m = Machine.Active();
+                    if (m.AddBlock(m.BuildingMachine.position + Vector3.up * 3f, Quaternion.identity, BlockType.Wheel, false, out wheel) && wheel != null)
+                    {
+                        // As the game does it: the modify tool, the block selected, then its own check.
+                        AdvancedBlockEditor.Instance.SetActiveTool(StatMaster.Tool.Modify);
+                        BlockSelectionTool picker = AdvancedBlockEditor.Instance.selectionController;
+                        picker.DeselectAll(true, true);
+                        picker.Select(new List<BlockBehaviour> { wheel }, true, true);
+                        AdvancedBlockEditor.Instance.CheckShowBlockMapper();
+                        VrLog.Info("test: block mapper " + (BlockMapper.IsOpen ? "opened" : "not opened") + " on " + wheel.name);
+                    }
+                }
+                if (testDrag >= 0f && Time.realtimeSinceStartup > testDrag && titleCamera == null && !screenMode && Camera.main != null) TestDrag(Time.realtimeSinceStartup - testDrag);
+                else
+                {
+                    // The plugin's x for the pointing hand, past the window's edge too: the mouse
+                    // stops there, and a box near the edge (the level editor's snap fields, 118 px
+                    // in) could not be dragged more than two marks towards it.
+                    Vector3 mouse = Input.mousePosition;
+                    if (!float.IsNaN(Link.DragX)) mouse.x = Link.DragX;
+                    valueDrag.Update(Input.GetMouseButtonDown(0), Input.GetMouseButton(0), mouse);
+                }
+            }
             // Recentred in the runtime (SteamVR's dashboard): recentre here as well.
             if (Link.RuntimeRecenters != seenRecenters)
             {
@@ -1024,6 +1086,7 @@ namespace BesiegeVR
 
         void RenderEndOfFrame()
         {
+            VrPad.Relabel();
             try
             {
                 // The plugin takes the menus with every frame, but drawing the whole
@@ -1087,6 +1150,7 @@ namespace BesiegeVR
 
         void Orbit()
         {
+            if (sizeHeld) return;   // Y held: the stick is the world's size and the zoom (ScaleWorld)
             float stick = SidewaysStick();
             if (TestStick().Length == 2) stick = Mathf.Abs(testStick[0]) > Mathf.Abs(testStick[1]) ? testStick[0] : 0f;
             if (Mathf.Abs(stick) < 0.01f) return;
@@ -1101,6 +1165,7 @@ namespace BesiegeVR
         // (walked.y), at the walk's speed, so recentring, a new scene and a middle click undo it.
         void Rise(float scale)
         {
+            if (sizeHeld) return;
             float up = Mathf.Abs(Link.OrbitY) > Mathf.Abs(Link.Orbit) ? Link.OrbitY : 0f;
             if (TestStick().Length == 2) up = Mathf.Abs(testStick[1]) > Mathf.Abs(testStick[0]) ? testStick[1] : 0f;
             if (Mathf.Abs(up) < 0.1f) return;
@@ -1173,6 +1238,83 @@ namespace BesiegeVR
             VrLog.Info("recentred");
         }
 
+        bool sizeHeld;                // the other hand's Y: the right stick sizes the world and zooms
+        bool sizeChanged;
+        float worldScaleStep = 1f;    // a step from the keys or the console, taken at the next frame
+        float worldSizeShownUntil = -1f;
+        const float WorldScalePerSecond = 1.8f;   // with the stick all the way
+        const float ZoomPerSecond = 2f;
+
+        float zoomShownUntil = -1f;
+        /// <summary>The camera's zoom on the time dial, while Y and the stick change it and a moment after.</summary>
+        public bool ZoomShown { get { return Time.unscaledTime < zoomShownUntil; } }
+
+        /// <summary>World size on the time dial, while it changes and a moment after.</summary>
+        public bool WorldSizeShown { get { return Time.unscaledTime < worldSizeShownUntil; } }
+
+        /// <summary>
+        /// With the other hand's Y held, the right stick sideways makes the world bigger (right) or
+        /// smaller (left) about the head: the head stays where it is in the world and only the eyes'
+        /// spacing (and the hands' reach) changes, so the world looks larger or smaller without the
+        /// view moving. `Alt+=` and `Alt+-` step it by 1.25. (Held X and Y scaled it about Besiege's
+        /// camera focus, moving the player: replaced.)
+        /// </summary>
+        void ScaleWorld(Vector3 anchorPosition, Quaternion anchorRotation, ref float scale)
+        {
+            float stick = 0f;
+            if (sizeHeld)
+            {
+                stick = SidewaysStick();
+                if (TestStick().Length == 2) stick = testStick[0];
+                if (Mathf.Abs(stick) < 0.15f) stick = 0f;
+            }
+            float k = worldScaleStep * Mathf.Pow(WorldScalePerSecond, -stick * Time.unscaledDeltaTime);
+            worldScaleStep = 1f;
+            float s2 = Mathf.Clamp(scale * k, 0.05f, 1000f);
+            if (Mathf.Abs(s2 - scale) < 1e-6f) return;
+            worldSizeShownUntil = Time.unscaledTime + 1.2f;
+            sizeChanged = true;
+            zoomShownUntil = -1f;
+            if (Link.TrackingValid)
+            {
+                // head = anchor + walked + turn * (scale * l), the same before and after.
+                Vector3 l = Quaternion.Euler(0f, -originYaw, 0f) * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
+                walked += anchorRotation * ((scale - s2) * l);
+            }
+            scale = s2;
+            VrSettings.FollowScale = s2;
+        }
+
+        /// <summary>With the other hand's Y held, the right stick up and down zooms Besiege's camera
+        /// in and out (`MouseOrbit.distance`, as its mouse wheel does).</summary>
+        static System.Reflection.FieldInfo resettingScrl;
+        float nextZoomLog;
+        static readonly object BoxedFalse = false;   // boxed once: no garbage a frame
+        void ZoomCamera()
+        {
+            if (!sizeHeld) return;
+            float up = Mathf.Abs(Link.OrbitY) > Mathf.Abs(Link.Orbit) ? Link.OrbitY : 0f;
+            if (TestStick().Length == 2) up = testStick[1];
+            if (Mathf.Abs(up) < 0.15f) return;
+            MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
+            if (orbit == null || !orbit.isActive) return;
+            orbit.distance = Mathf.Clamp(orbit.distance * Mathf.Pow(ZoomPerSecond, -up * Time.unscaledDeltaTime),
+                                         orbit.minZoom, MouseOrbit.maxZoom);
+            zoomShownUntil = Time.unscaledTime + 1.2f;
+            worldSizeShownUntil = -1f;
+            // Until the wheel is first turned, Besiege eases the distance back to the level's start
+            // every frame (its private resettingScrl, cleared by a scroll): the zoom did nothing.
+            if (resettingScrl == null)
+                resettingScrl = typeof(MouseOrbit).GetField("resettingScrl", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (resettingScrl != null) resettingScrl.SetValue(orbit, BoxedFalse);
+            if (Time.unscaledTime >= nextZoomLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
+            {
+                nextZoomLog = Time.unscaledTime + 1f;
+                VrLog.Info("zoom: stick " + up.ToString("F2") + ", distance " + orbit.distance);
+            }
+        }
+
+
         public void SetScale(float scale)
         {
             scale = Mathf.Clamp(scale, 0.05f, 1000f);
@@ -1218,8 +1360,15 @@ namespace BesiegeVR
                 VrLog.Info(VrSettings.Enabled ? "enabled" : "disabled");
             }
             if (!active) return;
-            if (Pressed("vr-scale-up")) SetScale(CurrentScale() * 1.25f);
-            if (Pressed("vr-scale-down")) SetScale(CurrentScale() / 1.25f);
+            // Alt+= a bigger world (the player smaller), Alt+- a smaller one.
+            if (Pressed("vr-scale-up")) { worldScaleStep /= 1.25f; scaleSaveAt = Time.unscaledTime + 0.5f; }
+            if (Pressed("vr-scale-down")) { worldScaleStep *= 1.25f; scaleSaveAt = Time.unscaledTime + 0.5f; }
+            if (scaleSaveAt > 0f && Time.unscaledTime > scaleSaveAt)
+            {
+                scaleSaveAt = -1f;
+                VrSettings.Save();
+                VrLog.Info("scale " + CurrentScale());
+            }
         }
 
         static bool Pressed(string name)
@@ -1251,6 +1400,7 @@ namespace BesiegeVR
             subButtons.Restore();
             godTools.Restore();
             boxSelect.Restore();
+            valueDrag.Restore();
             godButtons.Restore();
             keyMenu.Restore();
             fanUi.Restore();
@@ -1266,6 +1416,8 @@ namespace BesiegeVR
             confetti.Destroy();
             preview.Release();
             gameKeys.Release();
+            VrPad.Release();
+            scalePadWas = 0;
             HoldZoom(false);
             if (compositor != null) compositor.enabled = false;
             panel.Restore();
@@ -1333,6 +1485,8 @@ namespace BesiegeVR
             else
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+                ScaleWorld(anchorPosition, anchorRotation, ref scale);
+                ZoomCamera();
                 Walk(anchorRotation, scale);
                 Rise(scale);
                 ReturnOnFocus();
@@ -1365,7 +1519,7 @@ namespace BesiegeVR
                 titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
             }
             GodTools(unturn, anchorPosition, anchorRotation, scale);
-            if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn);
+            if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn, titleCamera != null);
             outline.BeginEyes();
             for (int e = 0; e < 2; e++)
             {
@@ -1588,6 +1742,8 @@ namespace BesiegeVR
                 p.Parent = r.Parent;
                 p.Anchor = r.Anchor;
                 p.SeeThrough = true;
+                p.Linear = r.Linear;
+                p.Solid = r.Solid;
                 p.OwnPicture = true;
                 panes.Add(p);
             }
@@ -1720,6 +1876,7 @@ namespace BesiegeVR
             // them: the name's title has a collider, rose on hover and stood on a dark card.
             if (r.Parent == "Title_KingdomName" || r.Parent.StartsWith("Title_") && r.Parent.EndsWith("_TT")) return false;
             // A tip whose text runs out of its own bubble (symmetry's pivot) gets the card anyway.
+            if (r.Linear) return false;   // the value ruler: nothing behind its ticks
             if (r.Backing) return true;
             return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
         }
@@ -2618,9 +2775,91 @@ namespace BesiegeVR
         // The god tools (VrGodTools): both grips and the pointing ray in the world, at the eyes' moment.
         readonly VrGodTools godTools = new VrGodTools();
         readonly VrBoxSelect boxSelect = new VrBoxSelect();
+        readonly VrValueDrag valueDrag = new VrValueDrag();
         float testBox = -2f;
         bool testBoxLevel;
         float testIntersect = -2f;
+        uint scalePadWas;
+        bool boxArmed;
+        float scaleSaveAt = -1f;
+        float testDrag = -2f;
+        float testSkins = -2f;
+
+        // BESIEGEVR_TEST_SKINS=<seconds>: then the Paint tool's skin list opens (SkinPaintTool.Open),
+        // and its packs and pages are logged.
+        void TestSkins()
+        {
+            if (testSkins == -2f) testSkins = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SKINS") ?? "", -1f);
+            if (testSkins < 0f || Time.realtimeSinceStartup < testSkins) return;
+            testSkins = -1f;
+            foreach (SkinPaintTool t in Resources.FindObjectsOfTypeAll<SkinPaintTool>())
+            {
+                if (!t.gameObject.activeInHierarchy) continue;
+                t.Open();
+                System.Reflection.PropertyInfo pages = typeof(SkinPaintTool).GetProperty("numOfPages", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                VrLog.Info("skins test: opened " + t.name + ", " + (t.skinPacks != null ? t.skinPacks.Count : -1) + " packs, "
+                           + (t.icons != null ? t.icons.Count : -1) + " icons, pages " + (pages != null ? pages.GetValue(t, null) : "?"));
+                return;
+            }
+            VrLog.Info("skins test: no active SkinPaintTool");
+        }
+        Selectors.ValueHolder testHolder;
+        bool testDragDown;
+
+        // BESIEGEVR_TEST_DRAG=<seconds>: from then, every 6 s, a drag on the first value box shown
+        // (open one first, e.g. with BESIEGEVR_CLICK_UI): pressed at its middle, moved 400 pixels
+        // right over 3 s, held 1 s, let go.
+        float testMapper = -2f;
+        // BESIEGEVR_TEST_DRAG_PATH: the test drags the first box whose path holds this.
+        // BESIEGEVR_TEST_DRAG_PX: how far right (negative: left) the test drags, 400 px by default.
+        static readonly float testDragPixels = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DRAG_PX") ?? "", 400f);
+        static readonly string testDragPath = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DRAG_PATH") ?? "";
+        bool loggedHolders;
+
+        void TestDrag(float since)
+        {
+            float t = since % 6f;
+            if (testHolder == null || !testHolder.isActiveAndEnabled)
+            {
+                testHolder = null;
+                // An open block mapper's boxes first (BESIEGEVR_TEST_MAPPER opens one).
+                Transform mapper = BlockMapper.IsOpen && BlockMapper.CurrentInstance != null ? BlockMapper.CurrentInstance.transform : null;
+                foreach (Selectors.ValueHolder h in Object.FindObjectsOfType<Selectors.ValueHolder>())
+                    if (h.isActiveAndEnabled && h.GetComponentInChildren<Collider>() != null && (mapper == null || h.transform.IsChildOf(mapper))
+                        && (testDragPath.Length == 0 || VrValueDrag.PathOf(h.transform).IndexOf(testDragPath, System.StringComparison.OrdinalIgnoreCase) >= 0))
+                    { testHolder = h; break; }
+                if (testHolder == null && !loggedHolders && testDragPath.Length > 0)
+                {
+                    loggedHolders = true;
+                    foreach (Selectors.ValueHolder h in Object.FindObjectsOfType<Selectors.ValueHolder>())
+                        VrLog.Info("value drag test: no match, holder " + VrValueDrag.PathOf(h.transform) + " active " + h.isActiveAndEnabled);
+                }
+                if (testHolder == null && mapper != null && !loggedHolders)
+                {
+                    loggedHolders = true;
+                    foreach (Selectors.ValueHolder h in Object.FindObjectsOfType<Selectors.ValueHolder>())
+                        VrLog.Info("value drag test: holder " + VrValueDrag.PathOf(h.transform) + " active " + h.isActiveAndEnabled
+                                   + " collider " + (h.GetComponentInChildren<Collider>() != null) + ", mapper " + VrValueDrag.PathOf(mapper));
+                }
+                if (testHolder == null) return;
+                Collider tc = testHolder.GetComponentInChildren<Collider>();
+                Camera tcam = VrPanes.CameraFor(testHolder.gameObject.layer);
+                VrLog.Info("value drag test: " + testHolder.name + " = " + testHolder.ValueNumber + ", layer " + testHolder.gameObject.layer
+                           + ", collider " + VrName.Of(tc.transform) + " layer " + tc.gameObject.layer + " enabled " + tc.enabled
+                           + ", camera " + (tcam != null ? VrName.Of(tcam.transform) + " at " + tcam.WorldToScreenPoint(tc.bounds.center) : "none"));
+            }
+            Collider c = testHolder.GetComponentInChildren<Collider>();
+            Camera cam = VrPanes.CameraFor(testHolder.gameObject.layer);
+            if (c == null || cam == null) return;
+            Vector3 mid = cam.WorldToScreenPoint(c.bounds.center);
+            bool down = t < 4f;
+            Vector3 mouse = mid + Vector3.right * (testDragPixels * Mathf.Clamp01(t / 3f));
+            valueDrag.Update(down && !testDragDown, down, mouse);
+            if (testDragDown && !down)
+                VrLog.Info("value drag test: let go at " + testHolder.ValueNumber + ", snap entity " + EntityTranslateTool.SNAP_VALUE + ", plugin x " + Link.DragX + ", snap position " + StatMaster.Mode.Transform.Snap.position
+                           + ", rotation " + StatMaster.Mode.Transform.Snap.rotation);
+            testDragDown = down;
+        }
         readonly VrGodButtons godButtons = new VrGodButtons();
         readonly Vector3[] godHandPos = new Vector3[2];
         readonly Quaternion[] godHandRot = new Quaternion[2];
@@ -2709,7 +2948,14 @@ namespace BesiegeVR
                 boxSelect.Update(level, hand, sweep * (at - hand).normalized, t < 5f, true, scale);
             }
             else
-                boxSelect.Update(level, origin, dir, aim && Input.GetMouseButton(0), aim && !MouseOnMenu(), scale);
+            {
+                // Only a press that starts in the world: one that started on a menu (dragging a
+                // value off it) became a press the moment the ray left the menu, and a box opened
+                // behind it.
+                if (Input.GetMouseButtonDown(0)) boxArmed = aim && !MouseOnMenu() && !valueDrag.Busy;
+                if (!Input.GetMouseButton(0)) boxArmed = false;
+                boxSelect.Update(level, origin, dir, aim && boxArmed && Input.GetMouseButton(0), aim && !MouseOnMenu(), scale);
+            }
         }
 
         bool MouseOnMenu()
@@ -2830,6 +3076,7 @@ namespace BesiegeVR
                 outline.Before(c, eye, target);
                 c.Render();
                 outline.After();
+                if (c == Camera.main) RenderNearSlice(c, target, tan, camScale[i]);
                 c.clearFlags = clear;
                 if (ortho)
                 {
@@ -2838,6 +3085,7 @@ namespace BesiegeVR
                 }
             }
             if (VrPanes.ModalOpen) DimEye(target);
+            DumpEye(eye, target);
 
             // Local poses restore correctly whatever the parenting between cameras.
             for (int i = 0; i < stack.Count; i++)
@@ -2851,6 +3099,73 @@ namespace BesiegeVR
                 c.transform.localPosition = savedPosition[i];
                 c.transform.localRotation = savedRotation[i];
             }
+        }
+
+        // BESIEGEVR_DUMP_EYE="<seconds>[,<seconds>...]": the left eye's render written to
+        // eye-<seconds>.png in the config folder at those times since start (the Monado window
+        // lies under the fullscreen game and cannot be captured from outside).
+        float[] dumpEyeAt;
+        int dumpEyeNext;
+
+        void DumpEye(int eye, RenderTexture target)
+        {
+            if (eye != 0 || target == null) return;
+            if (dumpEyeAt == null)
+            {
+                string[] parts = (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_EYE") ?? "").Split(',');
+                List<float> at = new List<float>();
+                foreach (string part in parts) if (part.Trim().Length > 0) at.Add(VrSettings.Parse(part, 0f));
+                dumpEyeAt = at.ToArray();
+            }
+            if (dumpEyeNext >= dumpEyeAt.Length || Time.realtimeSinceStartup < dumpEyeAt[dumpEyeNext]) return;
+            float when = dumpEyeAt[dumpEyeNext++];
+            RenderTexture was = RenderTexture.active;
+            RenderTexture.active = target;
+            Texture2D copy = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+            copy.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            copy.Apply();
+            RenderTexture.active = was;
+            string file = VrPaths.Config("eye-" + Mathf.RoundToInt(when) + ".png");
+            System.IO.File.WriteAllBytes(file, copy.EncodeToPNG());
+            Destroy(copy);
+            VrLog.Info("eye dumped to " + file + " (scale " + CurrentScale() + ")" + (Camera.main != null ? hands.Where(Camera.main) : ""));
+        }
+
+        Camera nearCamera;
+
+        /// <summary>
+        /// What lies nearer than the main camera's near plane: Besiege moves it out with the zoom
+        /// (`MouseOrbit.SetNearClip`, up to 10 units), and the controllers, held 0.3 units from
+        /// the eye, were cut away whole. The slice from a hand's reach to that plane is drawn
+        /// after the main camera with its depth cleared: all of it is in front of everything the
+        /// main camera drew, so nothing is wrongly hidden.
+        /// </summary>
+        void RenderNearSlice(Camera main, RenderTexture target, float[] tan, float scale)
+        {
+            float near = 0.03f * scale;
+            if (main.nearClipPlane <= near * 1.5f) return;
+            if (nearCamera == null)
+            {
+                GameObject g = new GameObject("BesiegeVR near slice");
+                Object.DontDestroyOnLoad(g);
+                nearCamera = g.AddComponent<Camera>();
+                nearCamera.enabled = false;
+                nearCamera.renderingPath = RenderingPath.Forward;
+                nearCamera.clearFlags = CameraClearFlags.Depth;
+                nearCamera.useOcclusionCulling = false;
+            }
+            nearCamera.transform.position = main.transform.position;
+            nearCamera.transform.rotation = main.transform.rotation;
+            nearCamera.cullingMask = main.cullingMask;
+            nearCamera.targetTexture = target;
+            nearCamera.rect = Whole;
+            nearCamera.nearClipPlane = near;
+            nearCamera.farClipPlane = main.nearClipPlane;
+            nearCamera.fieldOfView = main.fieldOfView;
+            nearCamera.aspect = main.aspect;
+            nearCamera.projectionMatrix = VrMath.Projection(tan[0], tan[1], tan[2], tan[3], near, main.nearClipPlane);
+            nearCamera.Render();
+            nearCamera.targetTexture = null;
         }
 
         RenderTexture EyeTexture(int eye, int width, int height)
@@ -2873,6 +3188,8 @@ namespace BesiegeVR
         void ReleaseTextures()
         {
             outline.Dispose();
+            if (nearCamera != null) Destroy(nearCamera.gameObject);
+            nearCamera = null;
             haveEyes = false;
             haveUi = false;
             for (int e = 0; e < 2; e++)

@@ -348,6 +348,29 @@ namespace BesiegeVR
 
         public const float RecenterShowSeconds = 0.3f, RecenterSeconds = 1.5f;
 
+        /// <summary>The world's size on the same dial while the other hand's Y and the right stick change it:
+        /// 1 is Besiege's own, the band runs from 1/8 to 8 by powers of two.</summary>
+        public void WorldSize(float size, Material backing)
+        {
+            if (knobWas) return;
+            float f = Mathf.Clamp01((Mathf.Log(Mathf.Max(size, 1e-4f), 2f) + 3f) / 6f);
+            string value = size.ToString(size >= 10f ? "0" : size >= 1f ? "0.0" : "0.00", System.Globalization.CultureInfo.InvariantCulture) + "x";
+            DrawDial(f, false, value, "WORLD\nSIZE", backing);
+        }
+
+        /// <summary>Besiege's camera zoom on the same dial while the other hand's Y and the right stick
+        /// change it: the orbit's distance, the band full when zoomed all the way in (`min`) and empty
+        /// all the way out (`max`), by its logarithm, as the stick changes it.</summary>
+        public void Zoom(float distance, float min, float max, Material backing)
+        {
+            if (knobWas) return;
+            min = Mathf.Max(min, 0.01f);
+            max = Mathf.Max(max, min * 1.01f);
+            float f = 1f - Mathf.Clamp01(Mathf.Log(Mathf.Max(distance, min) / min) / Mathf.Log(max / min));
+            string value = distance.ToString(distance >= 10f ? "0" : "0.0", System.Globalization.CultureInfo.InvariantCulture) + " m";
+            DrawDial(f, false, value, "ZOOM", backing);
+        }
+
         // The dial: a band filled to `f` (0..1), the time scale's ticks if `ticks`, `value` large in
         // the middle and `caption` under it.
         void DrawDial(float f, bool ticks, string value, string caption, Material backing)

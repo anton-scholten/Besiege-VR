@@ -130,6 +130,7 @@ uniform sampler2D src;
 uniform ivec2 offset;
 uniform int key;
 uniform float floorAlpha;
+uniform ivec4 area;   // the pane's viewport: x, y, width, height
 out vec4 color;
 void main() {
     vec4 c = texelFetch(src, ivec2(gl_FragCoord.xy) + offset, 0);
@@ -156,6 +157,29 @@ void main() {
     if (key == 3) c.a = menu;                // a whole menu
     if (key == 4) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // hard: a 3D model's picture
     if (key == 5) c.a = m > 2.5 / 255.0 ? 1.0 : 0.0;   // tips and info: opaque, to be read over anything
+    // A skin list: black is see-through only where it does not lie inside the panel, i.e. where
+    // some direction has no colour within 64 pixels. Keyed black see-through as popups are, a black
+    // skin showed the world through it; opaque all over, the picture's empty margins showed as a
+    // black frame.
+    if (key == 9) {
+        c.a = 1.0;
+        if (m <= 2.5 / 255.0) {
+            ivec2 at = ivec2(gl_FragCoord.xy);
+            ivec2 lo = area.xy, hi = area.xy + area.zw - 1;
+            ivec2 dirs[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+            for (int d = 0; d < 4 && c.a > 0.5; d++) {
+                bool hit = false;
+                for (int k = 2; k <= 64 && !hit; k += 2) {
+                    ivec2 q = at + dirs[d] * k;
+                    if (q.x < lo.x || q.y < lo.y || q.x > hi.x || q.y > hi.y) break;
+                    vec3 o = texelFetch(src, q + offset, 0).rgb;
+                    hit = max(o.r, max(o.g, o.b)) > 2.5 / 255.0;
+                }
+                if (!hit) c.a = 0.0;
+            }
+        }
+    }
+    if (key == 8) c.a = m;                   // drawn white over black, fading: its brightness is its opacity (value ruler)
     if ((key == 1 || key == 3 || key == 6) && c.a < m) c.rgb *= c.a / m;
     color = c;
 }
@@ -478,7 +502,7 @@ struct UnityGlBackend::Impl {
     // rows top-down like the frame), the same frame the eyes come from, so tiles and layout
     // always match. Whether a menu really shows comes from the probes, by name.
     GLuint keyProgram = 0;
-    GLint offsetAt = -1, keyAt = -1, floorAt = -1;
+    GLint offsetAt = -1, keyAt = -1, floorAt = -1, areaAt = -1;
     GLuint blurProgram = 0;
     GLint cornerAt = -1, sizeAt = -1, texelAt = -1;
     GLuint halfTex[2] = {0, 0}, quarterTex[2] = {0, 0};
@@ -714,6 +738,7 @@ struct UnityGlBackend::Impl {
         offsetAt = glGetUniformLocation(keyProgram, "offset");
         keyAt = glGetUniformLocation(keyProgram, "key");
         floorAt = glGetUniformLocation(keyProgram, "floorAlpha");
+        areaAt = glGetUniformLocation(keyProgram, "area");
         glUseProgram(0);
 
         glGenTextures(1, &probeTex);
@@ -775,7 +800,8 @@ struct UnityGlBackend::Impl {
             if (!inside) continue;
             glViewport(r.x - a.x, r.y - a.y, r.w, r.h);
             // The time knob's dial (VRTimeKnob) is a disc of the fanned bars' tile on black: keyed as they are.
-            glUniform1i(keyAt, (p.softKey || p.keyed) && islandText(p) ? 7 : p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && p.lift == 3) ? 5 : p.keyed || p.name == "VRTimeKnob" ? 1
+            glUniform4i(areaAt, r.x - a.x, r.y - a.y, r.w, r.h);
+            glUniform1i(keyAt, p.linearKey ? 8 : p.solid ? 9 : (p.softKey || p.keyed) && islandText(p) ? 7 : p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && (p.lift == 3 || p.lift == 2)) ? 5 : p.keyed || p.name == "VRTimeKnob" ? 1
                                    : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
@@ -1128,28 +1154,6 @@ void UnityGlBackend::generateMips(uint64_t image) {
 }
 
 bool UnityGlBackend::fillsWholeImage() const { return true; }
-
-void UnityGlBackend::paintCursor(uint64_t image, int size) {
-    // A dark ring with a bright centre reads on both light and dark UI.
-    impl_->target(GLuint(image));
-    glDisable(GL_SCISSOR_TEST);
-    glClearColor(0.05f, 0.05f, 0.05f, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(4, 4, size - 8, size - 8);
-    glClearColor(1, 1, 1, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
-
-void UnityGlBackend::paintColor(uint64_t image, int, uint8_t r, uint8_t g, uint8_t b) {
-    impl_->target(GLuint(image));
-    glDisable(GL_SCISSOR_TEST);
-    glClearColor(r / 255.0f, g / 255.0f, b / 255.0f, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
 
 void UnityGlBackend::paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) {
     // GL images have their first row at the bottom.

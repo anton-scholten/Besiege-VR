@@ -153,6 +153,7 @@ namespace BesiegeVR
             g.name = "Key " + key;
             KeySelectorExtender ext = g.GetComponent<KeySelectorExtender>();
             ext.myKey = key;
+            VrPad.AddCap(ext);
             if (ext.trashButton != null) ext.trashButton.gameObject.SetActive(false);
             foreach (Collider c in g.GetComponentsInChildren<Collider>(true)) Object.Destroy(c);
             foreach (Transform t in g.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;

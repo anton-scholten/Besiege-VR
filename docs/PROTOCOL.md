@@ -32,7 +32,7 @@ Optional parameters, all about Besiege's menus:
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `m` | `x,y` | The window pixel the mod's picking cameras aim through; the plugin parks the mouse there to point into the world. |
-| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally flags: 1 see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe); 2 shown to the left eye only, 4 to the right eye only. Then optionally `,ax,ay` (with the flags, 0 if none): a popup's anchor in the same pixels, the middle of the opening tool's edge facing it; the plugin shows popups larger, grown from it and centred across on it. A tip (`L` 3) sent with the same anchor as a popup of the same `P` is that popup's and goes with it, grown alike, wherever it is (a fold-out's tips, beside the panel). `L` 4: the hovered item's 3D model, one eye's half each (`Model_L` with 2, `Model_R` with 4, the same rectangle), 3 cm in front of `P`, drawn only. |
+| `n` | `Name,x,y,w,h,v,ax,ay,aw,ah;…` | The menus, in drawing order (last on top). `x,y,w,h`: where the menu is in the game's full-size interface, which covers the whole window underneath and is where the mouse is sent. `v` = 1: by default pin it to the view. `ax,ay,aw,ah`: its tile, packed into the window at up to full size. Names are `[A-Za-z0-9_]`, stable across frames. Optionally followed by `,g,o`: the pane is a button of group `g` (`[A-Za-z0-9_]`) at place `o` in it; the plugin lays a group's buttons out together (docs/DESIGN-BUTTONS.md). Without them, or with `g` empty, the pane is a whole menu. Then optionally `,L,P`: the pane is raised over menu `P`, drawn `L` levels in front of it (1: the button under the mouse, 0.75 cm, its click area reaching up to it; 2: an open popup, 1.5 cm, opaque wherever not black; 3: a tip, 0.75 cm, drawn only, the ray passing through it), at the same offset from `P`'s centre as on screen. Its tile is drawn over black, and black is see-through. `L` 0 with `P` empty: a menu of its own, drawn over black and see-through there (the fanned bars). Then optionally flags: 1 see-through by brightness, softly, rather than only where it is black (the title's logo and corner buttons: text edges fade instead of keeping a dark fringe); 2 shown to the left eye only, 4 to the right eye only; 8 see-through by brightness alone, alpha as bright as the pixel (the value ruler: ticks fade to nothing, not to grey). 16 solid: opaque, a black pixel clear only where some direction has no non-black pixel within 64 px (the skin lists: margins clear, a black skin inside kept). Then optionally `,ax,ay` (with the flags, 0 if none): a popup's anchor in the same pixels, the middle of the opening tool's edge facing it; the plugin shows popups larger, grown from it and centred across on it. A tip (`L` 3) sent with the same anchor as a popup of the same `P` is that popup's and goes with it, grown alike, wherever it is (a fold-out's tips, beside the panel). `L` 4: the hovered item's 3D model, one eye's half each (`Model_L` with 2, `Model_R` with 4, the same rectangle), 3 cm in front of `P`, drawn only. |
 | `f` | metres | How far away what the eyes mostly show is (title planets, table, orbit target). With `eyes-at-focus` the plugin places the eye images at that depth; otherwise 50 m. |
 | `b` | `1` | The game is loading a scene (Besiege loads the level editor asynchronously, frames still coming): the plugin shows its spinner and passes the controllers no input, as for a stalled game. |
 | `lh` | `1` | Left-handed: the controllers' roles swapped (the left hand points). |
@@ -46,7 +46,7 @@ Optional parameters, all about Besiege's menus:
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 280 bytes, little-endian:
+Answer `200`, 288 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -68,6 +68,8 @@ Answer `200`, 280 bytes, little-endian:
 | 244 | 28 bytes | right controller's aim pose, if flags bit 17 |
 | 272 | u32 | Besiege keys the controllers hold down: bit 0 Space (simulate), 1 Escape, 2 Delete (right grip in the world), 3 F1 (camera reset), 5 Left Shift (no longer pressed; the other hand's trigger held it), 6 Besiege's Rotate key (B, whatever Rotate is bound to); 4 is retired (arrange mode). The mod presses them in the game through the loader's patched `Input.GetKey`, from the frame after it reads them |
 | 276 | f32 | the right stick held for a camera reset: seconds so far, 0 when not held or once the reset (`F1`, at 1.5 s) went out. The mod shows its countdown dial from 0.3 s |
+| 280 | u32 | raw controller inputs, for machine keys and the world size: left hand bits 0-15, right hand 16-31 (not swapped by left-handed mode); per hand 1 trigger, 2 grip, 4 A/X (the simulate action), 8 B/Y (the rotate action), 16 stick click, 32 menu (the close action), 64/128/256/512 stick up/down/left/right (past 0.6). Read from the existing actions, so a saved SteamVR binding needs no new ones |
+| 284 | f32 | the pointing hand's x on the menu it is on or holds (captured), in game pixels, not held inside the window as the mouse is; -1e9 when on no menu. The mod drags value boxes by it |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -93,7 +95,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 280 bytes:
+does, Monado does not), the answer continues after the 288 bytes:
 
 | Size | Field |
 | --- | --- |

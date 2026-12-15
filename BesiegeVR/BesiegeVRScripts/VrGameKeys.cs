@@ -76,6 +76,12 @@ namespace BesiegeVR
         /// <summary>Presses or lets go of one key in the game, from the next frame on.</summary>
         public static void Set(KeyCode key, bool down)
         {
+            Set(key, down, true);
+        }
+
+        /// <summary>As Set; `log` false for keys that change often (stick directions).</summary>
+        public static void Set(KeyCode key, bool down, bool log)
+        {
             if (!looked)
             {
                 looked = true;
@@ -89,8 +95,9 @@ namespace BesiegeVR
                 if (setKey == null) VrLog.Warn("the loader has no SetKey: controller buttons cannot press keys");
             }
             if (setKey == null) return;
-            VrLog.Info("controller key " + key + (down ? " down" : " up") + " at frame " + Time.frameCount
-                       + (StatMaster.levelSimulating ? " (simulating)" : ""));
+            if (log)
+                VrLog.Info("controller key " + key + (down ? " down" : " up") + " at frame " + Time.frameCount
+                           + (StatMaster.levelSimulating ? " (simulating)" : ""));
             args[0] = (int)key;
             args[1] = down;
             args[2] = Time.frameCount;

@@ -9,7 +9,7 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 280;
+inline constexpr size_t kPayloadSize = 288;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
@@ -30,6 +30,13 @@ inline constexpr uint32_t kKeyResetCamera = 8;  // F1
 // 16 was the arrange-mode toggle (arrange mode is gone); not to be reused.
 inline constexpr uint32_t kKeyShift = 32;       // Left Shift: add to a selection
 inline constexpr uint32_t kKeyRotate = 64;      // Besiege's rotate key (R): the block or object to place
+
+// Every controller input as it is, at offset 280: the left hand in bits 0-15, the right in 16-31
+// (the hands as held, not swapped by left-handed mode). The mod maps them onto machine keys and
+// reads the other hand's X and Y for the world's scale.
+inline constexpr uint32_t kPadTrigger = 1, kPadGrip = 2, kPadBottom = 4 /* A, X */, kPadTop = 8 /* B, Y */,
+                          kPadStickClick = 16, kPadMenu = 32, kPadStickUp = 64, kPadStickDown = 128,
+                          kPadStickLeft = 256, kPadStickRight = 512;
 
 // Window pixels, top-left origin.
 struct Rect {
@@ -62,6 +69,8 @@ struct Pane {
     int lift = 0;             // raised over its parent menu: 1 a hovered button, 2 a popup or tip
     std::string parent;       // the menu it is raised over
     bool softKey = false;     // keyed, alpha from brightness (title text): sent as ",lift,parent,1"
+    bool linearKey = false;   // keyed, alpha is the brightness (the value ruler): flag 8
+    bool solid = false;       // keyed only in its corners, opaque elsewhere (skin lists): flag 16
     bool keyed = false;       // drawn over black, black see-through (sent with ",lift,parent")
     int eyeOnly = 0;          // 1 left, 2 right: shown to that eye only (",lift,parent,2|4": a model's stereo half)
     float anchorX = -1, anchorY = -1;  // a popup: the edge of the button that opened it, facing it (",flags,ax,ay")

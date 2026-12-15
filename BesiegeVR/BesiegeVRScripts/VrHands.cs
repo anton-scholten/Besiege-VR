@@ -27,13 +27,17 @@ namespace BesiegeVR
         readonly bool[] haveOffset = new bool[2];
         readonly List<Transform>[] moving = { new List<Transform>(), new List<Transform>() };
         Material baseMaterial;
+        // Black on the title (Show's dark): its lights lit the models bright and odd.
+        readonly bool[] darkModel = new bool[2], darkSimple = new bool[2];
 
         /// <summary>Places and shows each tracked controller; call right before the eyes render.</summary>
         public void Show(VrLink link, Vector3 anchorPosition, Quaternion anchorRotation, float scale,
-                         Vector3 originPosition, Quaternion unturn)
+                         Vector3 originPosition, Quaternion unturn, bool dark)
         {
             for (int h = 0; h < 2; h++)
             {
+                if (model[h] != null && darkModel[h] != dark) { Darken(model[h], dark); darkModel[h] = dark; }
+                if (simple[h] != null && darkSimple[h] != dark) { Darken(simple[h], dark); darkSimple[h] = dark; }
                 FetchModel(link, h);
                 // The model's own pose comes and goes; between, it keeps its place on the grip.
                 // Falling back to the stand-in for those frames drew both, flickering.
@@ -74,6 +78,26 @@ namespace BesiegeVR
             }
         }
 
+        /// <summary>For a test: where each shown model is in that camera's view.</summary>
+        public string Where(Camera c)
+        {
+            string w = "";
+            for (int h = 0; h < 2; h++)
+            {
+                GameObject g = model[h] != null && model[h].activeSelf ? model[h] : simple[h] != null && simple[h].activeSelf ? simple[h] : null;
+                if (g == null) { w += " hand " + h + " none;"; continue; }
+                w += " hand " + h + " at " + c.WorldToViewportPoint(g.transform.position).ToString("F2");
+                foreach (Renderer r in g.GetComponentsInChildren<Renderer>(true))
+                {
+                    w += " [" + r.enabled + " " + r.gameObject.activeInHierarchy + " " + r.isVisible + " "
+                         + (r.sharedMaterial != null ? r.sharedMaterial.shader.name + " " + r.sharedMaterial.color : "no material") + "]";
+                    break;
+                }
+                w += ";";
+            }
+            return w;
+        }
+
         /// <summary>Hides both again; call right after the eyes render.</summary>
         public void Hide()
         {
@@ -89,8 +113,10 @@ namespace BesiegeVR
         {
             for (int h = 0; h < 2; h++)
             {
+                if (simple[h] != null && darkSimple[h]) Darken(simple[h], false);
                 if (simple[h] != null) Object.Destroy(simple[h]);
                 simple[h] = null;
+                darkSimple[h] = false;
                 DropModel(h);
                 failedVersion[h] = 0;
             }
@@ -138,7 +164,8 @@ namespace BesiegeVR
                        + ", " + visible + "/" + count + " renderers shown, bounds " + b.center + " size " + b.size
                        + ", shader " + shader + ", layer " + model[h].layer + ", runtime shows " + nodesShown + "/"
                        + link.NodeVisible[h].Count + " parts, stand-in " + (simple[h] != null && simple[h].activeSelf ? "on" : "off")
-                       + (c != null ? ", main camera at " + c.transform.position + " mask 0x" + c.cullingMask.ToString("X8") : ""));
+                       + (c != null ? ", main camera at " + c.transform.position + " mask 0x" + c.cullingMask.ToString("X8") + " near " + c.nearClipPlane + ", eye distance "
+                          + Vector3.Distance(c.transform.position, model[h].transform.position) : ""));
         }
 
         static void Place(Transform t, Vector3 trackingPos, Quaternion trackingRot, Vector3 anchorPosition,
@@ -174,8 +201,48 @@ namespace BesiegeVR
 
         // --- the runtime's model ---------------------------------------------------------
 
+        // BESIEGEVR_TEST_MODEL: the runtime's models as last saved (controller-left.bvrm,
+        // controller-right.bvrm in the config folder), drawn at the grips on a runtime without
+        // models (Monado), to see what SteamVR's look like without SteamVR.
+        static int testModel = -1;
+
+        static bool TestModel()
+        {
+            if (testModel < 0) testModel = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_MODEL") != null ? 1 : 0;
+            return testModel == 1;
+        }
+
         void FetchModel(VrLink link, int h)
         {
+            if (TestModel())
+            {
+                if (!link.HandActive[h])
+                {
+                    // No controllers (Monado's simulated headset): held 25 cm to the side, 30 cm
+                    // down and 45 cm ahead of the head, pointing forward and a little down.
+                    Vector3 eye = (link.EyePos[0] + link.EyePos[1]) * 0.5f;
+                    link.HandPos[h] = eye + link.EyeRot[0] * new Vector3(h == 0 ? -0.25f : 0.25f, -0.3f, 0.45f);
+                    link.HandRot[h] = link.EyeRot[0] * Quaternion.Euler(20f, 0f, 0f);
+                    link.HandActive[h] = true;
+                    link.ModelPos[h] = link.HandPos[h];
+                    link.ModelRot[h] = link.HandRot[h];
+                    link.ModelLocated[h] = true;
+                }
+                if (link.ModelVersion[h] == 0)
+                {
+                    link.ModelVersion[h] = 0x7E570000u;
+                    link.ModelPos[h] = link.HandPos[h];
+                    link.ModelRot[h] = link.HandRot[h];
+                    link.ModelLocated[h] = link.HandActive[h];
+                }
+                if (model[h] != null || failedVersion[h] == link.ModelVersion[h]) return;
+                string file = VrPaths.Config(h == 0 ? "controller-left.bvrm" : "controller-right.bvrm");
+                failedVersion[h] = link.ModelVersion[h];
+                if (!System.IO.File.Exists(file)) { VrLog.Warn("test model: no " + file); return; }
+                Unpack(h, System.IO.File.ReadAllBytes(file));
+                modelVersion[h] = link.ModelVersion[h];
+                return;
+            }
             uint want = link.ModelVersion[h];
             if (want == 0)
             {
@@ -186,7 +253,13 @@ namespace BesiegeVR
             if (want == modelVersion[h] && model[h] == null) modelVersion[h] = 0;
             if (want == modelVersion[h] || want == failedVersion[h]) return;
             byte[] asset;
-            if (VrNative.Request("/model?hand=" + h, out asset) == 200) Unpack(h, asset);
+            if (VrNative.Request("/model?hand=" + h, out asset) == 200)
+            {
+                // Kept for BESIEGEVR_TEST_MODEL: the runtime's model, to look at without it.
+                try { System.IO.File.WriteAllBytes(VrPaths.Config(h == 0 ? "controller-left.bvrm" : "controller-right.bvrm"), asset); }
+                catch (System.Exception e) { VrLog.Warn("controller model " + h + ": not saved (" + e.Message + ")"); }
+                Unpack(h, asset);
+            }
             else
             {
                 VrLog.Warn("controller model " + h + ": not available");
@@ -248,8 +321,91 @@ namespace BesiegeVR
             }
         }
 
+        // Unlit, so the title's blue light shows on no part of them (the Standard shader, even with a
+        // black albedo, showed it in its reflections), and dark, but with the model's own texture
+        // darkened (Mobile/Unlit, which the game ships, over a darkened copy of the texture, which
+        // LoadImage leaves readable), so the buttons still show. Untextured parts, and the stand-in, are a dark grey
+        // (Unlit/Color). The model's own materials are kept and put back off the title.
+        const float DarkTint = 0.55f;
+        static Material black;
+        static readonly Dictionary<Renderer, Material[]> lit = new Dictionary<Renderer, Material[]>();
+        static readonly Dictionary<Material, Material> darkOf = new Dictionary<Material, Material>();
+        static Material DarkFor(Material own)
+        {
+            if (black == null)
+            {
+                Shader unlit = Shader.Find("Unlit/Color");
+                if (unlit == null) return null;
+                black = new Material(unlit);
+                black.color = new Color(0.07f, 0.07f, 0.075f);
+            }
+            Texture tex = own != null ? own.mainTexture : null;
+            if (tex == null) return black;
+            Material dark;
+            if (darkOf.TryGetValue(own, out dark) && dark != null) return dark;
+            // BESIEGEVR_TEST_DARK=<shader>|<tint>: another shader or tint, for a test.
+            string[] test = (System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DARK") ?? "").Split('|');
+            float tint = DarkTint;
+            if (test.Length > 1) float.TryParse(test[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out tint);
+            Shader textured = Shader.Find(test[0].Length > 0 ? test[0] : "Mobile/Unlit (Supports Lightmap)");
+            VrLog.Info("dark controller: " + (textured != null ? textured.name : "no shader") + ", tint " + tint);
+            Texture2D source = tex as Texture2D;
+            if (textured == null || source == null) return black;
+            Color32[] px;
+            try { px = source.GetPixels32(); }
+            catch (System.Exception) { return black; }   // not readable
+            for (int i = 0; i < px.Length; i++)
+            {
+                px[i].r = (byte)(px[i].r * tint);
+                px[i].g = (byte)(px[i].g * tint);
+                px[i].b = (byte)(px[i].b * tint);
+            }
+            Texture2D rt = new Texture2D(source.width, source.height, TextureFormat.RGBA32, true);
+            rt.name = "BesiegeVR dark controller";
+            rt.wrapMode = source.wrapMode;
+            rt.SetPixels32(px);
+            rt.Apply(true, true);
+            dark = new Material(textured);
+            dark.mainTexture = rt;
+            darkOf[own] = dark;
+            return dark;
+        }
+
+        static void Darken(GameObject g, bool dark)
+        {
+            foreach (Renderer r in g.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] own;
+                if (dark)
+                {
+                    if (!lit.ContainsKey(r)) lit[r] = r.sharedMaterials;
+                    Material[] o = lit[r];
+                    Material[] b = new Material[Mathf.Max(1, o.Length)];
+                    for (int k = 0; k < b.Length; k++) b[k] = DarkFor(k < o.Length ? o[k] : null);
+                    if (b[0] == null) continue;
+                    r.sharedMaterials = b;
+                }
+                else if (lit.TryGetValue(r, out own))
+                {
+                    r.sharedMaterials = own;
+                    lit.Remove(r);
+                    for (int k = 0; k < own.Length; k++)
+                    {
+                        Material d;
+                        if (own[k] == null || !darkOf.TryGetValue(own[k], out d)) continue;
+                        darkOf.Remove(own[k]);
+                        if (d == null) continue;
+                        if (d.mainTexture != null) Object.Destroy(d.mainTexture);
+                        Object.Destroy(d);
+                    }
+                }
+            }
+        }
+
         void DropModel(int h)
         {
+            if (model[h] != null && darkModel[h]) Darken(model[h], false);
+            darkModel[h] = false;
             if (model[h] == null) return;
             // Meshes, textures and materials were made here, so they are destroyed here too.
             foreach (MeshFilter f in model[h].GetComponentsInChildren<MeshFilter>(true))

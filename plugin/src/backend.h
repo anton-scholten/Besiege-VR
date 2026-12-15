@@ -94,11 +94,6 @@ public:
     // 1:1 into the image's top-left corner. Decides the imageRect the layer uses.
     virtual bool fillsWholeImage() const = 0;
 
-    // Fill a square swapchain image with the controller cursor.
-    virtual void paintCursor(uint64_t image, int size) = 0;
-    // A size x size swapchain image filled with one opaque colour (the hands' rays).
-    virtual void paintColor(uint64_t image, int size, uint8_t r, uint8_t g, uint8_t b) = 0;
-
     // A picture made on the CPU: `rgba` is w x h pixels, top row first, alpha premultiplied.
     virtual void paintPixels(uint64_t image, int w, int h, const uint8_t* rgba) = 0;
 

@@ -1,0 +1,20 @@
+# Value rulers for number boxes outside the block mapper: the tools' steps, the level editor's
+# transform and grid fields, level settings. Read by the mod when a drag starts (VrRulers.cs).
+#
+#   <path part>: <marks> [| <min> <max>]
+#
+# <path part>: any part of the box's place in the scene (case ignored); the first line whose part
+# is in the path wins, so put the narrower ones first. The game's log names each box's path the
+# first time it is dragged ("value drag: fields.txt: HUD/...").
+# <marks>: the values the ruler stops at, rising; shown evenly spaced, the value catches on one
+# it comes near and moves in proportion between two. "| min max" keeps the drag inside that range.
+# A file of the same name in the config folder (~/.config/besiege-vr) is read first and wins.
+# The tools' steps (the tools bar's options) and the level editor's snap fields (Snap left /
+# DivisionFields) match the same lines, so both rulers show the same numbers. No 0: a step of 0
+# means nothing, and the level editor turns it into 0.001.
+
+rotat:      1, 5, 11.25, 15, 22.5, 30, 45, 60, 90, 180
+scal:       0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5
+transl:     0.01, 0.05, 0.1, 0.125, 0.25, 0.5, 1, 2, 5
+move:       0.01, 0.05, 0.1, 0.125, 0.25, 0.5, 1, 2, 5
+position:   0.01, 0.05, 0.1, 0.125, 0.25, 0.5, 1, 2, 5

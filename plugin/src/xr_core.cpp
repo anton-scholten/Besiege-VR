@@ -28,6 +28,7 @@ namespace {
 
 constexpr size_t kRing = 512;
 constexpr int kCursorSize = 16;
+constexpr int kSolidCursor = 0, kSolidRay = 1, kSolidBar = 3;  // squares of `solids`, left first
 constexpr int kPaneBucket = 128;         // pane swapchains grow in steps, so menus that animate don't churn them
 constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
@@ -207,7 +208,12 @@ struct XrHelper::Impl {
     uint32_t recenters = 0;      // LOCAL space changes the runtime announced
     bool canClick = false;
 
-    Swapchain eyes[2], cursor, barColor;
+    Swapchain eyes[2];
+    // The cursor, each hand's ray colour and the handle colour: four kCursorSize squares side by
+    // side in one swapchain (side by side: where GL puts a row's origin, runtimes disagree) (kSolid*). SteamVR keeps only so many swapchains alive
+    // (XR_ERROR_LIMIT_REACHED), and each of these had its own: four fewer for menus, and the
+    // Paint tool's skin list, one menu too many, never showed.
+    Swapchain solids;
     // Where a carried menu would dock if let go now: a light outline of it on that controller,
     // a half-ring for a fanned bar (ghostFan), a rounded rectangle for any other menu.
     Swapchain ghostSc;
@@ -228,6 +234,8 @@ struct XrHelper::Impl {
     Clock::time_point lastEyesAt = Clock::now();
     bool eyesFrozen = false;  // `vr freeze`: no new eyes on purpose, not a stall
     Swapchain spinnerSc;
+    uint64_t spinnerShownAt = 0, ghostShownAt = 0;
+    static constexpr uint64_t kSpareFrames = 180;
     bool modalLogged = false;
     bool gameLoading = false;  // the mod says a scene is loading (b=1): Besiege's are asynchronous
     float handHit[2] = {0, 0}; // ra=: the same for each hand's ray on no menu
@@ -237,7 +245,6 @@ struct XrHelper::Impl {
         return eyesReady && !eyesFrozen && std::chrono::duration<float>(Clock::now() - lastEyesAt).count() > kStallSeconds;
     }
     float frameDt = 0.011f;
-    Swapchain rayColor[2];  // one solid colour per hand: left blue, right orange
     std::array<PoseRecord, kRing> ring{};
     uint32_t nextId = 0;
     PoseRecord shown{};
@@ -292,11 +299,9 @@ struct XrHelper::Impl {
         for (Swapchain& s : eyes) destroySwapchain(s);
         for (auto& kv : live) destroySwapchain(kv.second.swapchain);
         for (auto& kv : groups) destroySwapchain(kv.second.swapchain);
-        destroySwapchain(cursor);
-        destroySwapchain(barColor);
+        destroySwapchain(solids);
         destroySwapchain(ghostSc);
         destroySwapchain(spinnerSc);
-        for (Swapchain& r : rayColor) destroySwapchain(r);
         controllers.shutdown();
         renderModels.shutdown();  // before the instance goes: its functions live in the runtime
         if (view != XR_NULL_HANDLE) xrDestroySpace(view);
@@ -404,7 +409,11 @@ struct XrHelper::Impl {
                                                                    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, count,
                                                                    &count, modes.data())))
             blend = modes[0];
-        fprintf(stderr, "[vr] headset: recommended eye %ux%u\n", recW, recH);
+        // Passthrough needs a see-through blend mode (2 additive, 3 alpha blend); SteamVR with an
+        // opaque headset offers 1 (opaque) only, and shows its own camera view (Room View) instead.
+        std::string modeList;
+        for (uint32_t i = 0; i < count; i++) modeList += (i ? "," : "") + std::to_string((int)modes[i]);
+        fprintf(stderr, "[vr] headset: recommended eye %ux%u, blend modes %s\n", recW, recH, modeList.c_str());
         return true;
     }
 
@@ -511,6 +520,7 @@ struct XrHelper::Impl {
     // (XR_ERROR_LIMIT_REACHED), for a test on a runtime without one.
     const int testSwapchainLimit = std::getenv("BESIEGEVR_TEST_SWAPCHAINS") ? std::atoi(std::getenv("BESIEGEVR_TEST_SWAPCHAINS")) : 0;
     int swapchainCount = 0;
+    int limitLoggedAt = -1;
 
     XrResult createSwapchain(const XrSwapchainCreateInfo& ci, XrSwapchain* handle) {
         if (testSwapchainLimit > 0 && swapchainCount >= testSwapchainLimit) return XR_ERROR_LIMIT_REACHED;
@@ -552,6 +562,14 @@ struct XrHelper::Impl {
         XrResult made;
         while ((made = createSwapchain(ci, &s.handle)) == XR_ERROR_LIMIT_REACHED && freeUnseenSwapchain(&s)) {
         }
+        if (made == XR_ERROR_LIMIT_REACHED && swapchainCount != limitLoggedAt) {
+            // How many the runtime keeps is not documented (SteamVR): the count it refused at.
+            limitLoggedAt = swapchainCount;
+            std::string shown;
+            for (const auto& kv : live)
+                if (kv.second.swapchain.handle != XR_NULL_HANDLE) shown += " " + kv.first;
+            fprintf(stderr, "[vr] the runtime refused a %dx%d swapchain with %d alive; menus holding one:%s\n", w, h, swapchainCount, shown.c_str());
+        }
         if (!check(made, "xrCreateSwapchain")) return false;
         s.mips = mips;
         if (!backend.images(s.handle, s.images)) {
@@ -579,25 +597,33 @@ struct XrHelper::Impl {
         return true;
     }
 
-    void makeCursor() {
-        if (!ensureSwapchain(cursor, kCursorSize, kCursorSize) ||
-            !fill(cursor, [&](uint64_t image) { backend.paintCursor(image, kCursorSize); }))
-            destroySwapchain(cursor);
-        // The same colours as the mod's stand-in controllers, so which hand points is plain.
-        const uint8_t colors[2][3] = {{64, 140, 255}, {255, 115, 50}};
-        for (int h = 0; h < 2; h++) {
-            const uint8_t* c = colors[h];
-            if (!ensureSwapchain(rayColor[h], kCursorSize, kCursorSize) ||
-                !fill(rayColor[h], [&](uint64_t image) { backend.paintColor(image, kCursorSize, c[0], c[1], c[2]); }))
-                destroySwapchain(rayColor[h]);
-        }
-        // Handles drawn as quads (a backend that cannot paint them into the menu).
-        if (!ensureSwapchain(barColor, kCursorSize, kCursorSize) ||
-            !fill(barColor, [&](uint64_t image) { backend.paintColor(image, kCursorSize, 255, 200, 60); }))
-            destroySwapchain(barColor);
+    // One square of `solids`: its rectangle, a pixel in from its edges so no neighbour bleeds in.
+    static XrRect2Di solidRect(int slot) {
+        return {{slot * kCursorSize + 1, 1}, {kCursorSize - 2, kCursorSize - 2}};
     }
 
-    // A three-quarter ring, white, fading towards its tail; antialiased, premultiplied.
+    void makeCursor() {
+        // Left to right: the cursor (a dark ring with a bright centre reads on both light and
+        // dark UI), the left hand's ray (blue), the right's (orange), handles drawn as quads.
+        // The same colours as the mod's stand-in controllers, so which hand points is plain.
+        const int W = kCursorSize * 4, H = kCursorSize;
+        const uint8_t colors[4][3] = {{0, 0, 0}, {64, 140, 255}, {255, 115, 50}, {255, 200, 60}};
+        std::vector<uint8_t> px(size_t(W) * H * 4, 255);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int slot = x / kCursorSize, sx = x % kCursorSize;
+                uint8_t* p = &px[(size_t(y) * W + x) * 4];
+                if (slot == kSolidCursor) {
+                    bool centre = sx >= 4 && sx < kCursorSize - 4 && y >= 4 && y < H - 4;
+                    p[0] = p[1] = p[2] = centre ? 255 : 13;
+                } else {
+                    for (int c = 0; c < 3; c++) p[c] = colors[slot][c];
+                }
+            }
+        if (!ensureSwapchain(solids, W, H) || !fill(solids, [&](uint64_t image) { backend.paintPixels(image, W, H, px.data()); }))
+            destroySwapchain(solids);
+    }
+
     bool paintSpinner() {
         if (spinnerSc.handle != XR_NULL_HANDLE) return spinnerSc.released;
         std::vector<uint8_t> px(size_t(kSpinner) * kSpinner * 4, 0);
@@ -1892,6 +1918,16 @@ struct XrHelper::Impl {
                 }
                 float lx = (cx - pmx) * k;
                 float ly = -(cy - pmy) * k;
+                if (std::getenv("BESIEGEVR_TEST_SKINS") && p.lift == 2) {
+                    static double nextLog = 0;
+                    double now = double(frameCount) / 60.0;
+                    if (now > nextLog) {
+                        nextLog = now + 2;
+                        fprintf(stderr, "[vr] popup %s rect %d,%d %dx%d anchor %.0f,%.0f centre %.0f,%.0f grow %.2f k %.5f parent %d,%d %dx%d\n",
+                                p.name.c_str(), r.x, r.y, r.w, r.h, p.anchorX, p.anchorY, cx, cy, grow, k,
+                                parent->rect.x, parent->rect.y, parent->rect.w, parent->rect.h);
+                    }
+                }
                 PaneTarget t;
                 t.name = p.name;
                 t.raised = true;
@@ -2083,10 +2119,10 @@ struct XrHelper::Impl {
         if (!profilesLogged) logProfiles();
         profilesLogged = true;
         fprintf(stderr,
-                "[vr] %.0f headset fps, %d missed, %d repeated eyes, waits uneven %d (longest %.1f ms), slowest pass %.1f ms (xrEndFrame %.1f ms, at most %.1f), %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, menus %.1f ms, %zu menus, %zu groups%s%s\n",
+                "[vr] %.0f headset fps, %d missed, %d repeated eyes, waits uneven %d (longest %.1f ms), slowest pass %.1f ms (xrEndFrame %.1f ms, at most %.1f), %.0f game fps, %.0f requests/s, pose age %.1f frames (predicted %.0f ms ahead), grab %.1f ms, upload %.1f ms, menus %.1f ms, %zu menus, %zu groups, %d swapchains%s%s\n",
                 xrFrames / seconds, missedFrames, staleFrames, wakeUneven, wakeMax, slowestMs, xrFrames ? endFrameMs / xrFrames : 0.0, endFrameMax, gameFrames / seconds, double(requests - lastRequests) / seconds,
                 gameFrames ? ageFrames / gameFrames : 0.0, lastExtraMs, backend.grabMs(), gameFrames ? uploadMs / gameFrames : 0.0,
-                gameFrames ? menusMs / gameFrames : 0.0, shownPanes.size(), shownGroups.size(), "", backend.captureStats().c_str());
+                gameFrames ? menusMs / gameFrames : 0.0, shownPanes.size(), shownGroups.size(), swapchainCount, "", backend.captureStats().c_str());
         statsStart = Clock::now();
         xrFrames = gameFrames = missedFrames = staleFrames = wakeUneven = 0;
         wakeMax = 0;
@@ -2249,24 +2285,24 @@ struct XrHelper::Impl {
             }
             }
             for (const PaneTarget& t : panes) {
-                if (!t.handle || t.unseen || !barColor.released) continue;
+                if (!t.handle || t.unseen || !solids.released) continue;
                 if (modalUp && !t.modal) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                q.subImage.swapchain = barColor.handle;
-                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.subImage.swapchain = solids.handle;
+                q.subImage.imageRect = solidRect(kSolidBar);
                 q.pose = t.pose;
                 q.size = {t.width, t.height};
                 addQuad(q, kRankBar, 0);
             }
             for (int h = 0; h < 2; h++) {
-                if (!rays[h].show || !rayColor[h].released) continue;
+                if (!rays[h].show || !solids.released) continue;
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                q.subImage.swapchain = rayColor[h].handle;
-                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.subImage.swapchain = solids.handle;
+                q.subImage.imageRect = solidRect(kSolidRay + h);
                 q.pose = rays[h].pose;
                 q.size = {0.003f, rays[h].length};
                 addQuad(q, kRankRay, 0);
@@ -2283,12 +2319,12 @@ struct XrHelper::Impl {
                 q.size = {ghost.w, ghost.h};
                 addQuad(q, kRankCursor, 0);
             }
-            if (drawCursor && cursor.released) {
+            if (drawCursor && solids.released) {
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                q.subImage.swapchain = cursor.handle;
-                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                q.subImage.swapchain = solids.handle;
+                q.subImage.imageRect = solidRect(kSolidCursor);
                 q.pose = cursorPose;
                 q.size = {0.012f, 0.012f};
                 addQuad(q, kRankCursor, 0);
@@ -2308,6 +2344,15 @@ struct XrHelper::Impl {
             q.pose.position = {0, 0, -1.0f};
             q.size = {0.09f, 0.09f};
             addQuad(q, kRankEyes, 0);
+            spinnerShownAt = frameCount;
+        }
+        // The spinner's and the ghost's swapchains go when unused for a while (two seconds or
+        // so): the runtime's swapchains are few (`solids`), and both are quick to paint again.
+        if (ghost.show) ghostShownAt = frameCount;
+        if (spinnerSc.handle != XR_NULL_HANDLE && frameCount - spinnerShownAt > kSpareFrames) destroySwapchain(spinnerSc);
+        if (ghostSc.handle != XR_NULL_HANDLE && frameCount - ghostShownAt > kSpareFrames) {
+            destroySwapchain(ghostSc);
+            ghost.texH = 0;
         }
 
         // More layers than the runtime takes would fail the whole frame: drop the least important.
@@ -2453,7 +2498,7 @@ struct XrHelper::Impl {
         }
         const float orbit[2] = {result.orbitX, result.orbitY};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar, result.keys, result.recenterSeconds);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar, result.keys, result.recenterSeconds, result.pad, result.dragX);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

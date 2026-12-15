@@ -1120,6 +1120,7 @@ namespace BesiegeVR
         readonly List<Transform> mirrorTips = new List<Transform>();
         readonly List<float> mirrorTargets = new List<float>(), mirrorHeights = new List<float>(), mirrorTipMoves = new List<float>();
         readonly List<bool> mirrorFlip = new List<bool>();
+        readonly List<float> mirrorCentres = new List<float>();
 
         void MirrorUp(Moved m)
         {
@@ -1146,6 +1147,7 @@ namespace BesiegeVR
                 mirrorTargets.Add(0f);
                 mirrorHeights.Add(0f);
                 mirrorFlip.Add(false);
+                mirrorCentres.Add(0f);
             }
             List<float> targets = mirrorTargets, heights = mirrorHeights;
             List<bool> flip = mirrorFlip;
@@ -1181,6 +1183,26 @@ namespace BesiegeVR
                     targets[i] = (far + c.yMax) * 0.5f;
                 }
                 else targets[i] = 2f * c.center.y - d.center.y;
+                mirrorCentres[i] = d.center.y;
+            }
+            // A part beside its own tile (symmetry's Select arrow beside its "BG") keeps its place
+            // on that tile: mirrored by its own rectangle, the arrow, whose picture lies off its
+            // quad's middle and which Besiege sets off to match, came out below its tile.
+            for (int i = 0; i < count; i++)
+            {
+                if (!flip[i] || heights[i] > 0f) continue;
+                // Select/IconHolder/Icon beside Select/BG: the nearest ancestor below the button
+                // with a "BG" child.
+                Transform tile = null;
+                for (Transform q = parts[i].transform.parent; q != null && q != button && tile == null; q = q.parent)
+                    tile = q.Find("BG");
+                if (tile == null || tile == parts[i].transform || parts[i].transform.IsChildOf(tile)) continue;
+                for (int j = 0; j < count; j++)
+                    if (j != i && flip[j] && heights[j] <= 0f && parts[j].transform == tile)
+                    {
+                        targets[i] = targets[j] + (mirrorCentres[i] - mirrorCentres[j]);
+                        break;
+                    }
             }
             // A drop-down part's own tip (symmetry's "set pivot") goes with it, as it is.
             List<Transform> tipParts = mirrorTips;
@@ -1232,12 +1254,31 @@ namespace BesiegeVR
             {
                 Transform panel = bg.GetChild(ci);
                 Rect r;
-                if (!panel.gameObject.activeInHierarchy || !VrName.Of(panel).StartsWith("Advanced") || !ShownRect(panel, out r)) continue;
-                const float margin = 4f;
-                if (r.yMin >= margin || r.yMax <= margin + 1f) continue;
+                // Without its tips and its BLUR quad (the skin list's runs 260 px past the list, and
+                // the list was shrunk to fit that instead of itself).
+                if (!panel.gameObject.activeInHierarchy || !VrName.Of(panel).StartsWith("Advanced") || !ShownRect(panel, out r, true, true)) continue;
                 Renderer any = panel.GetComponentInChildren<Renderer>();
                 Camera camera = any != null ? VrPanes.CameraFor(any.gameObject.layer) : null;
                 if (camera == null) continue;
+                // The Paint tool's skin list stands upright, turned about the middle of its bottom
+                // edge: turned with its tool on the arc, it stood at a slant, and the dark card it
+                // stands on in the headset (Backed) showed as a second, upright rectangle round it.
+                if (panel.GetComponentInChildren<SkinPaintTool>() != null)
+                {
+                    Vector3 fwd = camera.transform.forward;
+                    Vector3 from = Vector3.ProjectOnPlane(panel.up, fwd), to = camera.transform.up;
+                    float angle = Vector3.Angle(from, to) * Mathf.Sign(Vector3.Dot(fwd, Vector3.Cross(from, to)));
+                    if (Mathf.Abs(angle) > 0.5f)
+                    {
+                        float pz = camera.WorldToScreenPoint(panel.position).z;
+                        Vector3 foot = camera.ScreenToWorldPoint(new Vector3(r.center.x, Screen.height - r.yMax, pz));
+                        Draw(panel);
+                        panel.RotateAround(foot, camera.transform.forward, angle);
+                        if (!ShownRect(panel, out r, true, true)) continue;
+                    }
+                }
+                const float margin = 4f;
+                if (r.yMin >= margin || r.yMax <= margin + 1f) continue;
                 float k = (r.yMax - margin) / r.height;
                 Vector3 pivot = camera.ScreenToWorldPoint(new Vector3(r.center.x, Screen.height - r.yMax, camera.WorldToScreenPoint(panel.position).z));
                 Draw(panel);
@@ -1246,11 +1287,74 @@ namespace BesiegeVR
             }
         }
 
+        // A popup holding the value box pressed on keeps the rectangle it had before the press,
+        // until the drag ends: measured afresh, it changed with the box's text, and the plugin, which
+        // centres a popup across its tool, moved the box and its text about under the pointer. Held
+        // only from the drag's start (12 pixels on), it had already changed with the press, and the
+        // box jumped once as the drag began.
+        class PopupSeen
+        {
+            public Rect Last, Before;    // its rectangle the last frame it was measured, and the one before
+            public int LastFrame = -1, BeforeFrame = -1;
+        }
+        readonly Dictionary<Transform, PopupSeen> popupSeen = new Dictionary<Transform, PopupSeen>();
+        Transform heldPopup;
+        float nextHoldLog;
+        Rect heldPopupRect;
+        Rect HoldWhileDragged(Transform popup, Rect r)
+        {
+            PopupSeen seen;
+            if (!popupSeen.TryGetValue(popup, out seen))
+            {
+                seen = new PopupSeen();
+                popupSeen[popup] = seen;
+            }
+            Transform box = VrValueDrag.Pressed;
+            bool holding = box != null && box.IsChildOf(popup);
+            if (!holding)
+            {
+                if (heldPopup == popup) heldPopup = null;
+            }
+            else if (heldPopup != popup)
+            {
+                heldPopup = popup;
+                // The last rectangle measured before the press's frame.
+                int press = VrValueDrag.PressedFrame;
+                heldPopupRect = seen.LastFrame >= 0 && seen.LastFrame < press ? seen.Last
+                              : seen.BeforeFrame >= 0 && seen.BeforeFrame < press ? seen.Before : r;
+            }
+            if (seen.LastFrame != Time.frameCount)
+            {
+                seen.Before = seen.Last;
+                seen.BeforeFrame = seen.LastFrame;
+                seen.Last = r;
+                seen.LastFrame = Time.frameCount;
+            }
+            if (!holding) return r;
+            if (Time.unscaledTime > nextHoldLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DRAG") != null)
+            {
+                nextHoldLog = Time.unscaledTime + 0.5f;
+                VrLog.Info("value drag: popup " + VrName.Of(popup) + " held at " + heldPopupRect + ", measured " + r);
+            }
+            return heldPopupRect;
+        }
+
         static bool HasBlur(Transform t)
         {
             foreach (Transform u in t.GetComponentsInChildren<Transform>(true))
                 if (VrName.Of(u).Contains("BLUR")) return true;
             return false;
+        }
+
+        // A row part's tile (its child "BG"), else all it draws: placed by everything it draws,
+        // symmetry's Select, whose arrow icon is larger than its tile and off its middle, stood
+        // off the row's line and spacing.
+        static bool TileRect(Transform part, Transform frame, out Rect rect)
+        {
+            Transform bg = part.Find("BG");
+            Renderer r = bg != null ? bg.GetComponent<Renderer>() : null;
+            if (r != null && LocalRect(r, frame, out rect)) return true;
+            return OwnerRect(part, frame, out rect);
         }
 
         // The rectangle of what a part draws, its tips left out.
@@ -1335,6 +1439,7 @@ namespace BesiegeVR
             public readonly List<Transform> Parts = new List<Transform>();
             public readonly List<Vector3> Was = new List<Vector3>();
             public readonly List<Quaternion> WasRot = new List<Quaternion>();
+            public readonly List<Vector3> TileAt = new List<Vector3>();   // each part's tile's middle as drawn (world); NaN when not placed
         }
         readonly List<RowAlign> rowAligns = new List<RowAlign>();
         readonly Dictionary<Transform, Renderer> selectedLook = new Dictionary<Transform, Renderer>();
@@ -1507,6 +1612,31 @@ namespace BesiegeVR
             if (rendering) return;
             turnedAtDraw.Clear();
             GatherForRender();
+            // The Paint tool's skin list as drawn, open or closed (without its skins' names, which
+            // rise apart): the fan places it for the draw and puts it back after.
+            Rect paintNow;
+            if (paintOptions != null && paintList != null && paintOptions.gameObject.activeInHierarchy
+                && (camera.cullingMask & (1 << paintOptions.gameObject.layer)) != 0 && ShownRect(paintOptions, out paintNow, true, true)
+                && paintDrawnFrame != Time.frameCount)
+            {
+                paintDrawn = paintNow;
+                paintDrawnFrame = Time.frameCount;
+                if (Time.unscaledTime > nextPaintDrawLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SKINS") != null && paintList.icons != null)
+                {
+                    nextPaintDrawLog = Time.unscaledTime + 2f;
+                    for (int k = 0; k < paintList.icons.Count; k += 4)
+                    {
+                        Component ic = paintList.icons[k] as Component;
+                        Renderer ir = ic != null ? ic.GetComponentInChildren<Renderer>() : null;
+                        Collider col = ic != null ? ic.GetComponentInChildren<Collider>() : null;
+                        if (ir == null) continue;
+                        Vector3 sc = camera.WorldToScreenPoint(ir.bounds.center);
+                        Vector3 cc = col != null ? camera.WorldToScreenPoint(col.bounds.center) : Vector3.zero;
+                        VrLog.Info("skins list: icon " + k + " drawn at " + sc.x + "," + (Screen.height - sc.y) + ", its collider now at " + cc.x + "," + (Screen.height - cc.y)
+                                   + " (" + (col != null ? col.GetType().Name : "none") + "), camera " + VrName.Of(camera.transform));
+                    }
+                }
+            }
             if ((camera.cullingMask & fanLayers) == 0) return;
             foreach (Moved m in turnCandidates)
                 if (m.T != null && (camera.cullingMask & (1 << m.T.gameObject.layer)) != 0)
@@ -1569,21 +1699,26 @@ namespace BesiegeVR
                 foreach (Transform p in ra.Parts) { ra.Was.Add(p != null ? p.position : Vector3.zero); }
                 ra.WasRot.Clear();
                 foreach (Transform p in ra.Parts) { ra.WasRot.Add(p != null ? p.rotation : Quaternion.identity); }
+                ra.TileAt.Clear();
+                foreach (Transform p in ra.Parts) { ra.TileAt.Add(new Vector3(float.NaN, 0f, 0f)); }
                 Rect b;
                 if (ra.Owner.T == null || !LocalRect(ra.Bg, ra.Owner.T, out b)) continue;
                 for (int i = 0; i < ra.Parts.Count; i++)
                 {
                     Rect d;
-                    if (ra.Parts[i] == null || !OwnerRect(ra.Parts[i], ra.Owner.T, out d)) continue;
+                    if (ra.Parts[i] == null || !TileRect(ra.Parts[i], ra.Owner.T, out d)) continue;
                     // Placed by the game in screen directions, it is upright: turned with the button.
                     Quaternion turn = Turn(ra.Owner);
                     if (Quaternion.Angle(ra.Parts[i].rotation, ra.Owner.T.rotation) > Mathf.Abs(ra.Owner.Angle) * 0.5f + 0.5f)
                     {
                         ra.Parts[i].rotation = turn * ra.Parts[i].rotation;
-                        if (!OwnerRect(ra.Parts[i], ra.Owner.T, out d)) continue;
+                        if (!TileRect(ra.Parts[i], ra.Owner.T, out d)) continue;
                     }
                     Vector2 target = new Vector2(b.xMin + (i + 0.5f) * b.width / ra.Parts.Count, b.center.y);
                     ra.Parts[i].position += ra.Owner.T.TransformVector(new Vector3(target.x - d.center.x, target.y - d.center.y, 0f));
+                    Transform tile = ra.Parts[i].Find("BG");
+                    Renderer tr = tile != null ? tile.GetComponent<Renderer>() : null;
+                    if (tr != null) ra.TileAt[i] = tr.bounds.center;
                 }
             }
             PlaceSkinPickerNow(camera);
@@ -1679,6 +1814,13 @@ namespace BesiegeVR
 
         readonly List<Transform> skinTips = new List<Transform>();
         int skinTipsFrame = -1;
+        Transform paintOptions;
+        SkinPaintTool paintList;
+        Rect paintDrawn;
+        float nextAnchorLog;
+        int paintDrawnFrame = -100;
+        float nextPaintDrawLog;
+        float nextPaintLog;
 
         public void AfterRender(Camera camera)
         {
@@ -1695,7 +1837,18 @@ namespace BesiegeVR
                     if (m.T != null) NoteColliders(m.T, false);
                 foreach (Rigid r in rigid) NoteColliders(r.T, false);
                 foreach (RowAlign ra in rowAligns)
-                    foreach (Transform p in ra.Parts) { NoteColliders(p, false); }
+                    for (int i = 0; i < ra.Parts.Count; i++)
+                    {
+                        Transform p = ra.Parts[i];
+                        NoteColliders(p, false);
+                        // Its click box on its tile as drawn: the part's own box lies far from its
+                        // tile (symmetry's Placement, Select and Erase: 470 px below it, where the game
+                        // has the panel unmirrored), and moved with the part it took no clicks.
+                        BoxCollider c = p != null ? p.GetComponent<BoxCollider>() : null;
+                        if (c == null || i >= ra.TileAt.Count || float.IsNaN(ra.TileAt[i].x)) continue;
+                        colliderTargets[c] = ra.TileAt[i];
+                        drawnTargets[c] = ra.TileAt[i];
+                    }
             }
             for (int i = 0; i < turnedAtDraw.Count && i < turnedPos.Count; i++)
                 if (turnedAtDraw[i].T != null)
@@ -1718,12 +1871,14 @@ namespace BesiegeVR
                 r.T.rotation = r.Rot;
             }
             foreach (RowAlign ra in rowAligns)
+            {
                 for (int i = 0; i < ra.Parts.Count && i < ra.Was.Count; i++)
                     if (ra.Parts[i] != null)
                     {
                         ra.Parts[i].position = ra.Was[i];
                         if (i < ra.WasRot.Count) ra.Parts[i].rotation = ra.WasRot[i];
                     }
+            }
             for (int i = 0; i < blockTips.Count && i < tipWasPos.Count; i++)
                 if (blockTips[i] != null)
                 {
@@ -2639,6 +2794,10 @@ namespace BesiegeVR
             public Vector2 Shift;    // window pixels (y down) it is moved by for its own render: Besiege put it partly off screen
             public Vector2 Anchor = new Vector2(-1f, -1f);   // a popup: its tool's edge facing it, window pixels (y down); the plugin grows it from there
             public bool Backing;     // a tip whose text runs out of its own bubble: drawn on the mod's dark card (VrRig.Backed)
+            public bool Linear;      // the value ruler (VrValueDrag): drawn over black, its brightness is its opacity
+            // A panel of block skins: opaque all over but at its corners. Keyed black see-through as
+            // popups are, a black skin (bottom left of Ballast's twelve) showed the world through it.
+            public bool Solid;
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -2716,13 +2875,22 @@ namespace BesiegeVR
 
         static bool ShownRect(Transform t, out Rect rect, bool noTips)
         {
+            return ShownRect(t, out rect, noTips, false);
+        }
+
+        // noBlur: without the list's blur quad (the Paint tool's skin list has one 730 px tall
+        // where the list ends at 470; it draws nothing in the picture, and measured in, the list's
+        // picture was half empty and the list stood off its tool).
+        static bool ShownRect(Transform t, out Rect rect, bool noTips, bool noBlur)
+        {
             rect = new Rect();
             bool any = false;
             t.GetComponentsInChildren<Renderer>(false, scratchRenderers);
             foreach (Renderer r in scratchRenderers)
             {
                 Rect d;
-                if (!r.enabled || VrPanes.Transparent(r) || (noTips && InTooltip(r.transform, t)) || !RendRect(r, out d) || FarOff(d)) continue;
+                if (!r.enabled || VrPanes.Transparent(r) || (noTips && InTooltip(r.transform, t)) || (noBlur && VrName.Of(r).Contains("BLUR"))
+                    || !RendRect(r, out d) || FarOff(d)) continue;
                 rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, d.xMin), Mathf.Min(rect.yMin, d.yMin), Mathf.Max(rect.xMax, d.xMax), Mathf.Max(rect.yMax, d.yMax)) : d;
                 any = true;
             }
@@ -2790,7 +2958,8 @@ namespace BesiegeVR
             r.Rect = Rect.MinMaxRect(Mathf.Max(0f, rect.xMin), Mathf.Max(0f, rect.yMin),
                                      Mathf.Min(Screen.width, rect.xMax), Mathf.Min(Screen.height, rect.yMax));
             r.Keep.Add(keep);
-            if (kind == "tip") r.Backing = Overflows(keep);
+            r.Linear = keep != null && VrValueDrag.IsRuler(keep);
+            if (kind == "tip" && !r.Linear) r.Backing = Overflows(keep);
             RaisedParts.Add(r);
             return r;
         }
@@ -2804,10 +2973,10 @@ namespace BesiegeVR
         /// popup, and going by place they stayed at their size and off their toggle (centre of
         /// forces beside the keys). Tips raised already this frame (FindRaised raises tips first).
         /// </summary>
-        void AdoptTips(Raised popup, Transform tool, Transform root)
+        void AdoptTips(Raised popup, Transform tool, Transform root, bool clear = false)
         {
             if (popup == null) return;
-            AnchorAt(popup, tool);
+            AnchorAt(popup, tool, clear);
             foreach (Raised up in RaisedParts)
             {
                 if (up.Kind != "tip" || up.Keep.Count == 0 || up.Keep[0] == null || !up.Keep[0].IsChildOf(root)) continue;
@@ -2847,13 +3016,28 @@ namespace BesiegeVR
         // The middle of the tool's edge that faces its popup: the plugin shows popups larger,
         // grown from there, so they stay on their tool. Grown from the popup's own bottom edge,
         // symmetry's stood off its tool (its rectangle takes in a square behind the tool).
-        void AnchorAt(Raised up, Transform tool)
+        //
+        // clear: the popup is drawn over its tool in the game (the Paint tool's skin list, open, runs
+        // from above the tool to well below it) and in VR is to stand wholly beyond the tool's edge.
+        // The anchor is then the point that, grown from by the plugin's popup scale, puts the
+        // popup's near edge on the tool's: shown opaque, the list hid the Paint tool under it.
+        const float PluginPopupScale = 1.6f;   // kPopupScale in xr_core.cpp
+        void AnchorAt(Raised up, Transform tool, bool clear = false)
         {
             Rect b;
             if (up == null || tool == null || !ToolRect(tool, out b)) return;
             Vector2 d = up.Rect.center - b.center;
-            if (Mathf.Abs(d.y) * b.width >= Mathf.Abs(d.x) * b.height)
-                up.Anchor = new Vector2(b.center.x, d.y < 0f ? b.yMin : b.yMax);
+            const float S = PluginPopupScale;
+            // A cleared popup stands above or below its tool, whichever way its middle lies: the skin
+            // list's middle is more beside the Paint tool than above it, and grown from the tool's
+            // side it still covered the tool.
+            if (clear || Mathf.Abs(d.y) * b.width >= Mathf.Abs(d.x) * b.height)
+            {
+                float y = d.y < 0f ? b.yMin : b.yMax;
+                if (clear && d.y < 0f && up.Rect.yMax > b.yMin) y = (S * up.Rect.yMax - b.yMin) / (S - 1f);
+                else if (clear && d.y >= 0f && up.Rect.yMin < b.yMax) y = (S * up.Rect.yMin - b.yMax) / (S - 1f);
+                up.Anchor = new Vector2(b.center.x, y);
+            }
             else
                 up.Anchor = new Vector2(d.x < 0f ? b.xMin : b.xMax, b.center.y);
         }
@@ -2869,6 +3053,15 @@ namespace BesiegeVR
         bool Open(Transform t, float minW, float minH, out Rect r)
         {
             return t != null && t.gameObject.activeInHierarchy && DrawnRect(t, out r) && r.width >= minW && r.height >= minH
+                || Fail(out r);
+        }
+
+        // As Open, without the popup's tips, which rise apart (AdoptTips): measured in, set pivot's
+        // tip, two lines running below the panel, grew symmetry's options while it showed, and the
+        // plugin, which centres a popup across its tool, moved the panel and its buttons.
+        bool OpenNoTips(Transform t, float minW, float minH, out Rect r)
+        {
+            return t != null && t.gameObject.activeInHierarchy && ShownRect(t, out r, true) && r.width >= minW && r.height >= minH
                 || Fail(out r);
         }
 
@@ -2939,17 +3132,75 @@ namespace BesiegeVR
                     Transform cap = child.Find("BG Top");
                     Rect capRect, c;
                     if (cap != null && ColliderLocal(m.T, out c) && LocalRect(cap.GetComponent<Renderer>(), m.T, out capRect)
-                        && capRect.center.y <= c.center.y + c.height * 0.03f && Open(child, 30f, 30f, out r))
-                        AdoptTips(AddRaised(menu, 2, "drop", child, r), m.T, child);
+                        && capRect.center.y <= c.center.y + c.height * 0.03f && OpenNoTips(child, 30f, 30f, out r))
+                        AdoptTips(AddRaised(menu, 2, "drop", child, HoldWhileDragged(child, r)), m.T, child);
                     if (child.name == "BG")
                         foreach (Transform options in child)
-                            if (options.name.StartsWith("Advanced") && Open(options, 30f, 30f, out r))
-                                AdoptTips(AddRaised(menu, 2, "drop", options, r), m.T, options);
+                        {
+                            if (!options.name.StartsWith("Advanced")) continue;
+                            // The Paint tool's skin list (a SkinPaintTool under its options): open
+                            // or closed is its own `collapsed`, and it is measured as shown now,
+                            // without its tips (a skin's name). Measured as drawn, a render with the
+                            // other menus switched off found it closed, and only its selected-skin
+                            // square rose; with the names in, it moved as the pointer crossed them.
+                            SkinPaintTool paint = options.GetComponentInChildren<SkinPaintTool>();
+                            bool ok;
+                            if (paint != null)
+                            {
+                                // Placed with the fan only for the draw: measured now, it was cropped
+                                // where the game keeps it, 500 px off what the window showed.
+                                paintOptions = options;
+                                paintList = paint;
+                                r = paintDrawn;
+                                bool drawn = Time.frameCount - paintDrawnFrame <= 4;
+                                if (!drawn) drawn = ShownRect(options, out r, true, true);
+                                if (Time.unscaledTime > nextPaintLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SKINS") != null)
+                                {
+                                    nextPaintLog = Time.unscaledTime + 2f;
+                                    Rect tool;
+                                    VrPanes.ColliderRect(m.T, out tool);
+                                    VrLog.Info("skins list: " + (drawn ? "drawn " : "") + r + ", noted " + (Time.frameCount - paintDrawnFrame) + " frames ago, layer " + options.gameObject.layer + ", tool " + tool);
+                                    Camera pc = VrPanes.CameraFor(options.gameObject.layer);
+                                    if (pc != null && paint.icons != null)
+                                        for (int k = 0; k < paint.icons.Count; k += 4)
+                                        {
+                                            Component ic = paint.icons[k] as Component;
+                                            Collider col = ic != null ? ic.GetComponentInChildren<Collider>() : null;
+                                            if (col == null) continue;
+                                            Vector3 sc = pc.WorldToScreenPoint(col.bounds.center);
+                                            VrLog.Info("skins list: icon " + k + " collider at " + sc.x + "," + (Screen.height - sc.y) + " enabled " + col.enabled
+                                                       + " over " + paint.MouseOver() + ", mouse " + Input.mousePosition.x + "," + (Screen.height - Input.mousePosition.y)
+                                                       + ", collapsed " + paint.collapsed + ", skin " + (SkinPaintTool.Skin != null ? SkinPaintTool.Skin.path : "none"));
+                                        }
+                                }
+                                // Closed, it is the selected skin's square alone, which opens the list
+                                // when clicked: raised only while open, it never showed in the
+                                // headset, and the list could not be opened.
+                                ok = drawn && r.width >= 30f && r.height >= 30f;
+                            }
+                            else ok = Open(options, 30f, 30f, out r);
+                            Raised dropped = ok ? AddRaised(menu, 2, "drop", options, HoldWhileDragged(options, r)) : null;
+                            if (dropped != null) AdoptTips(dropped, m.T, options, paint != null);
+                            // The skin list on the dark card: its empty slots draw their block shapes
+                            // in black, and a popup is see-through where it is black (key 5), so the
+                            // world showed through as holes in the list.
+                            if (dropped != null && paint != null && !paint.collapsed)
+                            {
+                                dropped.Backing = true;
+                                dropped.Solid = true;
+                            }
+                            if (paint != null && dropped != null && Time.unscaledTime > nextAnchorLog
+                                && System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SKINS") != null)
+                            {
+                                nextAnchorLog = Time.unscaledTime + 2f;
+                                VrLog.Info("skins list raised " + dropped.Rect + " anchored at " + dropped.Anchor);
+                            }
+                        }
                     // A fold-out open below its button (more, info). Its tips rise on their own:
                     // drawn in its picture too, which is shown larger, allow intersection's tip
                     // showed twice, once cut by the panel's tile.
                     if (IsFoldOut(child) && Open(child, m.W * 0.5f, m.H * 1.5f, out r))
-                        AdoptTips(AddRaised(menu, 2, "fold", child, r), m.T, child);
+                        AdoptTips(AddRaised(menu, 2, "fold", child, HoldWhileDragged(child, r)), m.T, child);
                 }
             }
             // Settings' panel, a window of its own in VR: in front of the player, not on the bar.
@@ -2989,6 +3240,7 @@ namespace BesiegeVR
             if (skinHolder != null && skinOpen && Time.frameCount - skinOpenFrame < 120)
             {
                 Raised skins = AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
+                skins.Solid = true;
                 AnchorAt(skins, skinSel != null ? skinSel.T : null);
                 // Its tips (a skin's name) rise in front of it, a little nearer, and the panel
                 // keeps its size and place.
@@ -2997,7 +3249,10 @@ namespace BesiegeVR
                 foreach (Transform tip in tipList)
                 {
                     skins.Skip.Add(tip);
-                    if (tipSeen.Add(tip) && Open(tip, 30f, 30f, out r)) AddRaised("BottomBar", 3, "tip", tip, r);
+                    // With the picker's anchor: the plugin shows the picker 1.6 times its size,
+                    // grown from its block, and a tip raised by its own place stood off its skin.
+                    Raised up = tipSeen.Add(tip) && Open(tip, 30f, 30f, out r) ? AddRaised("BottomBar", 3, "tip", tip, r) : null;
+                    if (up != null) up.Anchor = skins.Anchor;
                 }
             }
 

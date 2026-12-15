@@ -48,6 +48,10 @@ XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift);
 
 struct ControllerResult {
     uint32_t keys = 0;
+    uint32_t pad = 0;             // every input as held (kPad* in common.h, right hand << 16)
+    // The pointing hand's x on the menu it is on (or holds, captured), in game pixels and not held
+    // inside the window: the mouse stops at the window's edge, a value drag must not. kNoDragX: none.
+    float dragX = -1e9f;
     // The right stick held for a camera reset: seconds so far (0: not held, or already done).
     float recenterSeconds = 0;    // Besiege keys held down (kKey* in common.h), pressed by the mod inside the game
     int worldHand = -1;   // 0 left, 1 right: that hand's ray is on no menu and points into the world

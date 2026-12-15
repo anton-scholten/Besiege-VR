@@ -71,6 +71,10 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrGodButtons.cs           the god tools as Besiege-style god toggles ("VR GOD") in the settings fold-out
     VrBoxSelect.cs            box selection in 3D: a pyramid from the hand between the ray at the press and the ray now
     VrSubButtons.cs           small buttons in a big one's corner (set on ground, reset rotation, edit grid) take that corner
+    VrPad.cs                  controller inputs as machine keys (Joystick7Button0-19), mapped in Besiege's key mapper
+    VrValueDrag.cs            value boxes dragged left and right with the trigger, over a ruler of snap marks
+    VrRulers.cs               the rulers' marks and ranges, per field, from Rulers/*.txt
+  Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
                               and Application.OpenURL, starts BesiegeVR.dll
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
@@ -331,13 +335,23 @@ plugin copies it every frame.
 **Controllers are not drawn by default** (`drawControllers` in settings.txt). Drawn in the
 eyes, they were a game frame behind the hand, which on the headset looked laggy and helped
 nobody point. When on: the plugin sends each grip pose, and the runtime's own controller model
-when it has one and `runtime-models` is in `BESIEGEVR_OPTIONS` (XR_EXT_render_model; SteamVR);
-the mod draws it into the eyes only, never into the flat view or the physics. Monado's WMR controllers report no
+when it has one (XR_EXT_render_model; SteamVR; on by default since nothing recorded why it was
+opt-in, `no-runtime-models` in `BESIEGEVR_OPTIONS` turns it off);
+the mod draws it into the eyes only, never into the flat view or the physics. Besiege moves the
+main camera's near plane out with the zoom (`MouseOrbit.SetNearClip`, up to 10 units), and the hands,
+0.3 units from the eye, were cut away whole: the runtime's model was never seen. After the main
+camera each eye renders the slice from 3 cm (play space) to that plane again (`RenderNearSlice`, a
+forward camera of the mod's own, depth cleared: all of it lies in front of what the main camera drew). Monado's WMR controllers report no
 position: the plugin gives them an arm model from the head. The runtime's per-part visibility
 is followed only while it leaves some part showing (SteamVR reported all seven G2 parts hidden
 in the level editor, and every mesh hangs from a part); between frames where the model space
 is located, the model keeps its last offset from the grip rather than switching to the
-stand-in, which drew both, flickering.
+stand-in, which drew both, flickering. On the title (and the islands) they are unlit and dark grey: the model's own texture
+darkened to 0.55 (a copy, `LoadImage` leaves the runtime's texture readable) on `Mobile/Unlit
+(Supports Lightmap)`, which the game ships, swapped in for the model's own materials and put back off
+the title; untextured parts and the stand-in are `Unlit/Color` dark grey. The Standard shader, even
+with a black albedo, showed the title's blue light in its reflections; an unlit black hid the buttons.
+`BESIEGEVR_TEST_DARK=<shader>|<tint>` tries another.
 
 **SteamVR decides VR.** The plugin enters VR only while `vrserver` runs: creating an OpenXR
 instance against SteamVR *starts* SteamVR, so it looks for the process first (/proc, which
@@ -527,7 +541,13 @@ were removed), because runtimes cap layers per frame
 swapchains alive at once (`XR_ERROR_LIMIT_REACHED`); every raised part is a menu with its own, and
 unseen menus kept theirs for `kForgetFrames`, so a block's model and card came only seconds after the
 hover. At the limit the swapchain of the menu unseen the longest is freed and creation tried again
-(`freeUnseenSwapchain`); `BESIEGEVR_TEST_SWAPCHAINS=<n>` imitates the limit on Monado. Group places live in
+(`freeUnseenSwapchain`); `BESIEGEVR_TEST_SWAPCHAINS=<n>` imitates the limit on Monado. A player's
+SteamVR session refused a swapchain with only 4-7 menus up, the Paint tool's list among those left out:
+the plugin's own fixed swapchains were eight (eyes, cursor, two ray colours, bar colour, spinner, ghost).
+The cursor and the solid colours now share one (`solids`, a 64 × 16 picture, each square its own
+`solidRect`), and the spinner's and ghost's are destroyed after 180 frames unused, so five are fixed
+and two come and go. A refusal logs the count alive and the menus holding one (`the runtime refused`
+in vr.log), and the stats line shows the count: SteamVR's real limit is not known. Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
 **The toolbars are fanned in the game** (`VrFanUi`, on by default, `vr fan off`). Besiege's own
@@ -599,7 +619,18 @@ against Monado's `bindings.json` and Valve's Steam Frame docs (`valve/frame_cont
 the left; none on Index, whose B is close) presses whatever Besiege's own Rotate control is bound to
 (Controls, Building, `R` by default: `OptionsMaster.CustomControls.Building[2]`, key bit 64), which
 turns the block or level object about to be placed and spins a build surface under the pointer.
-X (but for simulate, left-handed) and Y do nothing. `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
+The other hand's Y (B left-handed), held, turns the right stick into the world's size and Besiege's
+zoom, and the stick neither turns nor rises meanwhile (`VrRig.sizeHeld`, read from the raw inputs at
+offset 280). Sideways sizes the world about the head (`ScaleWorld`, right bigger, 1.8 times a second
+at full tilt; `Alt+=` and `Alt+-` step by 1.25): the head keeps its place in the world, through the
+walk offset, so only the eyes' spacing and the hands' reach change and the view stays put. Up and
+down zooms Besiege's camera (`ZoomCamera`, `MouseOrbit.distance`, twice a second at full tilt, up is
+in). Until the wheel is first turned in a level Besiege eases the distance back to the level's start
+every frame (private `resettingScrl`, cleared by a scroll), so the zoom clears it too. X and Y held
+alone sized the world about Besiege's camera focus, moving the player: players wanted the stereo
+alone. The time knob's dial shows the world's size ("WORLD SIZE", 1/8 to 8 by powers of two) while it
+changes, and the zoom ("ZOOM", the orbit's distance in metres, the band full at Besiege's nearest)
+while that changes (`VrTimeArcs.Zoom`, `VrRig.ZoomShown`). `BESIEGEVR_TEST_KEYS="bits@seconds[~hold];..."` presses them for a test without
 buttons (bit 1024: the right stick).
 
 **Only the pointing hand drives the mouse.** The other hand has jobs of its own: its grip is the
@@ -878,7 +909,8 @@ it over (rename(2)), so the running game keeps the files it has mapped and goes 
 it started with; the next start loads the new one. A copy over a mapped library would crash the game.
 Installs whose files are links (tools/install.sh) are not touched. The request goes through the plugin's libcurl (`fetch.cpp`): Unity 5.4's TLS
 cannot reach GitHub, and the game exports `Curl_*` symbols of its own, so libcurl is opened with
-`RTLD_DEEPBIND`.
+`RTLD_DEEPBIND`. Its thread is detached: a joinable `std::thread` left in a global calls
+`std::terminate` when the process exits, and the game aborted on every quit after an update check.
 
 **The mod's options are a tab of Besiege's options window** (`VrOptionsTab`). `MainOptionsMenu`
 builds its pages from data, so a copy of the CONTROLS tab button and a fifth entry in its private
@@ -1173,3 +1205,100 @@ binding (`~/.local/share/Steam/config/openxr/steam.app.346010_hpmotioncontroller
 file (or binding Close in SteamVR's binding screen) is the fix; SteamVR may write a new numbered file
 when the suggested bindings change.
 
+
+**Controller inputs are machine keys** (`VrPad`). The plugin sends every hand's trigger, grip, face
+buttons, stick click, menu and stick directions as raw bits (offset 280), read from the actions it
+already has: a new OpenXR action would be unbound in a player's saved SteamVR binding. Each is a
+`KeyCode` the game never sees from a real pad: `Joystick7Button0-19` (left 0-9, right 10-19; Besiege
+reserves `Joystick8Button6-9` for the d-pad and 508/509 for the triggers), A/B/X/Y Besiege's own
+`InputManager.Joystick.Face` codes so the mapper draws its face icons. They are held through the
+loader's `Input.GetKey` patch like the other controller keys. Besiege's key mapper takes a key while a
+cap is hovered through `InputManager.GetKeys`, which first asks `Input.anyKeyDown` (not patched), so on
+a press `VrPad` calls the private static `InputManager.AddKey(KeyCode)` itself, while someone listens
+(`KeyboardKeyPressed` not null), but never for the pointing hand's trigger and grip: they click. The
+caps' text (`KeySelectorExtender.text`, a DynamicText in an assembly the mod does not reference, set
+by reflection) is relabelled `LT`, `RU` and so on at end of frame, only when it differs; the caps are
+found when a window opens or closes, and the machine keys menu's copies are added as made.
+
+**Value boxes drag** (`VrValueDrag`). A trigger press on a Besiege `Selectors.ValueHolder` that travels
+12 px becomes a drag: 70 px a mark along a ruler of values for that box (rotation, position or scale
+by its path; else its min-max, or round numbers), catching within 0.18 of a mark, the box unfocused
+while it lasts and for 3 frames after, so it types nothing. Setting `ValueNumber` raises only
+`ValueChangedExternal`; the tools listen to `ValueChanged`, raised by the private `OnValueChanged()`,
+which is invoked by reflection: without it the box read 5 and the translate step stayed 0.5. The ruler
+is a mesh child of the box named "... Tooltip", so it rises as the box's tip and is no part of its
+menu's rectangle; it has no backing, only ticks over a base line as wide at every value, so its
+rectangle never changes (with the strip's marks sliding in and out its tile shimmered), and the
+values fade out towards its ends. The mouse's x is eased over 60 ms against the hand's tremor. It is the plugin's x for the pointing
+hand on its menu, not held inside the window (offset 284 of the pose answer, `Link.DragX`): the mouse
+stops at the window's edge, and the level editor's snap fields, 118 px in, could be dragged only two
+marks towards it (from 1 to 0.25). The popup holding the box keeps the rectangle it had when the drag
+began (`VrFanUi.HoldWhileDragged`): measured afresh it changed with the text by a few pixels, and the
+plugin, which centres a popup across its tool, moved the box and its text about under the pointer.
+It holds from the press (`VrValueDrag.Pressed`, `PressedFrame`), with the last rectangle measured
+before that frame: held only once the drag began, it took the press frame's own measure, and the box
+jumped a little between the press and the drag. The ruler's base line runs from its lowest mark to its
+highest, no further; two clear quads at its ends keep its rectangle the same at every value.
+The tools' steps and the level editor's snap fields (`Snap left/.../DivisionFields`) match the same
+lines of fields.txt, without 0 (the level editor turns a step at or under
+`OptionsMaster.minComponentUnit`, 0.001, into that). Every number box rises
+with the same ruler; only its marks and range differ, from three files in `BesiegeVR/Rulers/`
+(`VrRulers`): `blocks.txt` (`<block> / <field>: <marks> [| min max]`, the block mapper with a block),
+`level-objects.txt` (the same with the level editor's modify tool, the mapper with a level object,
+`BlockMapper.Entity`), and `fields.txt` (`<path part>: <marks>`, every other box by its place in the
+scene). A field is the mapper's `Selectors.Selector` holding the box, by its `MapperType`'s
+`DisplayName` or `Key`: a slider's box is no child of its selector (`Container<MSlider> #1/ValueHolder`),
+so the mapper's selectors are searched for the private field that holds it (`SliderSelector.valueHolder`,
+found by type, when a drag starts). The box is found under the pointer on every layer an interface
+camera draws (the mapper's are on 19, `HUD Cam (Late)`; trying only the tools' 13, 23 and 5 found
+none), by every hit along the ray (the mapper's backing is hit first); a `*` object line serves every object, the object's own line wins; a file of
+the same name in the config folder is read first. Without a line, a field with a range gets ten even
+steps over it, one without round numbers. The first drag of a field logs which file and names it
+went by (`value drag: blocks.txt: Wheel / Speed ...`). The block and level-object files were
+generated from Besiege's own fields (`BESIEGEVR_DUMP_FIELDS`: a block prefab's mapper types exist only
+once placed, so each block is placed far above the machine, read and removed; each level object is
+added in the level editor): 117 block fields and 30 kinds of object field. Besiege's sliders are left
+alone: only the number box drags. The ruler is drawn over black and sent with flag 8 (key 8 in
+`backend_unity_gl.cpp`: alpha is brightness), so its ticks, values and base line, all fading towards
+its ends, fade to nothing; as a tip (key 5, opaque wherever not black) they faded to black. A press
+on a menu holds the mouse to that menu, on its plane past its edges, until the trigger is let go
+(`capture` in `controllers.cpp`): dragged off the menu, the mouse jumped to the world pointer's pixel,
+the value to its last mark. The mod's box selection opens only from a press that began in the world
+(`boxArmed`): leaving the menu with the trigger held had been a fresh world press. `BESIEGEVR_TEST_DRAG`.
+
+**The Paint tool's skin list rises whole.** Its options (`Paint Tool/BG/Advanced`) hold a
+`SkinPaintTool` with 12 skin slots and pages; open or closed is its own `collapsed`, and it is
+measured without its tips where the first render of the frame draws it (`paintDrawn`, noted at the
+start of `BeforeRender`). Measured as drawn by the drawn-apart renders, it was found closed and only
+the selected-skin square rose (128 px): the pages and most skins never showed in the headset. Closed,
+that square (the selected skin, under the tool as in the flat game) is what opens the list
+(`SkinPaintTool.openButton`), so it rises closed too: raised only while open, the list could never be
+opened from the headset. The
+block bar's skin picker's tips take the picker's anchor (`AdoptTips`' rule): the plugin shows the
+picker 1.6 times its size, and tips raised by their own place stood off their skin.
+The list is measured without its `BLUR` quad (730 px tall where the list ends at 470: half the
+picture was empty; `FitBelowTop` too, which shrank the list to fit that), is drawn upright, turned
+about the middle of its bottom edge (`FitBelowTop`; turned with its tool it stood at a slant), stands
+on the dark card (`Raised.Backing`: its empty slots draw block shapes in black, which the popup key
+made holes in the list), and stands wholly above the Paint tool: in the game it runs down past the tool's
+top, and grown 1.6 times from the tool's edge it covered the tool. `AnchorAt(..., clear)` sends the
+anchor that, grown from by the plugin's popup scale, puts the list's bottom on the tool's top. Popups
+on the bars (`L` 2) are opaque wherever not black (key 5, as tips): see-through, the block bar docked
+above the tools showed through the list. Screenshots of it docked on the left controller come from
+Monado with `BESIEGEVR_TEST_HANDS` (docs/TESTING.md).
+Both skin lists are solid (`Raised.Solid`, flag 16, key 9 in `backend_unity_gl.cpp`): opaque, and a
+black pixel is clear only where some direction has no non-black pixel within 64 px, so the margins round
+the list go but a black skin inside it stays. Keyed as a popup, the Ballast's and the wooden block's
+bottom left skin, a black one, showed as a see-through hole.
+
+**Symmetry's toggles are clicked where drawn, their icons on their tiles.** Placement, Select and Erase
+are placed by Besiege late, in screen terms; the fan lays them along their band for the draw
+(`RowAlign`), each by its tile (`BG`, `TileRect`): by all it draws, Select, whose arrow's quad is larger
+and off its middle, stood off the row. Their colliders stayed where Besiege has them (470 px below,
+the panel unmirrored) and no toggle took a click: each part's own `BoxCollider` is set on its tile's
+middle as drawn (`TileAt`, noted with the drawn targets). Mirrored above its tool (`MirrorUp`) every
+renderer flips by its own rectangle, which put Select's arrow below its tile (Besiege sets the arrow's
+quad off to match its picture): a part with a `BG` beside it under an ancestor keeps its offset from
+that tile. A tool's drop-down is measured without its tips (`OpenNoTips`): set pivot's tip, two lines
+beside the panel, made it 397 px wide instead of 174, and the plugin, centring it across its tool,
+moved the panel and its buttons while the tip showed. The tips rise apart (`AdoptTips`).
