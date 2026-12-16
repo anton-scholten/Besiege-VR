@@ -182,6 +182,24 @@ What makes it fast, measured December 2026 (187 Workshop subscriptions):
   A desktop capture takes about a second (`spectacle`; the session is Wayland, `import -window root`
   fails).
 
+Besiege's own debugging, looked into December 2026: little of it helps.
+- `+developer` (after `--` in `start`) logs three times as much (1569 lines against 489 at the level
+  editor): the mod loader's blacklist scan of every mod assembly (`[AssemblyScanner]`), the Workshop
+  queries and `[ModManager::Start]`. Worth it only when the game's loader is the question. `+debug`
+  changes nothing visible: it sets `StatMaster.isDebug`, read only together with `Debug.isDebugBuild`,
+  false in the shipped player.
+- SRDebugger 1.6 (StompyRobot's panel) ships in the game, enabled but not started (`AutoLoad` off, no
+  entry code; once started, Ctrl+Shift+F1-F4 open its System, Console, Options and Profiler tabs and a
+  triple tap bottom right opens it). `cmd 'srdebug'` logs its settings, `srdebug open` starts it and shows
+  it, `srdebug close` hides it. Flat (`MONADO_JSON=/nonexistent.json tools/testgame.sh start`) it shows
+  as Besiege's skin of the panel; in VR its canvas (`SRDebugger/SR_Canvas`) is converted but not reported
+  as a menu, so it does not show. Its tabs: system info, a log console, an empty Options tab (Besiege
+  adds nothing), a frame profiler, and Report Bug, which sends a report and a screenshot to Spiderling:
+  never submit it from a test. Player.log, `BESIEGEVR_PROFILE` and `vr stats` cover the rest.
+- Besiege's console commands run from a test: `cmd 'console <line>'` (`help` lists them; `reload`,
+  `loadlevel`, `timescale`, `stopsim`, `show_log_framenumber`); their answers go to the in-game console,
+  not Player.log.
+
 `start` takes `/tmp/besiegevr-game.lock` itself and the game keeps it while it runs; do not wrap it in
 `flock` (the game inherits flock's lock and holds it, and a second `flock` waits for that game).
 
