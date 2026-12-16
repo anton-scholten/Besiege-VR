@@ -2254,7 +2254,46 @@ namespace BesiegeVR
                 }
             }
             GL.PopMatrix();
+            if (haveUi) DumpPanes();
             VrNative.EyesDrawn(renderedPoseId, eyeTextures[0], eyeTextures[1]);
+        }
+
+        // BESIEGEVR_DUMP_PANES="<text>@<seconds>[,<seconds>...]": every pane whose name holds the
+        // text, as packed into the window, written to pane-<name>-<seconds>.png in the config
+        // folder at those times since start: the picture the plugin crops and shows.
+        static readonly string dumpPanes = System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_PANES");
+        float[] dumpPanesAt;
+        int dumpPanesNext;
+
+        void DumpPanes()
+        {
+            if (string.IsNullOrEmpty(dumpPanes)) return;
+            int atSign = dumpPanes.IndexOf('@');
+            if (atSign < 0) return;
+            if (dumpPanesAt == null)
+            {
+                List<float> at = new List<float>();
+                foreach (string part in dumpPanes.Substring(atSign + 1).Split(',')) if (part.Trim().Length > 0) at.Add(VrSettings.Parse(part, 0f));
+                dumpPanesAt = at.ToArray();
+            }
+            if (dumpPanesNext >= dumpPanesAt.Length || Time.realtimeSinceStartup < dumpPanesAt[dumpPanesNext]) return;
+            float when = dumpPanesAt[dumpPanesNext++];
+            string want = dumpPanes.Substring(0, atSign);
+            foreach (VrPane p in panes)
+            {
+                if (p.Atlas.width < 1f || p.Atlas.height < 1f || p.Name.IndexOf(want) < 0) continue;
+                Rect r = FromTop(p.Atlas);
+                int x = Mathf.Max(0, Mathf.RoundToInt(r.x)), y = Mathf.Max(0, Mathf.RoundToInt(r.y));
+                int w = Mathf.Min(Screen.width - x, Mathf.RoundToInt(r.width)), h = Mathf.Min(Screen.height - y, Mathf.RoundToInt(r.height));
+                if (w < 1 || h < 1) continue;
+                Texture2D copy = new Texture2D(w, h, TextureFormat.RGB24, false);
+                copy.ReadPixels(new Rect(x, y, w, h), 0, 0);
+                copy.Apply();
+                string file = VrPaths.Config("pane-" + p.Name + "-" + Mathf.RoundToInt(when) + ".png");
+                System.IO.File.WriteAllBytes(file, copy.EncodeToPNG());
+                Destroy(copy);
+                VrLog.Info("pane dumped to " + file + " (" + p.Atlas + ")");
+            }
         }
 
         /// <summary>

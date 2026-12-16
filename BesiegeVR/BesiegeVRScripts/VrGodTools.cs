@@ -5,11 +5,14 @@ namespace BesiegeVR
 {
     /// <summary>
     /// God tools in a level (settings.txt `godTool`, the VR MOD tab's "God tool").
-    /// Bats: each controller holds a rod along its grip (OpenXR's grip -Z runs through the fist),
-    /// a kinematic Rigidbody with a capsule, moved by MovePosition so the physics gives what it hits
-    /// the rod's speed. Its collider is on Ignore Raycast (layer 2): it lies along the pointing ray,
-    /// and Besiege's picking and the mod's own ray would stop on it. What is drawn is a separate
-    /// cylinder with no collider.
+    /// Swords (the tool's id is still `bats`, which settings.txt keeps): each controller holds a
+    /// sword along its grip (OpenXR's grip -Z runs through the fist), a kinematic Rigidbody moved by
+    /// MovePosition so the physics gives what it hits the sword's speed. The sword is a copy of the
+    /// level object `Props/Sword` (Tolbrynd's giant sword): its `SWORD/Mesh` and materials, and its
+    /// own three box colliders (blade, crossguard, grip), scaled to SwordLength and held near the
+    /// crossguard. Without that prefab it is a plain rod (a capsule and a cylinder). Its colliders
+    /// are on Ignore Raycast (layer 2): it lies along the pointing ray, and Besiege's picking and
+    /// the mod's own ray would stop on it.
     /// Wind: while the level simulates and the pointing hand's trigger is held in the world (the
     /// mouse on no menu), every Rigidbody within a sphere swept along the ray is pushed along it,
     /// as an acceleration (mass left out), weaker with distance.
@@ -28,6 +31,8 @@ namespace BesiegeVR
     public class VrGodTools
     {
         const float BatLength = 1.5f, BatRadius = 0.035f;   // metres, times the world scale
+        const float SwordLength = 1.6f;                     // tip to pommel, metres, times the world scale
+        const float SwordHold = 0.3f;                       // the hand this far from crossguard to pommel
         const float WindAccel = 60f;                        // world units/s² at the hand, times the scale
         const float WindRadius = 1.5f, WindReach = 40f;     // metres, times the world scale
 
@@ -319,8 +324,89 @@ namespace BesiegeVR
             }
         }
 
+        // Props/Sword, read once a scene: its mesh, materials and box colliders in SWORD's frame.
+        bool swordLooked;
+        Mesh swordMesh;
+        Material[] swordMaterials;
+        Vector3 swordMeshPos, swordMeshScale;
+        Quaternion swordMeshRot;
+        readonly List<Vector3> swordBoxPos = new List<Vector3>(), swordBoxScale = new List<Vector3>(),
+                               swordBoxCentre = new List<Vector3>(), swordBoxSize = new List<Vector3>();
+        readonly List<Quaternion> swordBoxRot = new List<Quaternion>();
+        float swordMin, swordMax, swordGuard;   // along SWORD's y: tip, pommel, crossguard
+
+        void FindSword()
+        {
+            swordLooked = true;
+            PrefabMaster master = Object.FindObjectOfType<PrefabMaster>();
+            Transform prefabs = master != null ? master.transform.Find("OBJECTS/Prefabs") : null;
+            Transform sword = prefabs != null ? prefabs.Find("Props/Sword/SWORD") : null;
+            Transform look = sword != null ? sword.Find("Mesh") : null;
+            MeshFilter mf = look != null ? look.GetComponent<MeshFilter>() : null;
+            MeshRenderer mr = look != null ? look.GetComponent<MeshRenderer>() : null;
+            if (mf == null || mf.sharedMesh == null || mr == null)
+            {
+                VrLog.Info("god tool: no Props/Sword here, swords are rods");
+                return;
+            }
+            swordMesh = mf.sharedMesh;
+            swordMaterials = mr.sharedMaterials;
+            InFrame(sword, look, out swordMeshPos, out swordMeshRot, out swordMeshScale);
+            // Its length along SWORD's y, from the mesh's bounds.
+            swordMin = float.MaxValue;
+            swordMax = float.MinValue;
+            Bounds b = swordMesh.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 c = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                float y = (swordMeshPos + swordMeshRot * Vector3.Scale(swordMeshScale, c)).y;
+                swordMin = Mathf.Min(swordMin, y);
+                swordMax = Mathf.Max(swordMax, y);
+            }
+            // Its box colliders (not the one with a renderer: a stray copy of the blade's).
+            swordGuard = 0.5f * (swordMin + swordMax);
+            float widest = 0f;
+            foreach (BoxCollider box in sword.GetComponentsInChildren<BoxCollider>(true))
+            {
+                if (box.GetComponent<Renderer>() != null) continue;
+                Vector3 pos, sc;
+                Quaternion rot;
+                InFrame(sword, box.transform, out pos, out rot, out sc);
+                swordBoxPos.Add(pos);
+                swordBoxRot.Add(rot);
+                swordBoxScale.Add(sc);
+                swordBoxCentre.Add(box.center);
+                swordBoxSize.Add(box.size);
+                float width = Mathf.Abs(sc.x * box.size.x);
+                if (width > widest)
+                {
+                    widest = width;
+                    swordGuard = pos.y + (rot * Vector3.Scale(sc, box.center)).y;   // the crossguard: the widest box
+                }
+            }
+            if (swordMax <= swordMin) swordMesh = null;
+            VrLog.Info("god tool: swords look like Props/Sword: " + (swordMax - swordMin).ToString("F1") + " units, tip "
+                       + swordMin.ToString("F1") + ", crossguard " + swordGuard.ToString("F1") + ", pommel " + swordMax.ToString("F1")
+                       + ", " + swordBoxPos.Count + " boxes");
+        }
+
+        // `t`'s pose relative to `frame` (scale divided per axis; small turns between them are kept).
+        static void InFrame(Transform frame, Transform t, out Vector3 pos, out Quaternion rot, out Vector3 scale)
+        {
+            pos = frame.InverseTransformPoint(t.position);
+            rot = Quaternion.Inverse(frame.rotation) * t.rotation;
+            Vector3 a = t.lossyScale, f = frame.lossyScale;
+            scale = new Vector3(a.x / f.x, a.y / f.y, a.z / f.z);
+        }
+
         void MakeBat(int h, float scale)
         {
+            if (!swordLooked) FindSword();
+            if (swordMesh != null)
+            {
+                MakeSword(h, scale);
+                return;
+            }
             float length = BatLength * scale, radius = BatRadius * scale;
             GameObject bat = new GameObject("BesiegeVR_Bat" + h);
             bat.layer = 2;   // Ignore Raycast: picking passes through it
@@ -351,6 +437,55 @@ namespace BesiegeVR
                 for (int l = 0; l < 32; l++)
                     if (Physics.GetIgnoreLayerCollision(2, l)) ignored += " " + l + "(" + LayerMask.LayerToName(l) + ")";
                 VrLog.Info("god tool: bats made, length " + length.ToString("F2") + "; layer 2 does not hit:" + (ignored.Length > 0 ? ignored : " none"));
+            }
+        }
+
+        void MakeSword(int h, float scale)
+        {
+            GameObject root = new GameObject("BesiegeVR_Sword" + h);
+            root.layer = 2;   // Ignore Raycast: picking passes through it
+            Rigidbody body = root.AddComponent<Rigidbody>();
+            body.isKinematic = true;
+            body.useGravity = false;
+            body.mass = 50f;
+            // SWORD's frame in the hand: its tip (-y) along the grip's +z (OpenXR's -z, out of the
+            // top of the fist, after the handedness flip: where the hand points), its crossguard's
+            // width (x) along the hand's up, so the flat of the blade faces sideways, as a sword is held.
+            float s = SwordLength * scale / (swordMax - swordMin);
+            float hold = swordGuard + SwordHold * (swordMax - swordGuard);
+            GameObject frame = new GameObject("Frame");
+            frame.layer = 2;
+            frame.transform.SetParent(root.transform, false);
+            Quaternion turn = Quaternion.LookRotation(Vector3.left, Vector3.back);
+            frame.transform.localRotation = turn;
+            frame.transform.localScale = Vector3.one * s;
+            frame.transform.localPosition = -(turn * new Vector3(0f, hold * s, 0f));
+            GameObject look = new GameObject("Look");
+            look.transform.SetParent(frame.transform, false);
+            look.transform.localPosition = swordMeshPos;
+            look.transform.localRotation = swordMeshRot;
+            look.transform.localScale = swordMeshScale;
+            look.AddComponent<MeshFilter>().sharedMesh = swordMesh;
+            look.AddComponent<MeshRenderer>().sharedMaterials = swordMaterials;
+            for (int i = 0; i < swordBoxPos.Count; i++)
+            {
+                GameObject g = new GameObject("Box" + i);
+                g.layer = 2;
+                g.transform.SetParent(frame.transform, false);
+                g.transform.localPosition = swordBoxPos[i];
+                g.transform.localRotation = swordBoxRot[i];
+                g.transform.localScale = swordBoxScale[i];
+                BoxCollider box = g.AddComponent<BoxCollider>();
+                box.center = swordBoxCentre[i];
+                box.size = swordBoxSize[i];
+            }
+            bats[h] = root;
+            batBodies[h] = body;
+            if (!loggedLayers)
+            {
+                loggedLayers = true;
+                VrLog.Info("god tool: swords made, " + (SwordLength * scale).ToString("F2") + " m, blade "
+                           + ((hold - swordMin) * s).ToString("F2") + " m ahead of the hand");
             }
         }
 
@@ -403,6 +538,13 @@ namespace BesiegeVR
             rockMesh = null;
             rockMaterials = null;
             rockLooked = false;
+            swordLooked = false;
+            swordMesh = null;
+            swordBoxPos.Clear();
+            swordBoxRot.Clear();
+            swordBoxScale.Clear();
+            swordBoxCentre.Clear();
+            swordBoxSize.Clear();
             explodeLooked = false;
             explode = null;
             wasFiring = false;

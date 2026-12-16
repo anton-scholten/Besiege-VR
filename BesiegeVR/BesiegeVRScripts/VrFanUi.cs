@@ -218,10 +218,16 @@ namespace BesiegeVR
             KeepDrawnTargets();
             bool onWindow = MouseOnWindow();
             Transform popup = MouseOnPopup();
-            Arcs.Mute(onWindow || popup != null);
             // A popup (a tool's options, symmetry's, the info and toggles panels, the skins) lies over
             // other buttons and the time arc in the game window, and in the headset it is shown
             // larger, in front: with the mouse on it nothing else of the bars takes the click.
+            // The settings fold-out reaches down over the block bar's backing (`BLOCK BUTTONS/MenuBG`,
+            // nearer the camera), which took the clicks of the VR GOD group's lower row: with the
+            // mouse on the fold-out, nothing else of the bars takes the click.
+            if (popup == null && !onWindow && settingsShown != null && Time.frameCount - settingsShownFrame < 30
+                && settingsShownRect.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y)))
+                popup = settingsShown;
+            Arcs.Mute(onWindow || popup != null);
             if (popup != null && !onWindow)
             {
                 GameObject hud = GameObject.Find("HUD");
@@ -1039,6 +1045,10 @@ namespace BesiegeVR
                 }
             }
         }
+
+        Transform settingsShown;
+        Rect settingsShownRect;
+        int settingsShownFrame = -100;
 
         // Every collider under `t` away for this frame but those in `keep`, whatever was noted for
         // them already (parts placed at draw time keep their drawn places first).
@@ -2209,14 +2219,20 @@ namespace BesiegeVR
             {
                 Rect d;
                 if (!rend.enabled || !LocalRect(rend, holder, out d) || d.height <= 0f) continue;
-                if (d.yMin >= sc.yMax - e || rend.transform.IsChildOf(skinOverlay.transform)) continue;   // the tab itself stays clickable
+                // An empty slot's silhouette (`InactiveSkinIcon`, shader `Silhouette`) draws what is
+                // behind it on the screen, and in the picker's own render that was pieces of its header:
+                // on the last page a second "< 3" and arrow ends stood in the empty slots. Hidden for
+                // the draw, as cut parts are.
+                Material sm = rend.sharedMaterial;
+                bool secondPageNum = sm != null && VrName.Of(sm) == "InactiveSkinIcon";
+                if (!secondPageNum && (d.yMin >= sc.yMax - e || rend.transform.IsChildOf(skinOverlay.transform))) continue;   // the tab itself stays clickable
                 Transform t = rend.transform;
                 skinScaled.Add(t);
                 skinScaledPos.Add(t.localPosition);
                 skinScaledScale.Add(t.localScale);
                 // Not switched off: this runs after culling, where switching a renderer off
                 // crashed the player. Shrunk to nothing instead.
-                if (d.yMax <= sc.yMax + e)
+                if (d.yMax <= sc.yMax + e || secondPageNum)
                 {
                     t.localScale = Vector3.one * 1e-5f;
                     skinOff.Add(rend);
@@ -2233,12 +2249,28 @@ namespace BesiegeVR
             // and if that render noted the colliders the open skins were sent away.
             bool open = false, any = false;
             Rect rect = new Rect();
+            // At rest: the skin under the mouse is grown by ScaleOnMouseOver, and with it in the
+            // measure the panel widened on that side (the default skin's, the right-hand column's),
+            // and the plugin, centring it across its block, moved it the other way.
+            VrPanes.GrownUnder(holder, skinGrown, skinGrownBy);
             foreach (Renderer rend in skinParts)
             {
                 Rect d, q;
                 // Not its skins' tips (their names), which rise in front of it on their own:
                 // measured in, the panel grew and moved whenever one showed.
                 if (!rend.enabled || skinOff.Contains(rend) || VrPanes.Transparent(rend) || InTooltip(rend.transform, holder) || !RendRect(rend, out q)) continue;
+                for (int g = 0; g < skinGrown.Count; g++)
+                {
+                    if (rend.transform != skinGrown[g] && !rend.transform.IsChildOf(skinGrown[g])) continue;
+                    Camera gc = VrPanes.CameraFor(rend.gameObject.layer);
+                    if (gc == null) break;
+                    Vector3 pv = gc.WorldToScreenPoint(skinGrown[g].position);
+                    Vector2 pivot = new Vector2(pv.x, Screen.height - pv.y);
+                    float k = skinGrownBy[g];
+                    q = Rect.MinMaxRect(pivot.x + (q.xMin - pivot.x) * k, pivot.y + (q.yMin - pivot.y) * k,
+                                        pivot.x + (q.xMax - pivot.x) * k, pivot.y + (q.yMax - pivot.y) * k);
+                    break;
+                }
                 if (!rend.transform.IsChildOf(skinOverlay.transform) && LocalRect(rend, holder, out d) && d.yMax > sc.yMax + sc.height) open = true;
                 rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, q.xMin), Mathf.Min(rect.yMin, q.yMin), Mathf.Max(rect.xMax, q.xMax), Mathf.Max(rect.yMax, q.yMax)) : q;
                 any = true;
@@ -2250,6 +2282,9 @@ namespace BesiegeVR
             }
             if (skinPicker != null) skinOpen = !skinPicker.collapsed;
             else if (any) skinOpen = open;
+            // Room on every side for a skin grown under the mouse at the panel's edge: its picture
+            // is cut by the panel's tile, and the hovered default skin showed a stray bit of itself.
+            if (any) rect = Rect.MinMaxRect(rect.xMin - SkinHoverRoom, rect.yMin, rect.xMax + SkinHoverRoom, rect.yMax + SkinHoverRoom);
             if (any && open && pickerTrace && skinOpen && (Mathf.Abs(rect.xMin - skinRect.xMin) > 1f || Mathf.Abs(rect.xMax - skinRect.xMax) > 1f
                                                          || Mathf.Abs(rect.yMin - skinRect.yMin) > 1f || Mathf.Abs(rect.yMax - skinRect.yMax) > 1f))
             {
@@ -2272,6 +2307,8 @@ namespace BesiegeVR
                 VrLog.Info("test: block skin picker opened");
             }
         }
+        static readonly float pickerPagesAt = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_PICKER_PAGES") ?? "", 0f);
+        float nextPickerPage;
         float nextSkinTrace, nextPaintRayLog;
         static readonly bool pickerTrace = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_PICKER") != null;
         static readonly float pickerAt = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_PICKER") ?? "", 20f);
@@ -2305,6 +2342,15 @@ namespace BesiegeVR
 
         void TraceSkins()
         {
+            // BESIEGEVR_TEST_PICKER_PAGES=<seconds>: from then on, the open picker turns a page
+            // every 8 s, as its Next button does.
+            if (pickerPagesAt > 0f && skinPicker != null && !skinPicker.collapsed && Time.timeSinceLevelLoad > pickerPagesAt
+                && Time.unscaledTime > nextPickerPage)
+            {
+                nextPickerPage = Time.unscaledTime + 8f;
+                skinPicker.NextPage();
+                VrLog.Info("test: block skin picker next page");
+            }
             Transform holder = skinHolder;
             Moved sel = skinSel;
             if (holder == null || sel == null || sel.T == null) return;
@@ -2341,6 +2387,9 @@ namespace BesiegeVR
 
         bool skinOpen;
         Rect skinRect;
+        readonly List<Transform> skinGrown = new List<Transform>();
+        readonly List<float> skinGrownBy = new List<float>();
+        const float SkinHoverRoom = 24f;   // pixels: the selected skin's 108-pixel backing grown 1.4 times reaches 22 further
         Transform skinPickerOf;
         PrefabVisualUI skinPicker;
         int skinOpenFrame = -1;
@@ -3433,6 +3482,9 @@ namespace BesiegeVR
             {
                 Raised own = AddRaised("", 0, "", settingsT, r);
                 own.Name = "Settings";
+                settingsShown = settingsT;
+                settingsShownRect = r;
+                settingsShownFrame = Time.frameCount;
                 tipList.Clear();
                 Tooltips(settingsT, tipList);
                 foreach (Transform tip in tipList)

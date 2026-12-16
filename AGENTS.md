@@ -674,7 +674,9 @@ second), so the window stands in front of them. Elsewhere they stand straight ah
 empty and measured as hidden.
 The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, the big options
 (title and level), the title's mod list, the level editor's level settings (`LEVEL_SETTINGS`), the destroy question, the level editor's "delete the level?"
-(`CLEAR_LEVEL_WARNING`), loading and saving (`FileBrowserView`), the achievements (`JournalCanvas_`
+(`CLEAR_LEVEL_WARNING`), loading and saving (`FileBrowserView`), a skin pack's settings
+(`SKIN_PACK_WINDOW`, `SetupSkinPackWindow`, opened by "modify pack settings" in the skins' browser:
+while it is open the browser is not reported, or it showed alone, or under it see-through), the achievements (`JournalCanvas_`
 on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
 are shown twice as large (`important`, not saved), but never wider than 1.4 times their distance
 (about 70 degrees): the file browser is the whole screen wide and ran out of the view. The file
@@ -990,14 +992,22 @@ INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the
 `BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
 subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
 radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are the mod's own
-(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.3 times the template icon's size
-to match Besiege's; a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
+(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.95 times the template icon's size
+(1.3 matched Besiege's glyphs; players wanted them half as large again); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
 asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
 name. Made once a scene, destroyed, and the backing put back, when VR stops.
-Bats: each controller holds a rod 1.5 m long along its grip pose (OpenXR's grip -Z runs through the
-fist), a kinematic Rigidbody moved by `MovePosition`, so what it hits takes its speed. Its collider
-is on Ignore Raycast: it lies along the pointing ray, and the picking would stop on it; what is
-drawn is a cylinder without a collider. Wind: while the level simulates and the pointing trigger is
+The fold-out reaches down over the block bar's backing (`BLOCK BUTTONS/MenuBG`, nearer the camera),
+which took the clicks of the group's lower row: with the mouse on the fold-out every other bar
+collider is sent away for the frame, as for a popup (`settingsShown`, `SendAwayBut`).
+Swords (the tool's id stays `bats`): each controller holds a sword along its grip pose (OpenXR's
+grip -Z, Unity's +Z after the handedness flip: out of the top of the fist), a kinematic Rigidbody
+moved by `MovePosition`, so what it hits takes its speed. The sword is a copy of the level object
+`Props/Sword` (Tolbrynd's giant stone sword, in memory in every level): `SWORD/Mesh` and its
+materials, and the prefab's own three box colliders (blade, crossguard, grip; not the fourth, which
+has a renderer), scaled to 1.6 m tip to pommel (`SwordLength`) and held 30 % of the way from the
+crossguard (the widest box) to the pommel, the flat of the blade sideways. Its colliders are on
+Ignore Raycast: it lies along the pointing ray, and the picking would stop on it. Without the prefab
+it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates and the pointing trigger is
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
 acceleration, weaker with distance. Meteor: each pull of that trigger drops a rock from 120 units up
@@ -1291,6 +1301,15 @@ that square (the selected skin, under the tool as in the flat game) is what open
 opened from the headset. The
 block bar's skin picker's tips take the picker's anchor (`AdoptTips`' rule): the plugin shows the
 picker 1.6 times its size, and tips raised by their own place stood off their skin.
+The block bar's picker is measured at rest: its skins grow under the mouse by
+`ScaleOnMouseOverNormalized` (rest `Vector3.one`, 1.4 hovered, 0.85 pressed; not `ScaleOnMouseOver`,
+`VrPanes.GrownUnder` reads both), and measured grown the picker widened on that side (the default
+skin's left, the right-hand column's right) and the plugin, centring it across its block, moved it
+the other way. It keeps `SkinHoverRoom` (24 px) on the sides and below for a grown skin, so the
+selected skin's 108 px backing grown is not cut by the tile. Empty slots' silhouettes
+(`InactiveSkinIcon`, shader `Silhouette`) are shrunk away for the draw: they draw what is behind them
+on the screen, and in the picker's own render that was pieces of its header (a second "< 3" on the
+last page, arrow ends, a stray piece under the default skin).
 The list is measured without its `BLUR` quad (730 px tall where the list ends at 470: half the
 picture was empty; `FitBelowTop` too, which shrank the list to fit that), and is laid out by
 `FitBelowTop` as one piece, moved as one transform for the draw: turned upright about the middle of its

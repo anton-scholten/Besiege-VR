@@ -356,3 +356,14 @@ Rays and menus, traces:
 - `BESIEGEVR_DUMP_TREE=meshes:<text>` lists every loaded mesh and object whose name holds the text,
   with its size: what a model could be copied from (`meshes:sword` finds the level object
   `Props/Sword`).
+- `BESIEGEVR_DUMP_PANES=<text>@<seconds>,...` writes every pane whose name holds the text, as packed
+  into the window, to `pane-<name>-<seconds>.png` in the config folder (seconds since start): the
+  picture the plugin shows, at full resolution, where Monado's window is too small to judge.
+  `BESIEGEVR_TEST_PICKER_PAGES=<seconds>` turns the open block skin picker a page every 8 s from then
+  (`PrefabVisualUI.NextPage`), e.g. with `BESIEGEVR_DUMP_PANES=skins@100,108,116`.
+- `BESIEGEVR_TRACE_GOD=1` logs every 3 s each VR GOD button's click area on the screen and what a ray
+  from its camera there meets first (the block bar's `MenuBG` took the lower row's clicks).
+- `clickseq.sh` clicked the VR GOD buttons, but its moves over the open block skin picker never
+  reached the game (`BESIEGEVR_TRACE_HOVER`'s `mouse` stayed 0,1440): hovering the picker is not
+  tested from outside yet. Open the skins' "modify pack settings" with
+  `BESIEGEVR_CLICK_UI="~SkinUIHolder/SkinSelectorUI;~CustomTop/Options (1);~Modify/ModifyIcon"`.

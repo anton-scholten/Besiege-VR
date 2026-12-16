@@ -89,6 +89,7 @@ inline bool fixedWindow(const std::string& name) {
            name == "Title_RETURN_TO_MENU" || name == "Credits" || name == "DestroyConfirm" || name == "BesiegeVRLink_Notice" ||
            name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS" ||
            name == "Title_TB_Announce_Window" ||   // the title's one-time store announcement
+           name == "SKIN_PACK_WINDOW" ||   // a skin pack's settings, over the skins' file browser
            name == "WinScreen";   // the win screen's panel: appears in front, then stays
 }
 

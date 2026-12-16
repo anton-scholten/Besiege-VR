@@ -940,7 +940,7 @@ struct XrHelper::Impl {
         return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
-               name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window";
+               name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window" || name == "SKIN_PACK_WINDOW";
     }
 
     // A fixed window opening: on the title where the logo is but at head height, in a level

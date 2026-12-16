@@ -155,13 +155,16 @@ namespace BesiegeVR
         public static bool IsModal(string name)
         {
             return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" || name == ClearLevel ||
-                   name == FileBrowser || name == "LEVEL SETTINGS" || IsAchievements(name);
+                   name == FileBrowser || name == "LEVEL SETTINGS" || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" || IsAchievements(name);
         }
 
         /// <summary>The level editor's "delete the level?" question (a HUD child).</summary>
         const string ClearLevel = "CLEAR LEVEL WARNING";
         /// <summary>Load and save, machines and levels: a HUD child made when it opens.</summary>
         const string FileBrowser = "FileBrowserView";
+        /// <summary>A skin pack's settings (SetupSkinPackWindow), opened by "modify pack settings"
+        /// in the skins' file browser, over it: modal too, or only the browser was shown.</summary>
+        const string SkinPackWindow = "SKIN PACK WINDOW";
 
         /// <summary>
         /// Load and save (machines and levels) as tall as two rows of saves, whatever they hold:
@@ -335,10 +338,20 @@ namespace BesiegeVR
             Transform mapperRoot = MapperRoot(hud);
             if (hud != null)
             {
+                // A skin pack's settings open over the skins' file browser: then only they are shown
+                // (the browser cannot be used meanwhile, and drawn see-through over it, the two mixed).
+                bool packSettings = false;
+                for (int ci0 = 0; ci0 < hud.transform.childCount && !packSettings; ci0++)
+                {
+                    Transform c0 = hud.transform.GetChild(ci0);
+                    string n0 = VrName.Of(c0);
+                    packSettings = c0.gameObject.activeInHierarchy && (n0 == SkinPackWindow || n0 == "SKIN_PACK_WINDOW");
+                }
                 for (int ci1 = 0; ci1 < hud.transform.childCount; ci1++)
                 {
                     Transform child = hud.transform.GetChild(ci1);
                     if (!child.gameObject.activeInHierarchy || child == mapperRoot) continue;
+                    if (packSettings && VrName.Of(child) == FileBrowser) continue;
                     if (winRoot != null && (child == winRoot || winRoot.IsChildOf(child))) continue;
                     string name = VrName.Of(child);
                     if (VrSettings.Buttons && !(VrSettings.FanUi && IsFanMenu(name)) && IsButtonMenu(name))
@@ -636,7 +649,7 @@ namespace BesiegeVR
         {
             // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
             return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" ||
-                   name == ClearLevel || name == "CLEAR_LEVEL_WARNING" || name == FileBrowser ||
+                   name == ClearLevel || name == "CLEAR_LEVEL_WARNING" || name == FileBrowser || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" ||
                    name == "LEVEL SETTINGS" || name == "LEVEL_SETTINGS" ||
                    name == VrLinkNotice.Pane ||
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
@@ -1403,6 +1416,39 @@ namespace BesiegeVR
             }
             return grown.Count > 0;
         }
+
+        /// <summary>
+        /// The objects ScaleOnMouseOver has grown under `root` (the mouse on them) and, for each,
+        /// rest / now: for measuring a panel as it is at rest.
+        /// </summary>
+        public static void GrownUnder(Transform root, List<Transform> objs, List<float> factors)
+        {
+            objs.Clear();
+            factors.Clear();
+            if (restScale == null || root == null) return;
+            root.GetComponentsInChildren<ScaleOnMouseOver>(false, scalers);
+            foreach (ScaleOnMouseOver s in scalers)
+            {
+                if (s.objToScale == null) continue;
+                Vector3 rest = (Vector3)restScale.GetValue(s);
+                float now = Mathf.Abs(s.objToScale.localScale.x);
+                if (rest == Vector3.zero || now < 1e-6f || Mathf.Abs(Mathf.Abs(rest.x) - now) < 1e-4f) continue;
+                objs.Add(s.objToScale);
+                factors.Add(Mathf.Abs(rest.x) / now);
+            }
+            // The skin pickers' skins grow by ScaleOnMouseOverNormalized instead, whose rest is
+            // Vector3.one (1.4 hovered, 0.85 pressed).
+            root.GetComponentsInChildren<ScaleOnMouseOverNormalized>(false, normalScalers);
+            foreach (ScaleOnMouseOverNormalized s in normalScalers)
+            {
+                if (s.objToScale == null) continue;
+                float now = Mathf.Abs(s.objToScale.localScale.x);
+                if (now < 1e-6f || Mathf.Abs(now - 1f) < 1e-4f) continue;
+                objs.Add(s.objToScale);
+                factors.Add(1f / now);
+            }
+        }
+        static readonly List<ScaleOnMouseOverNormalized> normalScalers = new List<ScaleOnMouseOverNormalized>();
 
         const float WinButtonGap = 360f;   // pixels between the buttons: closer, they read as one line
         const float WinButtonsBelow = 56f; // pixels between the panel's parts and the buttons

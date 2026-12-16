@@ -15,9 +15,9 @@ namespace BesiegeVR
     public class VrGodButtons
     {
         static readonly string[] Tools = { "bats", "wind", "meteor", "sun" };
-        static readonly string[] Names = { "BATS", "WIND", "METEOR", "SUN RAY" };
+        static readonly string[] Names = { "SWORDS", "WIND", "METEOR", "SUN RAY" };
         static readonly string[] Tips = {
-            "Both controllers are long rods: hit things",
+            "Both controllers hold swords: hit things",
             "Hold the trigger: wind along the ray",
             "Pull the trigger: a meteor where you point",
             "Hold the trigger: sunlight burns where you point",
@@ -42,8 +42,16 @@ namespace BesiegeVR
         readonly List<Made> made = new List<Made>();
         int scene = -1;
 
+        static readonly bool trace = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_GOD") != null;
+        float nextTrace;
+
         public void Update()
         {
+            if (trace && Time.unscaledTime > nextTrace)
+            {
+                nextTrace = Time.unscaledTime + 3f;
+                Trace();
+            }
             if (Application.loadedLevel == scene) return;
             Restore();
             scene = Application.loadedLevel;
@@ -53,6 +61,27 @@ namespace BesiegeVR
             List<Transform> gods = new List<Transform>();
             Find(hud.transform, gods);
             for (int i = 0; i < gods.Count; i++) Make(gods[i]);
+        }
+
+        // BESIEGEVR_TRACE_GOD: each VR GOD button's click area on the screen, and what a ray from
+        // its camera through that point meets first.
+        void Trace()
+        {
+            for (int i = 0; i < made.Count; i++)
+            {
+                if (made[i].Group == null || !made[i].Group.activeInHierarchy) continue;
+                foreach (Collider c in made[i].Group.GetComponentsInChildren<Collider>(false))
+                {
+                    Camera cam = VrPanes.CameraFor(c.gameObject.layer);
+                    if (cam == null) continue;
+                    Vector3 sp = cam.WorldToScreenPoint(c.bounds.center);
+                    RaycastHit hit;
+                    string first = Physics.Raycast(cam.ScreenPointToRay(sp), out hit, 1000f, cam.cullingMask)
+                        ? VrCommands.PathOf(hit.collider.transform) : "nothing";
+                    VrLog.Info("god trace: " + VrCommands.PathOf(c.transform) + " at " + sp.x.ToString("F0") + "," + (Screen.height - sp.y).ToString("F0")
+                        + " (top-left) screen " + Screen.width + "x" + Screen.height + " cam " + cam.name + " hits " + first);
+                }
+            }
         }
 
         static void Find(Transform t, List<Transform> found)
@@ -174,7 +203,7 @@ namespace BesiegeVR
                 Renderer r = icon.GetComponent<Renderer>();
                 if (r != null && r.sharedMaterial != null)
                 {
-                    const float grow = 1.3f;
+                    const float grow = 1.95f;   // 1.5 times the 1.3 first tried
                     icon.localScale = new Vector3(icon.localScale.x * grow, icon.localScale.y * grow, icon.localScale.z);
                     foreach (MonoBehaviour mb in icon.GetComponents<MonoBehaviour>())
                     {
