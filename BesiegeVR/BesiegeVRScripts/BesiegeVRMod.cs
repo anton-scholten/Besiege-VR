@@ -85,14 +85,29 @@ namespace BesiegeVR
 
     public static class VrLog
     {
+        // Seconds since the game started, on every line: Player.log has no times, and test runs
+        // are timed and waited on by them (tools/testgame.sh).
+        static readonly System.DateTime started = StartTime();
+
+        static System.DateTime StartTime()
+        {
+            try { return System.Diagnostics.Process.GetCurrentProcess().StartTime; }
+            catch (System.Exception) { return System.DateTime.Now; }
+        }
+
+        static string Stamp()
+        {
+            return ((System.DateTime.Now - started).TotalSeconds).ToString("F1") + " ";
+        }
+
         public static void Info(string message)
         {
-            Debug.Log("[BesiegeVR] " + message);
+            Debug.Log("[BesiegeVR] " + Stamp() + message);
         }
 
         public static void Warn(string message)
         {
-            Debug.LogWarning("[BesiegeVR] " + message);
+            Debug.LogWarning("[BesiegeVR] " + Stamp() + message);
         }
     }
 }

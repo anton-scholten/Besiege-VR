@@ -2108,6 +2108,7 @@ namespace BesiegeVR
         Transform skinHolder;
         BoxCollider skinOverlay;
         Moved skinSel;
+        const float TabGap = 4f;   // pixels between the selected block's tile and its skins tab
         Vector3 skinHolderPos;
         Quaternion skinHolderRot;
         readonly List<Renderer> skinOff = new List<Renderer>();
@@ -2174,14 +2175,35 @@ namespace BesiegeVR
             Vector3 selCentre = sel.T.TransformPoint(new Vector3(sc.center.x, sc.center.y, 0f));
             // The game's centre: the collider itself may still be where it was drawn last frame.
             Vector3 overlayCentre = skinOverlay.transform.TransformPoint(GameCentre(skinOverlay));
-            // Upright, not turned with its block on the arc: turned, it swung far to the side of
-            // the block (on the bar's left flank, left and down) and read at a slant.
+            // Open, upright, not turned with its block on the arc: turned, it swung far to the side
+            // of the block (on the bar's left flank, left and down) and read at a slant. Closed, it is
+            // only its tab (the dark strip with the skins icon) and is turned with the block, about the
+            // block's middle, so the tab lies along the tile's top edge: upright, it stood askew over
+            // the turned tile.
             Quaternion turn = Quaternion.identity;
+            Vector3 tabLift = Vector3.zero;
+            if (skinPicker != null && skinPicker.collapsed)
+            {
+                Vector3 fwd = camera.transform.forward;
+                Vector3 tileUp = Vector3.ProjectOnPlane(sel.T.up, fwd), holderUp = Vector3.ProjectOnPlane(holder.up, fwd);
+                if (tileUp.sqrMagnitude > 1e-8f && holderUp.sqrMagnitude > 1e-8f)
+                {
+                    turn = Quaternion.AngleAxis(Vector3.Angle(holderUp, tileUp) * Mathf.Sign(Vector3.Dot(Vector3.Cross(holderUp, tileUp), fwd)), fwd);
+                    // The tab stands on the block's click area, and the rounded tile drawn round
+                    // the block is larger: it overlapped the tile's top. Raised to the tile's top
+                    // edge and TabGap beyond.
+                    float perPixel = PerPixel(camera, selCentre);
+                    float blockHalf = 0.5f * sel.T.TransformVector(new Vector3(0f, sc.height, 0f)).magnitude;
+                    float extra = Mathf.Max(0f, 0.5f * sel.TH * perPixel - blockHalf) + TabGap * perPixel;
+                    tabLift = tileUp.normalized * extra;
+                }
+            }
             Vector3 was = holder.position;
             Vector3 offset = was - overlayCentre;
             offset -= Vector3.Project(offset, camera.transform.forward);
             Vector3 at = selCentre + turn * offset;
-            holder.position = at + Vector3.Project(was - at, camera.transform.forward);
+            holder.rotation = turn * holder.rotation;
+            holder.position = at + Vector3.Project(was - at, camera.transform.forward) + tabLift;
             // As near the camera as its parts allow (the blocks' 3D models reach far forward).
             float nearest = float.MaxValue;
             foreach (Renderer r in skinParts)
@@ -2211,7 +2233,7 @@ namespace BesiegeVR
             // The block's top, in the upright holder's frame: what reaches below it is cut there.
             float blockH = sel.T.TransformVector(new Vector3(0f, sc.height, 0f)).magnitude;
             Vector3 frameUp = holder.up;
-            float top = holder.InverseTransformPoint(selCentre + frameUp * blockH * 0.5f).y;
+            float top = holder.InverseTransformPoint(selCentre + frameUp * blockH * 0.5f + tabLift).y;
             float h = holder.InverseTransformVector(frameUp * blockH).magnitude;
             sc = Rect.MinMaxRect(0f, top - h, 1f, top);
             float e = sc.height * 0.02f;

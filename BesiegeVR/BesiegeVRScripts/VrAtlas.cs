@@ -111,7 +111,7 @@ namespace BesiegeVR
             return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                    name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                    name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
-                   name == "LEVEL_SETTINGS" || name == "SKIN_PACK_WINDOW";
+                   name == "LEVEL_SETTINGS" || name == "SKIN_PACK_WINDOW" || name == "Title_TB_Announce_Window";
         }
 
         static int TallerFirst(VrPane a, VrPane b)

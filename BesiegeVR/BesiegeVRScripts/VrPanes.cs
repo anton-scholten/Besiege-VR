@@ -143,9 +143,13 @@ namespace BesiegeVR
             if (name == HomeMenu) return HomeMargin;
             if (name == "OptionsMenu") return 96f;
             if (name == "Mod List") return 40f;
-            if (name == "DestroyConfirm" || name == ClearLevel) return 40f;
+            // The destroy and clear-level questions are measured with their own dark card, which is
+            // their window: with room round it they showed a ring of the translucent floor about the
+            // card, a card in a card, unlike the other important windows.
+            if (name == "DestroyConfirm" || name == ClearLevel) return 0f;
             if (name == "LEVEL SETTINGS") return 48f;
             if (name == FileBrowser) return 40f;
+            if (name == SkinPackWindow || name == "SKIN_PACK_WINDOW") return 48f;
             return 0f;
         }
 
@@ -174,6 +178,10 @@ namespace BesiegeVR
         /// measured 0.87), about its own middle; two rows measured 0.55 of it. The space below
         /// the cards is the translucent floor every menu gets.
         /// </summary>
+        static readonly List<Bounds2> depthMasks = new List<Bounds2>();
+        // BESIEGEVR_TRACE_RECT=<menu>: every renderer counted into that menu's rectangle, every 120 frames.
+        static readonly string traceRect = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_RECT");
+
         static Rect TwoRows(Rect r)
         {
             float w = Mathf.Min(Mathf.Max(r.width, Screen.width * 0.9f), Screen.width);
@@ -591,12 +599,22 @@ namespace BesiegeVR
             root.GetComponentsInChildren<Renderer>(false, measured);
             List<Renderer> all = measured;
             Bounds2 masks = new Bounds2();
+            depthMasks.Clear();
             foreach (Renderer r in all)
                 if (r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil/Mask"))
                 {
                     Bounds2 m = new Bounds2();
                     AddRenderer(r, ref m);
                     masks.Merge(m);
+                }
+                // A skin pack's settings hide their list's rows above and below it with depth masks
+                // (`MaskShaderLate`, quads 874 px high): counted, the window measured the whole screen
+                // high; their rows ran on below the list.
+                else if (r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).StartsWith("MaskShader"))
+                {
+                    Bounds2 m = new Bounds2();
+                    AddRenderer(r, ref m);
+                    depthMasks.Add(m);
                 }
             foreach (Renderer r in all)
             {
@@ -629,10 +647,17 @@ namespace BesiegeVR
                     continue;
                 }
                 if (r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil")) one.Clip(masks);
+                if (depthMasks.Count > 0)
+                {
+                    if (r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).StartsWith("MaskShader")) continue;
+                    for (int dm = 0; dm < depthMasks.Count; dm++) one.Cut(depthMasks[dm]);
+                }
                 // An empty text mesh (LevelTitle's r_title_3 with no text) is a point far off the
                 // screen; clipped, it stretched the title's rectangle to the top of the screen.
                 Rect area;
                 if (!one.ToRect(out area) || area.width < 0.5f || area.height < 0.5f) continue;
+                if (traceRect != null && VrName.Of(root) == traceRect && Time.frameCount % 120 == 0)
+                    VrLog.Info("rect trace " + traceRect + ": " + VrCommands.PathOf(r.transform) + " " + area);
                 box.Merge(one);
             }
             return box.ToRect(out rect);
@@ -1925,6 +1950,25 @@ namespace BesiegeVR
                 xMax = Mathf.Min(xMax, other.xMax);
                 yMax = Mathf.Min(yMax, other.yMax);
                 if (xMin >= xMax || yMin >= yMax) any = false;
+            }
+
+            /// <summary>Cuts off what a depth mask over a list's rows hides, when it spans this
+            /// across: the mask counts as reaching on to the screen's edge on its side (it is shorter
+            /// than the rows scrolled out); nothing is left if this lies wholly beyond its inner edge.</summary>
+            public void Cut(Bounds2 other)
+            {
+                if (!any || !other.any || other.xMin > xMin + 1f || other.xMax < xMax - 1f) return;
+                bool below = (other.yMin + other.yMax) * 0.5f < Screen.height * 0.5f;   // y up
+                if (below)
+                {
+                    if (yMax <= other.yMax) any = false;
+                    else yMin = Mathf.Max(yMin, other.yMax);
+                }
+                else
+                {
+                    if (yMin >= other.yMin) any = false;
+                    else yMax = Mathf.Min(yMax, other.yMin);
+                }
             }
 
             public void Merge(Bounds2 other)

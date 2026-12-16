@@ -203,7 +203,7 @@ namespace BesiegeVR
                 Renderer r = icon.GetComponent<Renderer>();
                 if (r != null && r.sharedMaterial != null)
                 {
-                    const float grow = 1.95f;   // 1.5 times the 1.3 first tried
+                    const float grow = 2.6f;   // twice the 1.3 that matched Besiege's glyphs
                     icon.localScale = new Vector3(icon.localScale.x * grow, icon.localScale.y * grow, icon.localScale.z);
                     foreach (MonoBehaviour mb in icon.GetComponents<MonoBehaviour>())
                     {

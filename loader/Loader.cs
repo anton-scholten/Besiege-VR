@@ -79,6 +79,8 @@ namespace BesiegeVRLoader
                 ue.Write(ms);
                 Assembly.Load(ms.ToArray());
                 Log("UnityEngine patched: Besiege VR starts from Input's static constructor");
+                if (Environment.GetEnvironmentVariable("BESIEGEVR_TEST_NOWORKSHOP") == "1")
+                    SkipWorkshop(managed, rp);
             }
             catch (Exception e)
             {
@@ -134,6 +136,47 @@ namespace BesiegeVRLoader
             catch (Exception e)
             {
                 Log("Application.OpenURL not patched: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// For test runs only (BESIEGEVR_TEST_NOWORKSHOP=1): Besiege always loads every subscribed
+        /// Workshop mod (ModManager.SetUp adds a WorkshopModSource; there is no switch), 9-14 s of
+        /// every start with many subscriptions. WorkshopModSource.GetMods(register, done) is made
+        /// to call done at once, and Assembly-CSharp is loaded patched from memory after the
+        /// patched UnityEngine. Mods in Besiege_Data/Mods still load. Any failure leaves it as it was.
+        /// </summary>
+        static void SkipWorkshop(string managed, ReaderParameters rp)
+        {
+            try
+            {
+                AssemblyDefinition game = AssemblyDefinition.ReadAssembly(Path.Combine(managed, "Assembly-CSharp.dll"), rp);
+                TypeDefinition source = game.MainModule.GetType("InternalModding.Loading.Sources.WorkshopModSource");
+                MethodDefinition getMods = null;
+                if (source != null)
+                    foreach (MethodDefinition m in source.Methods)
+                        if (m.Name == "GetMods" && m.HasBody && m.Parameters.Count == 2) getMods = m;
+                if (getMods == null)
+                {
+                    Log("BESIEGEVR_TEST_NOWORKSHOP: no WorkshopModSource.GetMods, Workshop mods load as usual");
+                    return;
+                }
+                ILProcessor il = getMods.Body.GetILProcessor();
+                Instruction first = getMods.Body.Instructions[0];
+                Instruction ret = il.Create(OpCodes.Ret);
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
+                il.InsertBefore(first, il.Create(OpCodes.Brfalse, ret));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
+                il.InsertBefore(first, il.Create(OpCodes.Callvirt, game.MainModule.Import(typeof(Action).GetMethod("Invoke"))));
+                il.InsertBefore(first, ret);
+                MemoryStream ms = new MemoryStream();
+                game.Write(ms);
+                Assembly.Load(ms.ToArray());
+                Log("BESIEGEVR_TEST_NOWORKSHOP: Workshop mods are not loaded this run");
+            }
+            catch (Exception e)
+            {
+                Log("BESIEGEVR_TEST_NOWORKSHOP failed, Workshop mods load as usual: " + e.Message);
             }
         }
 

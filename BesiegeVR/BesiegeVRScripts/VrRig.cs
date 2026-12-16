@@ -392,6 +392,7 @@ namespace BesiegeVR
                 VrNative.Tick();
                 TimeSceneLoads();
                 TestHooks();
+                VrTestCommands.Poll(this);
                 Frame();
             }
             catch (System.Exception e)
@@ -457,6 +458,8 @@ namespace BesiegeVR
         {
             float now = Time.realtimeSinceStartup;
             string scene = Application.loadedLevelName;
+            if (Application.isLoadingLevel || BesiegeEntryPoint.loadingLevel || StartGameButton.isLoadingLevel || scene != lastScene)
+                settledSince = now;
             if (scene != lastScene)
             {
                 if (lastScene.Length > 0)
@@ -468,13 +471,24 @@ namespace BesiegeVR
 
         string clickLevel;
         float islandsSince;
+        // Since when the scene has been loaded with no loading flag up: test hooks start once a
+        // scene other than INITIALISER has been settled BESIEGEVR_TEST_SETTLE seconds (default 1).
+        float settledSince;
+        float settleFor = -1f;
+
+        bool SceneSettled(float now)
+        {
+            if (settleFor < 0f) settleFor = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SETTLE") ?? "", 1f);
+            return Application.loadedLevelName != "INITIALISER" && lastScene.Length > 0 && now - settledSince >= settleFor;
+        }
 
         void TestHooks()
         {
             float now = Time.realtimeSinceStartup;
-            if (!testStarted && now > 20f && Application.loadedLevelName != "INITIALISER")
+            if (!testStarted && SceneSettled(now))
             {
                 testStarted = true;
+                VrLog.Info("test: started in " + Application.loadedLevelName);
                 string level = System.Environment.GetEnvironmentVariable("BESIEGEVR_LOAD_LEVEL");
                 string island = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_ISLAND");
                 if (!string.IsNullOrEmpty(island))
@@ -520,12 +534,13 @@ namespace BesiegeVR
                 nextStats = now + statsEvery;
             }
             // BESIEGEVR_CLICK_LEVEL: on a world's islands, the level of that name (its object, as
-            // "Cottage"), clicked as the player would, 8 s after the islands load.
+            // "Cottage"), clicked as the player would, BESIEGEVR_CLICK_LEVEL_AFTER seconds (default 3)
+            // after the islands load.
             if (clickLevel == null) clickLevel = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_LEVEL") ?? "";
             if (clickLevel.Length > 0 && Application.loadedLevelName.StartsWith("LevelSelect"))
             {
                 if (islandsSince == 0f) islandsSince = now;
-                if (now > islandsSince + 8f)
+                if (now > islandsSince + VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_LEVEL_AFTER") ?? "", 3f))
                     foreach (LoadALevel l in Object.FindObjectsOfType<LoadALevel>())
                         if (l.name == clickLevel)
                         {
@@ -543,123 +558,49 @@ namespace BesiegeVR
                 if (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_PREFABS") != null) VrCommands.DumpPrefabs();
                 if (System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_FIELDS") != null) VrRulers.Dump();
                 string dump = System.Environment.GetEnvironmentVariable("BESIEGEVR_DUMP_TREE");
-                if (!string.IsNullOrEmpty(dump))
-                    foreach (string root in dump.Split(';'))
-                    {
-                        if (root == "buttons")
-                    {
-                        foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
-                        {
-                            string path = b.name;
-                            for (Transform t = b.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-                            VrLog.Info("button " + path + (b.IsInteractable() ? "" : " (not interactable)"));
-                        }
-                        continue;
-                    }
-                    if (root == "big")
-                    {
-                        // The largest renderers (sea, sky, backdrops), widest first in no order.
-                        foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
-                        {
-                            if (!r.enabled || Mathf.Max(r.bounds.size.x, r.bounds.size.z) < 20f) continue;
-                            string path = r.name;
-                            for (Transform t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-                            Material m = r.sharedMaterial;
-                            VrLog.Info("dump: big " + r.GetType().Name + " L" + r.gameObject.layer + " " + path + " " + r.bounds
-                                       + " mat " + (m != null ? m.name + " / " + (m.shader != null ? m.shader.name : "?") : "none"));
-                        }
-                        continue;
-                    }
-                    if (root == "colliders")
-                    {
-                        // Every enabled collider in the scene: what can stop a pick.
-                        foreach (Collider col in Object.FindObjectsOfType<Collider>())
-                        {
-                            if (!col.enabled) continue;
-                            string path = col.name;
-                            for (Transform t = col.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-                            VrLog.Info("dump: collider " + col.GetType().Name + (col.isTrigger ? " trigger" : "") + " L" +
-                                       col.gameObject.layer + " " + path + " " + col.bounds);
-                        }
-                        continue;
-                    }
-                    if (root.StartsWith("meshes:"))
-                    {
-                        // Loaded meshes whose name holds that text (any case), with their size: what
-                        // a model could be copied from.
-                        string want = root.Substring(7).ToLowerInvariant();
-                        foreach (Mesh mesh in Resources.FindObjectsOfTypeAll<Mesh>())
-                            if (mesh.name.ToLowerInvariant().Contains(want))
-                                VrLog.Info("dump: mesh " + mesh.name + " " + mesh.vertexCount + " vertices, " + mesh.subMeshCount + " parts, bounds " + mesh.bounds.size.ToString("F2"));
-                        foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
-                            if (go.name.ToLowerInvariant().Contains(want))
-                            {
-                                MeshFilter mf = go.GetComponent<MeshFilter>();
-                                VrLog.Info("dump: object " + VrCommands.PathOf(go.transform) + " scene=" + go.scene.IsValid() + (mf != null && mf.sharedMesh != null ? " mesh " + mf.sharedMesh.name : ""));
-                            }
-                        continue;
-                    }
-                    if (root.StartsWith("asset:"))
-                    {
-                        // Loaded objects of that name, scene or not (prefabs in memory).
-                        string want = root.Substring(6);
-                        int n = 0;
-                        foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
-                            if (go.name == want && n++ < 3)
-                            {
-                                VrLog.Info("dump: asset " + want + " scene=" + go.scene.IsValid() + " parent=" + (go.transform.parent != null ? go.transform.parent.name : "-"));
-                                VrCommands.DumpTree(go.transform, "");
-                            }
-                        if (n == 0) VrLog.Info("dump: no asset " + want);
-                        continue;
-                    }
-                    if (root.StartsWith("type:"))
-                    {
-                        // Every object carrying a behaviour of that type (no loader, no blacklist).
-                        string type = root.Substring(5);
-                        foreach (MonoBehaviour mb in Resources.FindObjectsOfTypeAll<MonoBehaviour>())
-                            if (mb != null && mb.GetType().Name == type && mb.gameObject.scene.IsValid())
-                            {
-                                string path = mb.name;
-                                for (Transform t = mb.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-                                VrLog.Info("dump: " + type + " on " + path + (mb.gameObject.activeInHierarchy ? "" : " (inactive)"));
-                                VrCommands.DumpTree(mb.transform, "");
-                            }
-                        continue;
-                    }
-                    if (root == "cameras")
-                        {
-                            VrCommands.Dump();
-                            continue;
-                        }
-                        GameObject g = GameObject.Find(root);
-                        if (g != null) VrCommands.DumpTree(g.transform, "");
-                        else
-                        {
-                            // Inactive, or a path GameObject.Find misses: every transform of that name.
-                            bool found = false;
-                            foreach (Transform t in Resources.FindObjectsOfTypeAll<Transform>())
-                                if (t.name == root && t.gameObject.scene.IsValid())
-                                {
-                                    found = true;
-                                    VrLog.Info("dump: " + root + " under " + (t.parent != null ? t.parent.name : "(root)") + (t.gameObject.activeInHierarchy ? "" : " (inactive)"));
-                                    VrCommands.DumpTree(t, "");
-                                }
-                            if (!found) VrLog.Info("dump: no " + root);
-                        }
-                    }
+                DumpTrees(dump);
             }
             if (now < traceUntil) TraceLoading(now);
+            // "?~path" in BESIEGEVR_CLICK_UI: held hovered from then on (its tip shows), every frame.
+            for (int hv = 0; hv < uiHovered.Count; hv++)
+                if (uiHovered[hv] != null)
+                {
+                    uiHovered[hv].SendMessage("OnMouseOver", SendMessageOptions.DontRequireReceiver);
+                    uiHovered[hv].SendMessage("OnCursorOver", SendMessageOptions.DontRequireReceiver);
+                }
             // BESIEGEVR_CLICK_UI: buttons to press, ';'-separated, in order, each once when it shows: uGUI
             // ones by onClick, Besiege's mesh ones by the mouse messages its ClickBehaviours take.
-            // Not before BESIEGEVR_CLICK_AT seconds (default 20).
-            if (now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_AT") ?? "", 20f) && now >= nextUiClick)
+            // Not before the test hooks start (the scene settled), nor before BESIEGEVR_CLICK_AT seconds
+            // since the game started if that is set; uiClicks also takes `click` commands (VrTestCommands).
+            if (uiClicks == null) uiClicks = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_UI") ?? "";
+            if (testStarted && uiClicks.Length > 0 && now > VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_AT") ?? "", 0f) && now >= nextUiClick)
             {
-                nextUiClick = now + 1f;
-                string clicks = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_UI") ?? "";
+                nextUiClick = now + 0.25f;
+                string clicks = uiClicks;
                 foreach (string name in clicks.Split(';'))
                 {
                     if (name.Length == 0 || uiClicked.Contains(name)) continue;
+                    clickWaiting = name;
+                    bool hover = name[0] == '?';
+                    string look = hover ? name.Substring(1) : name;
+                    if (hover)
+                    {
+                        GameObject hg = null;
+                        string htail = "/" + look.Substring(1);
+                        foreach (Transform t in Object.FindObjectsOfType<Transform>())
+                        {
+                            if (!t.gameObject.activeInHierarchy) continue;
+                            string path = "/" + t.name;
+                            for (Transform u = t.parent; u != null && path.Length <= htail.Length; u = u.parent) path = "/" + u.name + path;
+                            if (path.EndsWith(htail)) { hg = t.gameObject; break; }
+                        }
+                        if (hg == null) break;
+                        VrLog.Info("test: hovering " + look);
+                        uiClicked.Add(name);
+                        uiHovered.Add(hg);
+                        hg.SendMessage("OnMouseEnter", SendMessageOptions.DontRequireReceiver);
+                        continue;
+                    }
                     if (name[0] == '+')
                     {
                         // "+parent/child": switch on an inactive child (GameObject.Find sees only active ones).
@@ -745,6 +686,154 @@ namespace BesiegeVR
                 nextStats = now + statsEvery;
                 LogStats();
             }
+        }
+
+        /// <summary>BESIEGEVR_DUMP_TREE's roots, ';'-separated, logged now (also the `tree` test command).</summary>
+        public void DumpTrees(string dump)
+        {
+            if (string.IsNullOrEmpty(dump)) return;
+            foreach (string root in dump.Split(';'))
+            {
+                if (root == "buttons")
+            {
+                foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
+                {
+                    string path = b.name;
+                    for (Transform t = b.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                    VrLog.Info("button " + path + (b.IsInteractable() ? "" : " (not interactable)"));
+                }
+                continue;
+            }
+            if (root == "big")
+            {
+                // The largest renderers (sea, sky, backdrops), widest first in no order.
+                foreach (Renderer r in Object.FindObjectsOfType<Renderer>())
+                {
+                    if (!r.enabled || Mathf.Max(r.bounds.size.x, r.bounds.size.z) < 20f) continue;
+                    string path = r.name;
+                    for (Transform t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                    Material m = r.sharedMaterial;
+                    VrLog.Info("dump: big " + r.GetType().Name + " L" + r.gameObject.layer + " " + path + " " + r.bounds
+                               + " mat " + (m != null ? m.name + " / " + (m.shader != null ? m.shader.name : "?") : "none"));
+                }
+                continue;
+            }
+            if (root == "colliders")
+            {
+                // Every enabled collider in the scene: what can stop a pick.
+                foreach (Collider col in Object.FindObjectsOfType<Collider>())
+                {
+                    if (!col.enabled) continue;
+                    string path = col.name;
+                    for (Transform t = col.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                    VrLog.Info("dump: collider " + col.GetType().Name + (col.isTrigger ? " trigger" : "") + " L" +
+                               col.gameObject.layer + " " + path + " " + col.bounds);
+                }
+                continue;
+            }
+            if (root.StartsWith("meshes:"))
+            {
+                // Loaded meshes whose name holds that text (any case), with their size: what
+                // a model could be copied from.
+                string want = root.Substring(7).ToLowerInvariant();
+                foreach (Mesh mesh in Resources.FindObjectsOfTypeAll<Mesh>())
+                    if (mesh.name.ToLowerInvariant().Contains(want))
+                        VrLog.Info("dump: mesh " + mesh.name + " " + mesh.vertexCount + " vertices, " + mesh.subMeshCount + " parts, bounds " + mesh.bounds.size.ToString("F2"));
+                foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
+                    if (go.name.ToLowerInvariant().Contains(want))
+                    {
+                        MeshFilter mf = go.GetComponent<MeshFilter>();
+                        VrLog.Info("dump: object " + VrCommands.PathOf(go.transform) + " scene=" + go.scene.IsValid() + (mf != null && mf.sharedMesh != null ? " mesh " + mf.sharedMesh.name : ""));
+                    }
+                continue;
+            }
+            if (root.StartsWith("asset:"))
+            {
+                // Loaded objects of that name, scene or not (prefabs in memory).
+                string want = root.Substring(6);
+                int n = 0;
+                foreach (GameObject go in Resources.FindObjectsOfTypeAll<GameObject>())
+                    if (go.name == want && n++ < 3)
+                    {
+                        VrLog.Info("dump: asset " + want + " scene=" + go.scene.IsValid() + " parent=" + (go.transform.parent != null ? go.transform.parent.name : "-"));
+                        VrCommands.DumpTree(go.transform, "");
+                    }
+                if (n == 0) VrLog.Info("dump: no asset " + want);
+                continue;
+            }
+            if (root.StartsWith("type:"))
+            {
+                // Every object carrying a behaviour of that type (no loader, no blacklist).
+                string type = root.Substring(5);
+                foreach (MonoBehaviour mb in Resources.FindObjectsOfTypeAll<MonoBehaviour>())
+                    if (mb != null && mb.GetType().Name == type && mb.gameObject.scene.IsValid())
+                    {
+                        string path = mb.name;
+                        for (Transform t = mb.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                        VrLog.Info("dump: " + type + " on " + path + (mb.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                        VrCommands.DumpTree(mb.transform, "");
+                    }
+                continue;
+            }
+            if (root == "cameras")
+                {
+                    VrCommands.Dump();
+                    continue;
+                }
+                GameObject g = GameObject.Find(root);
+                if (g != null) VrCommands.DumpTree(g.transform, "");
+                else
+                {
+                    // Inactive, or a path GameObject.Find misses: every transform of that name.
+                    bool found = false;
+                    foreach (Transform t in Resources.FindObjectsOfTypeAll<Transform>())
+                        if (t.name == root && t.gameObject.scene.IsValid())
+                        {
+                            found = true;
+                            VrLog.Info("dump: " + root + " under " + (t.parent != null ? t.parent.name : "(root)") + (t.gameObject.activeInHierarchy ? "" : " (inactive)"));
+                            VrCommands.DumpTree(t, "");
+                        }
+                    if (!found) VrLog.Info("dump: no " + root);
+                }
+            }
+        }
+
+        readonly List<GameObject> uiHovered = new List<GameObject>();
+        string uiClicks;
+        string clickWaiting = "";
+
+        /// <summary>True once every queued click is done; else the path waited for.</summary>
+        public bool ClicksDone(out string waiting)
+        {
+            waiting = clickWaiting;
+            if (string.IsNullOrEmpty(uiClicks)) return true;
+            foreach (string name in uiClicks.Split(';'))
+                if (name.Length > 0 && !uiClicked.Contains(name)) { waiting = name; return false; }
+            return true;
+        }
+
+        /// <summary>Queues buttons to press or hover (BESIEGEVR_CLICK_UI's syntax), from a test command.</summary>
+        public void QueueClicks(string paths)
+        {
+            if (uiClicks == null) uiClicks = System.Environment.GetEnvironmentVariable("BESIEGEVR_CLICK_UI") ?? "";
+            uiClicks = uiClicks.Length > 0 ? uiClicks + ";" + paths : paths;
+            foreach (string p in paths.Split(';')) uiClicked.Remove(p);
+            nextUiClick = 0f;
+        }
+
+        /// <summary>Stops holding every hovered button (`?path` clicks).</summary>
+        public void Unhover()
+        {
+            for (int i = 0; i < uiHovered.Count; i++)
+                if (uiHovered[i] != null) uiHovered[i].SendMessage("OnMouseExit", SendMessageOptions.DontRequireReceiver);
+            uiHovered.Clear();
+        }
+
+        /// <summary>Forgets which queued clicks were done, so the same path can be pressed again.</summary>
+        public void ForgetClicks()
+        {
+            uiClicked.Clear();
+            uiClicks = "";
         }
 
         void Frame()
@@ -2265,8 +2354,25 @@ namespace BesiegeVR
         float[] dumpPanesAt;
         int dumpPanesNext;
 
+        string panesNow, panesNowLabel;
+
+        /// <summary>Writes every pane whose name holds `want` at the next frame, as pane-<name>-<label>.png.</summary>
+        public void DumpPanesNow(string want, string label)
+        {
+            panesNow = want;
+            panesNowLabel = label;
+        }
+
+        public bool PanesDumpPending { get { return panesNow != null; } }
+
         void DumpPanes()
         {
+            if (panesNow != null)
+            {
+                string want = panesNow, label = panesNowLabel;
+                panesNow = null;
+                WritePanes(want, label);
+            }
             if (string.IsNullOrEmpty(dumpPanes)) return;
             int atSign = dumpPanes.IndexOf('@');
             if (atSign < 0) return;
@@ -2278,7 +2384,12 @@ namespace BesiegeVR
             }
             if (dumpPanesNext >= dumpPanesAt.Length || Time.realtimeSinceStartup < dumpPanesAt[dumpPanesNext]) return;
             float when = dumpPanesAt[dumpPanesNext++];
-            string want = dumpPanes.Substring(0, atSign);
+            WritePanes(dumpPanes.Substring(0, atSign), Mathf.RoundToInt(when).ToString());
+        }
+
+        void WritePanes(string want, string label)
+        {
+            int written = 0;
             foreach (VrPane p in panes)
             {
                 if (p.Atlas.width < 1f || p.Atlas.height < 1f || p.Name.IndexOf(want) < 0) continue;
@@ -2289,11 +2400,13 @@ namespace BesiegeVR
                 Texture2D copy = new Texture2D(w, h, TextureFormat.RGB24, false);
                 copy.ReadPixels(new Rect(x, y, w, h), 0, 0);
                 copy.Apply();
-                string file = VrPaths.Config("pane-" + p.Name + "-" + Mathf.RoundToInt(when) + ".png");
+                string file = VrPaths.Config("pane-" + p.Name + "-" + label + ".png");
                 System.IO.File.WriteAllBytes(file, copy.EncodeToPNG());
                 Destroy(copy);
+                written++;
                 VrLog.Info("pane dumped to " + file + " (" + p.Atlas + ")");
             }
+            VrLog.Info("panes dumped: " + written + " matching \"" + want + "\" (" + label + ")");
         }
 
         /// <summary>
@@ -3176,6 +3289,19 @@ namespace BesiegeVR
         // lies under the fullscreen game and cannot be captured from outside).
         float[] dumpEyeAt;
         int dumpEyeNext;
+        string eyeNowLabel;
+
+        /// <summary>Writes the left eye's next render to eye-<label>.png in the config folder.</summary>
+        public void DumpEyeNow(string label)
+        {
+            eyeNowLabel = label;
+        }
+
+        public bool EyeDumpPending { get { return eyeNowLabel != null; } }
+
+        public bool TestStarted { get { return testStarted; } }
+
+        public bool SceneSettledNow() { return SceneSettled(Time.realtimeSinceStartup); }
 
         void DumpEye(int eye, RenderTexture target)
         {
@@ -3187,15 +3313,20 @@ namespace BesiegeVR
                 foreach (string part in parts) if (part.Trim().Length > 0) at.Add(VrSettings.Parse(part, 0f));
                 dumpEyeAt = at.ToArray();
             }
-            if (dumpEyeNext >= dumpEyeAt.Length || Time.realtimeSinceStartup < dumpEyeAt[dumpEyeNext]) return;
-            float when = dumpEyeAt[dumpEyeNext++];
+            string label = eyeNowLabel;
+            eyeNowLabel = null;
+            if (label == null)
+            {
+                if (dumpEyeNext >= dumpEyeAt.Length || Time.realtimeSinceStartup < dumpEyeAt[dumpEyeNext]) return;
+                label = Mathf.RoundToInt(dumpEyeAt[dumpEyeNext++]).ToString();
+            }
             RenderTexture was = RenderTexture.active;
             RenderTexture.active = target;
             Texture2D copy = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
             copy.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
             copy.Apply();
             RenderTexture.active = was;
-            string file = VrPaths.Config("eye-" + Mathf.RoundToInt(when) + ".png");
+            string file = VrPaths.Config("eye-" + label + ".png");
             System.IO.File.WriteAllBytes(file, copy.EncodeToPNG());
             Destroy(copy);
             VrLog.Info("eye dumped to " + file + " (scale " + CurrentScale() + ")" + (Camera.main != null ? hands.Where(Camera.main) : ""));

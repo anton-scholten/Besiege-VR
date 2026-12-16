@@ -16,7 +16,8 @@ namespace BesiegeVR
     /// Wind: while the level simulates and the pointing hand's trigger is held in the world (the
     /// mouse on no menu), every Rigidbody within a sphere swept along the ray is pushed along it,
     /// as an acceleration (mass left out), weaker with distance.
-    /// Meteor: each pull of the pointing trigger in the world drops a burning rock from the sky onto
+    /// Meteor: each pull of the pointing trigger in the world brings a burning rock in from orbit, on a
+    /// parabola from far off to one side of the player, onto
     /// where the ray meets something (VrMeteor). Its look is a level object's mesh, copied: the Space
     /// DLC's Asteroid, or without it the BoulderBall; the prefabs themselves carry level scripts that
     /// expect a level's setup. It lands with Besiege's own god explosion
@@ -98,9 +99,13 @@ namespace BesiegeVR
         // ---- Meteor --------------------------------------------------------------------------
 
         const float MeteorSize = 2.5f;      // world units across
-        const float MeteorHeight = 120f;    // above the target it starts
-        const float MeteorBack = 45f;       // and this far back towards the player, so it is seen coming
-        const float MeteorSpeed = 70f;      // world units a second
+        // It comes in de-orbiting: from far off to one side of the player's line to the target, high,
+        // flying almost level, and falls along a parabola under a gravity of its own that brings it
+        // onto the target in MeteorTime seconds, landing about 35 degrees steep.
+        const float MeteorHeight = 100f;    // above the target it starts
+        const float MeteorReach = 220f;     // and this far off, level
+        const float MeteorTime = 4f;        // seconds in flight
+        const float MeteorClimb = 4f;       // upwards speed at the start, world units a second
 
         void Meteor(Vector3 at, Vector3 from)
         {
@@ -108,7 +113,16 @@ namespace BesiegeVR
             Vector3 back = from - at;
             back.y = 0f;
             back = back.sqrMagnitude > 1e-4f ? back.normalized : Vector3.forward;
-            Vector3 start = at + Vector3.up * MeteorHeight + back * MeteorBack;
+            // From behind the player's shoulder, 45-75 degrees off the line, left or right: it
+            // crosses the view on its way in, rather than coming straight at the head.
+            float side = Random.Range(45f, 75f) * (Random.value < 0.5f ? -1f : 1f);
+            Vector3 dir = Quaternion.AngleAxis(side, Vector3.up) * back;
+            Vector3 start = at + Vector3.up * MeteorHeight + dir * MeteorReach;
+            // at = start + v t + a t^2 / 2, with v's upward part MeteorClimb: a straight down.
+            float t = MeteorTime;
+            float fall = 2f * (MeteorHeight + MeteorClimb * t) / (t * t);
+            Vector3 velocity = (at - start) / t;
+            velocity.y = MeteorClimb;
             GameObject g = new GameObject("BesiegeVR_Meteor");
             g.transform.position = start;
             g.transform.rotation = Random.rotation;
@@ -138,12 +152,13 @@ namespace BesiegeVR
             Rigidbody body = g.AddComponent<Rigidbody>();
             body.mass = 400f;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            body.velocity = (at - start).normalized * MeteorSpeed;
+            body.useGravity = false;
+            body.velocity = velocity;
             body.angularVelocity = Random.insideUnitSphere * 2f;
 
             TrailRenderer trail = g.AddComponent<TrailRenderer>();
             trail.material = Glow();
-            trail.time = 1.2f;
+            trail.time = 2.5f;
             trail.startWidth = MeteorSize * 1.1f;
             trail.endWidth = MeteorSize * 0.2f;
             Light light = g.AddComponent<Light>();
@@ -154,6 +169,7 @@ namespace BesiegeVR
 
             VrMeteor m = g.AddComponent<VrMeteor>();
             m.Tools = this;
+            m.Fall = fall;
             meteors.Add(g);
             VrLog.Info("god tool: meteor at " + at.ToString("F1") + " from " + start.ToString("F1") + (rockMesh != null ? " (" + rockMesh.name + ")" : " (sphere)"));
         }
@@ -555,12 +571,20 @@ namespace BesiegeVR
     public class VrMeteor : MonoBehaviour
     {
         internal VrGodTools Tools;
+        internal float Fall;   // its own gravity, world units a second squared, until it lands
         bool landed;
+        Rigidbody body;
         float born;
 
         void Start()
         {
             born = Time.time;
+            body = GetComponent<Rigidbody>();
+        }
+
+        void FixedUpdate()
+        {
+            if (!landed && body != null) body.AddForce(Vector3.down * Fall, ForceMode.Acceleration);
         }
 
         void Update()
@@ -572,6 +596,7 @@ namespace BesiegeVR
         {
             if (landed || Tools == null) return;
             landed = true;
+            if (body != null) body.useGravity = true;
             Vector3 at = c.contacts.Length > 0 ? c.contacts[0].point : transform.position;
             Tools.Landed(gameObject, at);
         }

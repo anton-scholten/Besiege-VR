@@ -74,10 +74,12 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrPad.cs                  controller inputs as machine keys (Joystick7Button0-19), mapped in Besiege's key mapper
     VrValueDrag.cs            value boxes dragged left and right with the trigger, over a ruler of snap marks
     VrRulers.cs               the rulers' marks and ranges, per field, from Rulers/*.txt
+    VrTestCommands.cs         BESIEGEVR_CMD=1: commands from cmd.txt for a test game kept running (tools/testgame.sh)
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
   Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
-                              and Application.OpenURL, starts BesiegeVR.dll
+                              and Application.OpenURL, starts BesiegeVR.dll; for tests only
+                              (BESIEGEVR_TEST_NOWORKSHOP=1) WorkshopModSource.GetMods in Assembly-CSharp
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
 plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
@@ -99,6 +101,7 @@ tools/build.sh                compiles the mod and the loader with Besiege's own
 tools/verify-build.sh         run after editing any .cs
 tools/install.sh              builds both, links (or --copy) them into the game folder, with doorstop
 tools/package.sh              a release tarball laid out as the game folder
+tools/testgame.sh             a test game on Monado kept running: start (straight into the editor or a scene), cmd, shot, stop
 docs/                         protocol, testing, mod-specific notes; STUTTER.md: the open
                               head-motion stutter, causes and tests
 ```
@@ -676,9 +679,14 @@ The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, 
 (title and level), the title's mod list, the level editor's level settings (`LEVEL_SETTINGS`), the destroy question, the level editor's "delete the level?"
 (`CLEAR_LEVEL_WARNING`), loading and saving (`FileBrowserView`), a skin pack's settings
 (`SKIN_PACK_WINDOW`, `SetupSkinPackWindow`, opened by "modify pack settings" in the skins' browser:
-while it is open the browser is not reported, or it showed alone, or under it see-through), the achievements (`JournalCanvas_`
+while it is open the browser is not reported, or it showed alone, or under it see-through; its block
+list hides the rows scrolled out under two depth masks, `MaskShaderLate` quads 874 px high, which
+`MeshRect` leaves out and counts as reaching on to the screen's edge on their side, cutting what lies
+beyond: counted, the window measured the whole screen high), the achievements (`JournalCanvas_`
 on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
-are shown twice as large (`important`, not saved), but never wider than 1.4 times their distance
+are shown twice as large (`important`, not saved), with room round their content (`VrPanes.Margin`)
+except the destroy and clear-level questions, whose own dark card is their window (with room, a
+ring of the translucent floor stood round the card), but never wider than 1.4 times their distance
 (about 70 degrees): the file browser is the whole screen wide and ran out of the view. The file
 browser (machines and levels, load and save) is measured at least 0.9 of the screen wide and 0.55
 of that high, two rows of saves (`VrPanes.TwoRows`), so all four open the same size with room
@@ -992,8 +1000,8 @@ INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the
 `BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
 subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
 radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are the mod's own
-(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.95 times the template icon's size
-(1.3 matched Besiege's glyphs; players wanted them half as large again); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
+(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 2.6 times the template icon's size
+(1.3 matched Besiege's glyphs; players wanted them twice that); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
 asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
 name. Made once a scene, destroyed, and the backing put back, when VR stops.
 The fold-out reaches down over the block bar's backing (`BLOCK BUTTONS/MenuBG`, nearer the camera),
@@ -1010,8 +1018,10 @@ Ignore Raycast: it lies along the pointing ray, and the picking would stop on it
 it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates and the pointing trigger is
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
-acceleration, weaker with distance. Meteor: each pull of that trigger drops a rock from 120 units up
-and 45 back towards the player onto where the ray meets something. It looks like a level object's mesh,
+acceleration, weaker with distance. Meteor: each pull of that trigger brings a rock in from orbit onto where the ray meets
+something: from 220 units off (45-75° to one side of the line from the target back to the player)
+and 100 up, nearly level at first, falling on a parabola under a gravity of its own (no Unity gravity
+until it lands) that brings it down in 4 s, about 35° steep. It looks like a level object's mesh,
 copied (the Space DLC's `Asteroid`, without the DLC `BoulderBall`; instantiating the prefab brings level
 scripts that expect a level's setup), and lands with Besiege's own god explosion
 (`GodExplodeOnClick.Explodey`: force, effect, multiplayer message; the component sits inactive until
@@ -1183,7 +1193,11 @@ rebinds the actions; the mod's own `keys.txt` is for the keyboard only.
 ## Testing
 
 [docs/TESTING.md](docs/TESTING.md): Monado's simulated headset, started through the launch
-script with `BESIEGEVR_RUNTIME`.
+script with `BESIEGEVR_RUNTIME`. Check things with `tools/testgame.sh` (section 0): one game kept
+running, started straight in the level editor or a level (Besiege's `+dedicated 3 +leveleditor_only`,
+`+load_scene`), Workshop mods skipped (`BESIEGEVR_TEST_NOWORKSHOP`, a loader patch of
+`WorkshopModSource.GetMods`), driven by commands, pictures read as pane dumps or one halved eye. A
+restart for each check cost a minute or more.
 
 **Box selection is a pyramid from the hand** (`VrBoxSelect`). Besiege's box selection
 (`SelectionTool.ProcessDragSelecting`) is a rectangle on the screen that starts once the cursor
@@ -1301,7 +1315,10 @@ that square (the selected skin, under the tool as in the flat game) is what open
 opened from the headset. The
 block bar's skin picker's tips take the picker's anchor (`AdoptTips`' rule): the plugin shows the
 picker 1.6 times its size, and tips raised by their own place stood off their skin.
-The block bar's picker is measured at rest: its skins grow under the mouse by
+Closed, the picker is only its tab (the dark strip with the skins icon over the selected block): it is
+turned with the block's tile on the arc and stands `TabGap` (4 px) above the tile's rounded top edge
+(the tile is drawn larger than the click area the tab stood on); upright it stood askew over the turned
+tile. Open, the list stays upright. The block bar's picker is measured at rest: its skins grow under the mouse by
 `ScaleOnMouseOverNormalized` (rest `Vector3.one`, 1.4 hovered, 0.85 pressed; not `ScaleOnMouseOver`,
 `VrPanes.GrownUnder` reads both), and measured grown the picker widened on that side (the default
 skin's left, the right-hand column's right) and the plugin, centring it across its block, moved it

@@ -142,6 +142,49 @@ pattern the shell's own command line contains (it kills the shell).
 Do not copy a new `libbesiegevr.so` over the installed one while a game runs: the game has it
 mapped, and overwriting it in place crashes it. `install.sh` warns when Besiege is running.
 
+## 0. A test game kept running (the fast way)
+
+`tools/testgame.sh` starts one windowed test game on Monado's simulated headset and drives it with
+commands, so one launch serves many checks instead of a restart (a minute or more) for each:
+
+```sh
+tools/testgame.sh start editor            # or: title, scene <name> (scene 1 is Cottage); env from the caller
+tools/testgame.sh cmd 'click ~Translate Tool'
+tools/testgame.sh cmd 'hover ~Advanced/Erase'
+tools/testgame.sh cmd 'panes TopBar'      # pane-TopBar-c<id>.png in ~/.cache/besiegevr-test/out
+tools/testgame.sh cmd 'eye'               # the left eye's render
+tools/testgame.sh shot symmetry           # the headset's left eye from the Monado window, halved (both, full)
+tools/testgame.sh cmd 'scene LevelSelect'; tools/testgame.sh cmd 'click ~Cottage'; tools/testgame.sh cmd 'settle 1'
+tools/testgame.sh stop                    # quits the game, puts settings.txt, panes.txt and prefs back
+```
+
+Commands (`VrTestCommands`, read from `cmd.txt` in the config folder every quarter second while
+`BESIEGEVR_CMD=1`): `click <paths>` and `hover <path>` (the `BESIEGEVR_CLICK_UI` syntax; `unhover`,
+`forget`), `panes <text>`, `eye`, `tree <roots>` (the `BESIEGEVR_DUMP_TREE` roots), `scene <name or
+index>`, `settle [scene]`, `vr <args>`, `set <NAME> <value>` (for switches read when used), `wait
+<seconds>`, `quit`. Each logs `cmd start <id>`, then `cmd done <id>` or `cmd failed <id>: why`; `cmd`
+waits for that, prints what the command logged and moves the dumps to the out folder. `wait '<regex>'`
+waits for any line of the run's Player.log; `log` shows the mod's last lines; `move` puts the windows
+side by side again (KWin, by fractions of the screen: the desktop is scaled 1.7 on the test machine).
+
+What makes it fast, measured December 2026 (187 Workshop subscriptions):
+- Besiege's own arguments open a scene without the title: `+dedicated 3 +leveleditor_only` (what its
+  level editor button passes) has the level editor ready 22 s after launch, against about 45 s through
+  the title; `+load_scene 1` has Cottage ready in 13 s, against about 75 s through title, islands and
+  level click. `start` passes them.
+- `BESIEGEVR_TEST_NOWORKSHOP=1` (the loader; `start` sets it unless `WORKSHOP=1`) skips the Workshop
+  mods, 5 s of the start here; mods in `Besiege_Data/Mods` still load.
+- The test switches start once the scene has settled (no loading flag for `BESIEGEVR_TEST_SETTLE`
+  seconds, default 1), not at a fixed 20 s; `BESIEGEVR_CLICK_AT` defaults to that moment and
+  `BESIEGEVR_CLICK_LEVEL` clicks `BESIEGEVR_CLICK_LEVEL_AFTER` (default 3) seconds after the islands load.
+- Every mod log line carries seconds since launch (`[BesiegeVR] 22.0 scene loading took 2.20 s`).
+- Read pictures small: a pane dump or the eye is exact and small; `shot` crops to one eye and halves it.
+  A desktop capture takes about a second (`spectacle`; the session is Wayland, `import -window root`
+  fails).
+
+`start` takes `/tmp/besiegevr-game.lock` itself and the game keeps it while it runs; do not wrap it in
+`flock` (the game inherits flock's lock and holds it, and a second `flock` waits for that game).
+
 ## 1. A simulated headset with Monado
 
 Monado ships a simulated HMD and can show its compositor in a desktop window, which is
@@ -367,3 +410,8 @@ Rays and menus, traces:
   reached the game (`BESIEGEVR_TRACE_HOVER`'s `mouse` stayed 0,1440): hovering the picker is not
   tested from outside yet. Open the skins' "modify pack settings" with
   `BESIEGEVR_CLICK_UI="~SkinUIHolder/SkinSelectorUI;~CustomTop/Options (1);~Modify/ModifyIcon"`.
+- `BESIEGEVR_CLICK_UI` takes `?~<path>` too: that object is held hovered from then on (`OnMouseOver`
+  and `OnCursorOver` every frame), so Besiege's `Tooltip` on it shows its tip: a raised tip can be
+  dumped with `BESIEGEVR_DUMP_PANES` (e.g. `?~Bar/PaintIcon` in a skin pack's settings).
+- `BESIEGEVR_TRACE_RECT=<menu object name>` logs every renderer counted into that menu's rectangle
+  (`VrPanes.MeshRect`) every 120 frames, with its rectangle: which part makes a window too large.
