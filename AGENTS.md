@@ -61,7 +61,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrOptionsTab.cs           the "VR MOD" tab in Besiege's options window
     VrUpdate.cs               updates from GitHub releases (VrVersion is the mod's version)
     VrLinkNotice.cs           "Link opened in your browser" window, from the loader's OpenURL count
-    VrCloseButtons.cs         the mod list's, options' and achievements' close buttons twice as large
+    VrCloseButtons.cs         the mod list's, options' and achievements' close buttons, each the achievements' size
     VrTimeArcs.cs             time scale and progress arcs under the tools, the time knob's dial
     VrConfetti.cs             confetti round the player when the win screen comes up
     VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time by section (=alloc: and garbage), spike frames
@@ -682,7 +682,9 @@ The important ones are modal (`modalWindow`, `VrPanes.IsModal`): the Home menu, 
 while it is open the browser is not reported, or it showed alone, or under it see-through; its block
 list hides the rows scrolled out under two depth masks, `MaskShaderLate` quads 874 px high, which
 `MeshRect` leaves out and counts as reaching on to the screen's edge on their side, cutting what lies
-beyond: counted, the window measured the whole screen high), the achievements (`JournalCanvas_`
+beyond: counted, the window measured the whole screen high; that cut is made in this window only:
+made for every menu, it took the level editor window's header off and left a dark band under the
+block bar), the achievements (`JournalCanvas_`
 on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
 are shown twice as large (`important`, not saved), with room round their content (`VrPanes.Margin`)
 except the destroy and clear-level questions, whose own dark card is their window (with room, a
@@ -801,9 +803,31 @@ crashed the player in Unity's transform code during the level editor's load.
 **Masked lists are clipped to their mask.** The mod list's rows draw with `Custom/Stencil/*`
 shaders under a `Custom/Stencil/Mask` renderer; their bounds run far below the window. Renderers
 with a stencil shader count only inside the union of the mask renderers, so the window keeps its
-size as the list scrolls. `VrDragScroll` scrolls any `UIScrollbar` list by pressing and dragging in
-it (12 px before it counts as a drag, the rows' colliders muted until two frames after release so
-nothing in them toggles).
+size as the list scrolls. `VrDragScroll` scrolls any `UIScrollbar` list, and any of Besiege's
+`Scrollbar` lists (the skin pack window's blocks), by pressing and dragging in it (12 px before it
+counts as a drag, the rows' colliders muted until two frames after release so nothing in them
+toggles). A `Scrollbar` moves its list only for the mouse wheel and drags its handle through its
+`camUsed`, Main Camera, which the world pointer holds down the controller ray: the handle went to an
+end and the list could not be dragged. The mod maps the mouse through the camera that draws the
+list (`VrPanes.CameraFor`), and a press on the bar itself drags the handle, its place set again in
+`Camera.onPreCull` over Besiege's own drag (switched off instead, the `Scrollbar` sent the list back
+to its top when switched on again).
+
+**Each tip of a holder of tips rises alone, on a card of its own background's size.** The skin pack
+window's tips (apply, set active, delete) are children of one `Tooltips`; raised as one tip, a new
+tip and the one fading out came up in one picture, and the dark card padded round it showed in two
+shades. `VrFanUi.Tooltips` goes into an object whose children are tips (`HoldsTips`), and the card
+behind a tip with a background of its own is that background (`Raised.TipBg`, `VrRig.DrawBacking`).
+
+**A click off the block bar's open skin list closes it.** In the game window the list lies over the
+tools (the default skin over the info button), so a click the ray put on a tool pressed a skin; and
+with the mouse inside the list's rectangle the mod took the list for the popup under the mouse and
+sent every other bar collider away. The plugin sets bit 19 (`kFlagOnSkins`) while the pointing ray
+is on `UpBottomBar_skins` or a part raised with it (`PaneTarget.popup`); with bit 18 and not 19
+(`VrFanUi.RayOffSkins`) the list is no popup under the mouse, its colliders but the tab are sent
+away, and a click closes it (`PrefabVisualUI.Close`). Besiege itself closes it only on a click that
+no HUD part takes (`LateUpdate`: `!hudOccluding && !MouseOver()`). `BESIEGEVR_TEST_OFFSKINS` sets
+`RayOffSkins` for a test that clicks a tool with XTest.
 
 **The credits keep their speed.** `CreditsNewController` scrolls with `Translate` in `Space.Self`,
 world units: on the overlay canvas one a pixel, on the camera canvas the mod makes of it about a
@@ -1000,8 +1024,8 @@ INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the
 `BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
 subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
 radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are the mod's own
-(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 2.6 times the template icon's size
-(1.3 matched Besiege's glyphs; players wanted them twice that); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
+(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.95 times the template icon's size
+(1.3 matched Besiege's glyphs; twice that was too large, players settled on 1.5 times); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
 asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
 name. Made once a scene, destroyed, and the backing put back, when VR stops.
 The fold-out reaches down over the block bar's backing (`BLOCK BUTTONS/MenuBG`, nearer the camera),
@@ -1032,6 +1056,12 @@ is held, a beam (two see-through cylinders, `Sprites/Default`, and a light) come
 falls on (`FireTag.Ignite(1f)` on the hit body, as Krolmar's desert mirror beam does, `DesertMirror1`)
 and sends `LaserHit` up the hit objects (the laser orb levels' melting enemies, `LaserHitAI`). That
 mirror and the laser orbs are scene objects of their own levels, not usable elsewhere.
+While the level simulates and the pointing ray is in the world, the meteor's and the sun's target is
+marked (`Mark`): a ring with a cross in it, the size of what the tool sets on fire, orange or yellow,
+pulsing, each of its vertices dropped onto the first surface straight below (a ray from above), so
+it lies on hills, blocks and buildings; a piece whose ends differ much in height is left out, or it
+stood up as a wall from the ground to a block. The meteors are on Ignore Raycast, or the marker's
+rays and the next meteor's aim stopped on a rock still falling.
 `BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s).
 
 **The fanned toolbars' arc radius is a setting** (`fanRadius`, "Toolbar arc radius %", 50-300 %). It
@@ -1277,7 +1307,9 @@ Clear quads at its four corners keep its rectangle the same at every value: the 
 its height, and the plugin, which places a tip by its rectangle, moved the ruler as it was dragged. It
 is placed once a drag and kept in its box's frame (Besiege sizes the box's backing to its text: centred
 on that every frame, it slid along the tool), and mirrored above a tool with the box's backing, not the
-whole box (`MirrorUp`'s tip move; the box's text changed it).
+whole box (`MirrorUp`'s tip move; the box's text changed it), by a move kept from the drag's first
+frame until it is let go (`rulerMove`): the backing's height too changes a little with the digits, and
+the ruler, moved by twice that, jumped up and down a few pixels from mark to mark.
 The tools' steps and the level editor's snap fields (`Snap left/.../DivisionFields`) match the same
 lines of fields.txt, without 0 (the level editor turns a step at or under
 `OptionsMaster.minComponentUnit`, 0.001, into that). Every number box rises

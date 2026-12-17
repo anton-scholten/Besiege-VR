@@ -52,7 +52,7 @@ Answer `200`, 288 bytes, little-endian:
 | --- | --- | --- |
 | 0 | u32 | magic `0x31525642` ("BVR1") |
 | 4 | u32 | pose id, increments every headset frame |
-| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15); bit 18 = a ray is on a fanned bar (`TopBar`, `BottomBar`) or a part raised from one: the bars keep their clicks though the mouse's pixel lies in a window's rectangle too |
+| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15); bit 18 = a ray is on a fanned bar (`TopBar`, `BottomBar`) or a part raised from one: the bars keep their clicks though the mouse's pixel lies in a window's rectangle too; bit 19 = the pointing ray is on the block bar's open skin list (`UpBottomBar_skins`) or a part raised with it: with bit 18 and not 19 the mod sends the list's colliders away (it lies over the tools in the game window) and closes it on a click |
 | 12 | u32 | runtime's recommended eye width |
 | 16 | u32 | recommended eye height |
 | 20 | f32 | display refresh, Hz |

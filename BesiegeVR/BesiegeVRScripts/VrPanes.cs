@@ -158,7 +158,10 @@ namespace BesiegeVR
         /// darkened behind them; the plugin's modalWindow() names the same.</summary>
         public static bool IsModal(string name)
         {
-            return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" || name == ClearLevel ||
+            // Pane names have underscores and the title's a "Title_" prefix: without them the title's
+            // mod list and options were no windows, and their close crosses were never found.
+            return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "Mod_List" || name == "Title_OptionsMenu" ||
+                   name == "DestroyConfirm" || name == ClearLevel ||
                    name == FileBrowser || name == "LEVEL SETTINGS" || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" || IsAchievements(name);
         }
 
@@ -600,6 +603,7 @@ namespace BesiegeVR
             List<Renderer> all = measured;
             Bounds2 masks = new Bounds2();
             depthMasks.Clear();
+            bool packWindow = VrName.Of(root) == SkinPackWindow;
             foreach (Renderer r in all)
                 if (r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).Contains("Stencil/Mask"))
                 {
@@ -610,7 +614,9 @@ namespace BesiegeVR
                 // A skin pack's settings hide their list's rows above and below it with depth masks
                 // (`MaskShaderLate`, quads 874 px high): counted, the window measured the whole screen
                 // high; their rows ran on below the list.
-                else if (r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).StartsWith("MaskShader"))
+                // Only there: the level editor's object list has such masks too, and cut by them its
+                // window lost its header and snap fields.
+                else if (packWindow && r.enabled && r.sharedMaterial != null && VrName.Of(r.sharedMaterial.shader).StartsWith("MaskShader"))
                 {
                     Bounds2 m = new Bounds2();
                     AddRenderer(r, ref m);
@@ -673,7 +679,8 @@ namespace BesiegeVR
         public static bool IsWindow(string name)
         {
             // Snap_left: the level editor's window; Settings: the settings fold-out, a window in VR.
-            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" || name == "DestroyConfirm" ||
+            return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Mod List" || name == "Mod_List" || name == "Title_OptionsMenu" ||
+                   name == "DestroyConfirm" ||
                    name == ClearLevel || name == "CLEAR_LEVEL_WARNING" || name == FileBrowser || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" ||
                    name == "LEVEL SETTINGS" || name == "LEVEL_SETTINGS" ||
                    name == VrLinkNotice.Pane ||

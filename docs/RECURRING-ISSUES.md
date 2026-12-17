@@ -39,3 +39,41 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   move.
 - [ ] **SteamVR crash** (raised 2 times, in a row). SteamVR crashed again; the user suspects camera
   passthrough. Not investigated in the mod. G2 findings belong in `HP-Reverb-G2-V2-on-Linux`.
+
+## Recheck on Monado (2026-12-16)
+
+- Paint list: opens whole, pages turn by a real mouse click on Next. The Next arrow, while hovered,
+  is drawn cut to a corner fragment (fine unhovered).
+- Skin picker: Log pages 1-2 and Ballast page 1 clean, Ballast's black skin solid; hovering the
+  default and right columns leaves the picker's rectangle unchanged; closed tab sits on its tile.
+- Symmetry: the popup's picture is 448 px tall with the panel only in its top ~260 px, so grown from
+  its bottom edge the panel stands well above its button and over the block bar, not flush. Same in
+  `cb9c69d`; the translate popup is flush.
+- Ruler: ends at its end ticks, corners closed, same look on rotation and translate fields; the
+  popup holds its rectangle through press and drag; the level editor's position snap goes to 0.01.
+- God icons were drawn at the template's size, not 2x: the button's ScaleOnMouseOver (objToScale is
+  the icon) eased them back every frame. Fixed in VrGodButtons (all four rest sizes grown); lower
+  row takes real clicks.
+- Swords show in both hands. Pack settings window opens alone, modal; a newly hovered icon's tip
+  shares its picture with the previous one for the second or so that one fades.
+- Title controllers dark grey, visible on black. Y + stick: WORLD SIZE and ZOOM dials both show.
+- Fixed after the recheck: symmetry's options were measured with their `BLUR` quad (397 px round a
+  260 px panel); every measure now leaves blur quads out and the panel stands flush on its button.
+  The "cut" Next arrow was the plugin's cursor, a filled 12 mm square, over the thin arrow; the
+  cursor is now two thin rings round a clear middle about 9 mm across.
+
+## Fixes after the 2026-12-17 report
+
+- Tools bar band and the level editor window's missing header: the skin pack window's depth-mask
+  cut (fda89e8) was applied to every menu; it is that window's only now.
+- Close crosses on the title: options 2x, mod list 1.3x, the achievements' as it was; all four rest
+  sizes of their ScaleOnMouseOver grown. The mod list and title options are now counted as windows
+  (their pane names, `Mod_List` and `Title_OptionsMenu`, were never matched).
+- Pack window list: drags (list and handle); its tips rise one at a time, each on a card the size
+  of its own background.
+- Block bar skin list: a click on a tool under it (info) presses the tool and closes the list
+  (plugin bit 19). Needs the new plugin; checked with `BESIEGEVR_TEST_OFFSKINS`, not with real rays.
+- God icons 1.95 (1.5 times the 1.3 that matched Besiege's glyphs).
+- Meteor and sun: a ring and cross on the ground where they will land, while simulating.
+- Ruler: the mirror move is held for the drag; its rectangle is the same on every frame of a drag
+  (translate, rotate, block mapper).

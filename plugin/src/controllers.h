@@ -40,6 +40,7 @@ struct PaneTarget {
     int eyeOnly = 0;              // 1 left, 2 right: one eye's half of a stereo pair (a model preview)
     bool modal = false;           // a window that takes all input while open (the Home menu), or part of one
     bool back = false;            // seen from behind: turned round to face the head (see xr_core, seenFromBehind)
+    std::string popup;            // a popup, or a part raised with one (its hovered toggle): that popup's name
 };
 
 // A point on a target's surface for texture-local metres (lx right, ly up), lifted `lift`
@@ -80,6 +81,7 @@ struct ControllerResult {
     std::vector<std::string> resizeEnds;
     // The menu each ray is on (a handle counts as its menu): its handles show while pointed at.
     std::string hovered[2];
+    int pointHand = 1;            // the hand that drives the mouse: 1 right, 0 when left-handed
     // The handle ("@move:Name", "@size:Name") each hand points at or holds: drawn lighter.
     std::string litHandle[2];
     // Each hand's ray, to draw: located, where it starts and points, how far it reaches

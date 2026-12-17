@@ -20,6 +20,7 @@ inline constexpr uint32_t kFlagKnob = 64;      // the left grip holds the time k
 inline constexpr uint32_t kFlagLeftAim = 65536; // left controller's aim pose at offset 216: its ray is on no menu
 inline constexpr uint32_t kFlagRightAim = 131072; // right controller's aim pose at offset 244: its ray is on no menu
 inline constexpr uint32_t kFlagOnBar = 262144;  // a ray is on a fanned bar (TopBar, BottomBar) or a part raised from one
+inline constexpr uint32_t kFlagOnSkins = 524288; // the pointing ray is on the block bar's open skin list (or a part raised with it)
 // Besiege's keys the controllers hold down, at offset 272. The mod presses them inside the game
 // (the loader's patched Input.GetKey): keys sent through the X server went to whichever window had
 // the keyboard focus.

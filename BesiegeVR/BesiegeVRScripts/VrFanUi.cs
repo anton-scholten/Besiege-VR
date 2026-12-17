@@ -216,6 +216,15 @@ namespace BesiegeVR
             // without a render, and a click on a skin hit nothing. Then the bars under a window
             // the mouse is on, hidden, then set outright, then as drawn.
             KeepDrawnTargets();
+            // The block bar's open skin list lies over the tools in the game window (the info
+            // button under its default skin): a click the ray put on a tool pressed a skin. With the
+            // pointing ray on a bar but not on the list, the list takes no clicks, and a click closes
+            // it, as a click anywhere else does in Besiege.
+            if (skinHolder != null && skinOpen && RayOffSkins)
+            {
+                if (skinOverlay != null) SendAwayBut(skinHolder, skinOverlay.transform);
+                if (Input.GetMouseButtonDown(0) && skinPicker != null && !skinPicker.collapsed) skinPicker.Close();
+            }
             bool onWindow = MouseOnWindow();
             Transform popup = MouseOnPopup();
             // A popup (a tool's options, symmetry's, the info and toggles panels, the skins) lies over
@@ -381,9 +390,19 @@ namespace BesiegeVR
                 if (!child.gameObject.activeInHierarchy) continue;
                 // A tip is drawn only. Settings' tooltip switch ("TooltipButton", with a collider)
                 // is a button: raised as a tip it stood out as a bare red square, its icon left behind.
-                if (VrName.Of(child).Contains("Tooltip") && child.GetComponent<Collider>() == null) into.Add(child);
+                if (VrName.Of(child).Contains("Tooltip") && child.GetComponent<Collider>() == null && !HoldsTips(child)) into.Add(child);
                 else Tooltips(child, into);
             }
+        }
+
+        /// <summary>A holder of tips, not a tip: the skin pack window's "Tooltips" holds PaintTooltip,
+        /// SelectTooltip and DeleteTooltip. Raised whole, a new tip and the one fading out came up in one
+        /// picture, two cards side by side. A tip's own parts (TooltipText, TooltipBG) do not end so.</summary>
+        static bool HoldsTips(Transform t)
+        {
+            for (int i = 0; i < t.childCount; i++)
+                if (VrName.Of(t.GetChild(i)).EndsWith("Tooltip")) return true;
+            return false;
         }
         readonly List<Transform> tipList = new List<Transform>();
         readonly HashSet<Transform> tipSeen = new HashSet<Transform>();
@@ -1074,7 +1093,13 @@ namespace BesiegeVR
         {
             Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
             foreach (Raised up in RaisedParts)
-                if (up.Lift == 2 && up.Keep.Count > 0 && up.Keep[0] != null && up.Content.Contains(mouse)) return up.Keep[0];
+            {
+                if (up.Lift != 2 || up.Keep.Count == 0 || up.Keep[0] == null || !up.Content.Contains(mouse)) continue;
+                // The skin list over a tool the ray is on: the tool's, not the list's (it sent the
+                // info button's collider away, and the click went to a skin).
+                if (RayOffSkins && up.Keep[0] == skinHolder) continue;
+                return up.Keep[0];
+            }
             return null;
         }
 
@@ -1179,6 +1204,9 @@ namespace BesiegeVR
         readonly List<bool> mirrorFlip = new List<bool>();
         readonly List<float> mirrorCentres = new List<float>();
         readonly List<Transform> mirrorMovedTiles = new List<Transform>();
+
+        Transform rulerMoveOf;
+        float rulerMove;
 
         void MirrorUp(Moved m)
         {
@@ -1312,8 +1340,22 @@ namespace BesiegeVR
                 Selectors.ValueHolder vh = VrValueDrag.IsRuler(t) ? t.parent.GetComponent<Selectors.ValueHolder>() : null;
                 Renderer vhBg = vh != null && vh.BG != null ? vh.BG.GetComponent<Renderer>() : null;
                 if (vhBg != null) LocalRect(vhBg, button, out o);
+                float move = 2f * (c.center.y - o.center.y);
+                // Even the backing changes height a little with the digits ("0.25" against "1"), and
+                // the ruler, moved by twice that, jumped up and down a few pixels as it snapped from
+                // mark to mark: the move is kept from the first frame of the drag until let go.
+                if (vh != null)
+                {
+                    if (VrValueDrag.Pressed == null) rulerMoveOf = null;
+                    else if (rulerMoveOf == t) move = rulerMove;
+                    else
+                    {
+                        rulerMoveOf = t;
+                        rulerMove = move;
+                    }
+                }
                 tipParts.Add(t);
-                tipMoves.Add(2f * (c.center.y - o.center.y));
+                tipMoves.Add(move);
             }
             // Parents come first in the list; a child is measured after its parent has moved.
             for (int i = 0; i < count; i++)
@@ -2351,7 +2393,7 @@ namespace BesiegeVR
                     {
                         string comps = "";
                         foreach (Component cp in h.collider.GetComponents<Component>()) comps += cp.GetType().Name + " ";
-                        along += " " + VrCommands.PathOf(h.collider.transform) + " [" + comps + "] size " + ((BoxCollider)h.collider).size + "@" + h.distance.ToString("F2");
+                        along += " " + VrCommands.PathOf(h.collider.transform) + " [" + comps + "] size " + (h.collider is BoxCollider ? ((BoxCollider)h.collider).size.ToString() : h.collider.GetType().Name) + "@" + h.distance.ToString("F2");
                     }
                 BoxCollider colBox = null;
                 foreach (UIHoverArea a in paintList.GetComponentsInChildren<UIHoverArea>(false)) if (colBox == null) colBox = a.GetComponent<BoxCollider>();
@@ -2408,6 +2450,8 @@ namespace BesiegeVR
 
 
         bool skinOpen;
+        // Set by VrRig every frame: the pointing ray is on a fanned bar but not on the open skin list.
+        public static bool RayOffSkins;
         Rect skinRect;
         readonly List<Transform> skinGrown = new List<Transform>();
         readonly List<float> skinGrownBy = new List<float>();
@@ -3061,6 +3105,7 @@ namespace BesiegeVR
             public Vector2 Anchor = new Vector2(-1f, -1f);   // a popup: its tool's edge facing it, window pixels (y down); the plugin grows it from there
             public bool Backing;     // a tip whose text runs out of its own bubble: drawn on the mod's dark card (VrRig.Backed)
             public bool Linear;      // the value ruler (VrValueDrag): drawn over black, its brightness is its opacity
+            public Rect TipBg;       // a tip's own background, where it is drawn: the card is fitted to it (VrRig.DrawBacking)
             // A panel of block skins: opaque all over but at its corners. Keyed black see-through as
             // popups are, a black skin (bottom left of Ballast's twelve) showed the world through it.
             public bool Solid;
@@ -3142,12 +3187,13 @@ namespace BesiegeVR
 
         static bool ShownRect(Transform t, out Rect rect, bool noTips)
         {
-            return ShownRect(t, out rect, noTips, false);
+            return ShownRect(t, out rect, noTips, true);
         }
 
-        // noBlur: without the list's blur quad (the Paint tool's skin list has one 730 px tall
-        // where the list ends at 470; it draws nothing in the picture, and measured in, the list's
-        // picture was half empty and the list stood off its tool).
+        // noBlur: without blur quads ("BLUR"), which draw nothing in the picture. The Paint tool's
+        // skin list has one 730 px tall where the list ends at 470, symmetry's options one 397 px
+        // tall round a 260 px panel: measured in, the picture was half empty and the popup, grown
+        // from its bottom edge, stood far above its tool.
         static bool ShownRect(Transform t, out Rect rect, bool noTips, bool noBlur)
         {
             rect = new Rect();
@@ -3226,7 +3272,19 @@ namespace BesiegeVR
                                      Mathf.Min(Screen.width, rect.xMax), Mathf.Min(Screen.height, rect.yMax));
             r.Keep.Add(keep);
             r.Linear = keep != null && VrValueDrag.IsRuler(keep);
-            if (kind == "tip" && !r.Linear) r.Backing = Overflows(keep);
+            if (kind == "tip" && !r.Linear)
+            {
+                r.Backing = Overflows(keep);
+                // The card behind a tip that has a background of its own is that background's size:
+                // padded round the whole tip, it showed in two shades beside the tip's arrow (the
+                // skin pack window's "apply pack to machine").
+                Rect bg;
+                if (!r.Backing && TipBackground(keep, out bg))
+                {
+                    bg.position += r.Shift;
+                    r.TipBg = bg;
+                }
+            }
             RaisedParts.Add(r);
             return r;
         }
@@ -3256,6 +3314,21 @@ namespace BesiegeVR
         /// Whether a tip's text runs out of its bubble (its renderers named ...BG): symmetry's
         /// pivot's two lines hang below its card, and raised over the sky they were hard to read.
         /// </summary>
+        static bool TipBackground(Transform tip, out Rect bg)
+        {
+            bg = new Rect();
+            bool any = false;
+            Rect d;
+            tip.GetComponentsInChildren<Renderer>(false, scratchRenderers);
+            foreach (Renderer r in scratchRenderers)
+            {
+                if (!r.enabled || r.GetComponent<TextMesh>() != null || !VrName.Of(r).Contains("BG") || !RendRect(r, out d)) continue;
+                bg = any ? Rect.MinMaxRect(Mathf.Min(bg.xMin, d.xMin), Mathf.Min(bg.yMin, d.yMin), Mathf.Max(bg.xMax, d.xMax), Mathf.Max(bg.yMax, d.yMax)) : d;
+                any = true;
+            }
+            return any;
+        }
+
         static bool Overflows(Transform tip)
         {
             Rect bg = new Rect(), text = new Rect(), d;

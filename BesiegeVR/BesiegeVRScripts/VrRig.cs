@@ -800,6 +800,9 @@ namespace BesiegeVR
 
         readonly List<GameObject> uiHovered = new List<GameObject>();
         string uiClicks;
+        // BESIEGEVR_TEST_OFFSKINS: as if the pointing ray were on a bar off the skin list, for a
+        // test that clicks a tool under the open list with the real mouse (testgame.sh xclick).
+        static readonly bool testOffSkins = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_OFFSKINS") != null;
         string clickWaiting = "";
 
         /// <summary>True once every queued click is done; else the path waited for.</summary>
@@ -827,6 +830,16 @@ namespace BesiegeVR
             for (int i = 0; i < uiHovered.Count; i++)
                 if (uiHovered[i] != null) uiHovered[i].SendMessage("OnMouseExit", SendMessageOptions.DontRequireReceiver);
             uiHovered.Clear();
+        }
+
+        /// <summary>Takes queued paths out again (a test command that failed): clicks are pressed in
+        /// order, and one that never matches would hold back every later one.</summary>
+        public void DropClicks(string paths)
+        {
+            if (string.IsNullOrEmpty(uiClicks)) return;
+            List<string> keep = new List<string>(uiClicks.Split(';'));
+            foreach (string p in paths.Split(';')) keep.Remove(p);
+            uiClicks = string.Join(";", keep.ToArray());
         }
 
         /// <summary>Forgets which queued clicks were done, so the same path can be pressed again.</summary>
@@ -874,6 +887,7 @@ namespace BesiegeVR
                 HoldZoom(!screenMode && MouseOnMenu());
                 VrProf.Mark("detect");
                 fanUi.ClearHoverMenus();
+                VrFanUi.RayOffSkins = (Link.Flags & VrLink.FlagOnBar) != 0 && (Link.Flags & VrLink.FlagOnSkins) == 0 || testOffSkins;
                 foreach (VrPane p in panes)
                 {
                     // Not while a ray is on a bar (flag from the plugin): the win screen covers the tools
@@ -2011,7 +2025,11 @@ namespace BesiegeVR
             // drawing); measuring the renderers here instead found them where the game keeps them.
             Rect box = r.Content;
             if (box.width < 1f || box.height < 1f) return;
-            box = Rect.MinMaxRect(Mathf.Max(box.xMin - BackingPad, r.Rect.xMin + 1f), Mathf.Max(box.yMin - BackingPad, r.Rect.yMin + 1f),
+            // A tip with a background of its own: the card is that background, no larger.
+            if (r.TipBg.width >= 2f * BackingCorner && r.TipBg.height >= 2f * BackingCorner)
+                box = Rect.MinMaxRect(Mathf.Max(r.TipBg.xMin, r.Rect.xMin + 1f), Mathf.Max(r.TipBg.yMin, r.Rect.yMin + 1f),
+                                      Mathf.Min(r.TipBg.xMax, r.Rect.xMax - 1f), Mathf.Min(r.TipBg.yMax, r.Rect.yMax - 1f));
+            else box = Rect.MinMaxRect(Mathf.Max(box.xMin - BackingPad, r.Rect.xMin + 1f), Mathf.Max(box.yMin - BackingPad, r.Rect.yMin + 1f),
                                   Mathf.Min(box.xMax + BackingPad, r.Rect.xMax - 1f), Mathf.Min(box.yMax + BackingPad, r.Rect.yMax - 1f));
             if (box.width < 2f * BackingCorner || box.height < 2f * BackingCorner) return;
             if (backing == null) backing = MakeBacking();
@@ -3086,7 +3104,7 @@ namespace BesiegeVR
                 }
             }
             bool firing = test ? (testGod != "meteor" || Time.time % 3f < 0.2f) : aim && Input.GetMouseButton(0) && !MouseOnMenu();
-            godTools.Update(level, godHandPos, godHandRot, godHandOk, scale, origin, dir, firing);
+            godTools.Update(level, godHandPos, godHandRot, godHandOk, scale, origin, dir, firing, test || aim && !MouseOnMenu());
             // BESIEGEVR_TEST_BOX=<seconds>: from then, a box swept from the head, 25 degrees across in a
             // second, at the machine, as if the trigger were held, from 30 cm right of and below the
             // head (from the eye its edges were seen end-on); again every 6 s.

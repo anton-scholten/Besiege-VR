@@ -56,8 +56,10 @@ namespace BesiegeVR
         /// <param name="level">A level with a world (not the title or its islands).</param>
         /// <param name="handPos">Each grip in the world, `handOk` whether it is tracked.</param>
         /// <param name="firing">The pointing trigger held in the world.</param>
+        /// <param name="aiming">The pointing ray is in the world (on no menu): the meteor's and the
+        /// sun's target is marked on the ground.</param>
         public void Update(bool level, Vector3[] handPos, Quaternion[] handRot, bool[] handOk, float scale,
-                           Vector3 aimOrigin, Vector3 aimDir, bool firing)
+                           Vector3 aimOrigin, Vector3 aimDir, bool firing, bool aiming)
         {
             if (Application.loadedLevel != scene)
             {
@@ -80,6 +82,128 @@ namespace BesiegeVR
             bool shining = sim && tool == "sun" && firing && Aim(aimOrigin, aimDir, out sunAt) && Sun(sunAt);
             if (!shining && beam != null && beam.activeSelf) beam.SetActive(false);
             if (!sim) DestroyMeteors();
+            // Where the meteor or the sun would come down, before the trigger is pulled.
+            Vector3 target;
+            bool marked = sim && aiming && (tool == "meteor" || tool == "sun") && Aim(aimOrigin, aimDir, out target)
+                          && Mark(tool == "sun" ? SunGround(target) : target, tool == "sun" ? SunRadius * 1.5f : MeteorSize * 1.5f,
+                                  tool == "sun" ? new Color(1f, 0.88f, 0.35f, 0.9f) : new Color(1f, 0.4f, 0.15f, 0.9f));
+            if (!marked && marker != null && marker.activeSelf) marker.SetActive(false);
+        }
+
+        // ---- Target marker -----------------------------------------------------------------------
+        // A ring with a cross in it, laid on whatever is under it: each vertex is put on the first
+        // surface straight below it (a ray from above), so it follows hills, blocks and buildings.
+
+        const int MarkSegments = 48;        // round the ring
+        const int MarkArmSamples = 6;       // along each arm of the cross
+        const float MarkLift = 0.08f;       // off the surface, world units, against z-fighting
+        GameObject marker;
+        Mesh markerMesh;
+        Material markerMaterial;
+        Vector3[] markVerts;
+        Color[] markColours;
+        int[] markTris;
+
+        bool Mark(Vector3 at, float radius, Color colour)
+        {
+            if (marker == null) MakeMarker();
+            if (!marker.activeSelf) marker.SetActive(true);
+            marker.transform.position = Vector3.zero;
+            marker.transform.rotation = Quaternion.identity;
+            marker.transform.localScale = Vector3.one;
+            float probe = Mathf.Max(5f, radius * 3f);
+            float band = radius * 0.12f;
+            int v = 0;
+            for (int i = 0; i < MarkSegments; i++)
+            {
+                float a = i * (Mathf.PI * 2f / MarkSegments);
+                Vector3 d = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                markVerts[v++] = OnGround(at + d * (radius - band), at.y, probe);
+                markVerts[v++] = OnGround(at + d * radius, at.y, probe);
+            }
+            float half = radius * 0.05f;
+            for (int arm = 0; arm < 4; arm++)
+            {
+                Vector3 d = arm == 0 ? Vector3.right : arm == 1 ? Vector3.forward : arm == 2 ? Vector3.left : Vector3.back;
+                Vector3 side = new Vector3(-d.z, 0f, d.x) * half;
+                for (int s = 0; s < MarkArmSamples; s++)
+                {
+                    Vector3 c = at + d * Mathf.Lerp(radius * 0.18f, radius * 0.62f, s / (float)(MarkArmSamples - 1));
+                    markVerts[v++] = OnGround(c - side, at.y, probe);
+                    markVerts[v++] = OnGround(c + side, at.y, probe);
+                }
+            }
+            // A slow pulse, so it reads as a sight rather than a decal.
+            colour.a *= 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 5f);
+            for (int i = 0; i < markColours.Length; i++) markColours[i] = colour;
+            // A piece whose ends lie on very different heights (one on a block, one on the ground)
+            // would stand up as a wall: left out.
+            float step = radius * 0.25f;
+            int t = 0;
+            for (int i = 0; i < MarkSegments; i++)
+                t = Quad(t, i * 2, ((i + 1) % MarkSegments) * 2, step);
+            for (int arm = 0; arm < 4; arm++)
+                for (int s = 0; s < MarkArmSamples - 1; s++)
+                {
+                    int a = MarkSegments * 2 + (arm * MarkArmSamples + s) * 2;
+                    t = Quad(t, a, a + 2, step);
+                }
+            markerMesh.vertices = markVerts;
+            markerMesh.colors = markColours;
+            markerMesh.triangles = markTris;
+            markerMesh.RecalculateBounds();
+            return true;
+        }
+
+        int Quad(int t, int a, int b, float step)
+        {
+            float lo = Mathf.Min(Mathf.Min(markVerts[a].y, markVerts[a + 1].y), Mathf.Min(markVerts[b].y, markVerts[b + 1].y));
+            float hi = Mathf.Max(Mathf.Max(markVerts[a].y, markVerts[a + 1].y), Mathf.Max(markVerts[b].y, markVerts[b + 1].y));
+            bool keep = hi - lo <= step;
+            markTris[t++] = a; markTris[t++] = keep ? b : a; markTris[t++] = keep ? a + 1 : a;
+            markTris[t++] = keep ? a + 1 : a; markTris[t++] = keep ? b : a; markTris[t++] = keep ? b + 1 : a;
+            return t;
+        }
+
+        Vector3 OnGround(Vector3 p, float y, float probe)
+        {
+            RaycastHit hit;
+            Vector3 top = new Vector3(p.x, y + probe, p.z);
+            if (Physics.Raycast(top, Vector3.down, out hit, probe * 2f, AimMask, QueryTriggerInteraction.Ignore))
+                return hit.point + hit.normal * MarkLift;
+            return new Vector3(p.x, y + MarkLift, p.z);
+        }
+
+        // Where the sun's beam lands: the first thing straight under the point, as Sun() finds it.
+        static Vector3 SunGround(Vector3 at)
+        {
+            RaycastHit hit;
+            if (Physics.Raycast(at + Vector3.up * SunHeight, Vector3.down, out hit, SunHeight * 1.5f, AimMask, QueryTriggerInteraction.Ignore))
+                return hit.point;
+            return at;
+        }
+
+        void MakeMarker()
+        {
+            marker = new GameObject("BesiegeVR_GodTarget");
+            int count = MarkSegments * 2 + 4 * MarkArmSamples * 2;
+            markVerts = new Vector3[count];
+            markColours = new Color[count];
+            markTris = new int[(MarkSegments + 4 * (MarkArmSamples - 1)) * 6];
+            markerMesh = new Mesh();
+            markerMesh.name = "BesiegeVR_GodTarget";
+            markerMesh.MarkDynamic();
+            markerMesh.vertices = markVerts;
+            markerMesh.colors = markColours;
+            markerMesh.triangles = markTris;
+            marker.AddComponent<MeshFilter>().sharedMesh = markerMesh;
+            MeshRenderer r = marker.AddComponent<MeshRenderer>();
+            Shader sh = Shader.Find("Sprites/Default");
+            markerMaterial = new Material(sh != null ? sh : Shader.Find("Unlit/Color"));
+            markerMaterial.renderQueue = 3100;
+            r.sharedMaterial = markerMaterial;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
         }
 
         const int AimMask = ~(1 << 2);   // Ignore Raycast left out: the bats lie along the ray
@@ -147,6 +271,9 @@ namespace BesiegeVR
                 Renderer lr = look.GetComponent<Renderer>();
                 if (lr != null) lr.material.color = new Color(0.35f, 0.3f, 0.28f);
             }
+            // Ignore Raycast, as the swords: the target marker's rays from above, and the next
+            // meteor's aim, stopped on a rock still falling.
+            g.layer = 2;
             SphereCollider col = g.AddComponent<SphereCollider>();
             col.radius = MeteorSize * 0.45f;
             Rigidbody body = g.AddComponent<Rigidbody>();
@@ -550,6 +677,12 @@ namespace BesiegeVR
             pushed.Clear();
             if (beam != null) Object.Destroy(beam);
             beam = null;
+            if (marker != null) Object.Destroy(marker);
+            if (markerMesh != null) Object.Destroy(markerMesh);
+            if (markerMaterial != null) Object.Destroy(markerMaterial);
+            marker = null;
+            markerMesh = null;
+            markerMaterial = null;
             beamLight = null;
             rockMesh = null;
             rockMaterials = null;

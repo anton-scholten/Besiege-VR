@@ -17,6 +17,7 @@ namespace BesiegeVR
     ///   scene <name>      load a scene (name or build index); done once it has settled
     ///   settle [scene]    done once the scene (that one, if named) has settled: no loading flag for a second
     ///   vr <args>         the `vr` console command
+    ///   call T.M [path]   a method with no arguments on the first active behaviour of type T
     ///   console <line>    one of Besiege's own console commands (help, reload, timescale, ...)
     ///   srdebug [open|close|find]  SRDebugger's settings logged; its panel opened or closed
     ///   set <NAME> <val>  set an environment variable (for switches read when used)
@@ -31,7 +32,8 @@ namespace BesiegeVR
         static string current, currentId;
         static float currentSince, waitUntil;
         static int currentFrame;
-        const float Timeout = 60f;
+        // A command gives up after BESIEGEVR_CMD_TIMEOUT seconds (default 15); a scene load gets 120.
+        static float timeout = 15f;
 
         public static void Poll(VrRig rig)
         {
@@ -58,13 +60,23 @@ namespace BesiegeVR
                 current = sp > 0 ? line.Substring(sp + 1).Trim() : "";
                 currentSince = now;
                 currentFrame = Time.frameCount;
+                timeout = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_CMD_TIMEOUT") ?? "", 15f);
+                if (current.StartsWith("scene") || current.StartsWith("settle")) timeout = Mathf.Max(timeout, 120f);
+                if (current.StartsWith("wait")) timeout = Mathf.Max(timeout, VrSettings.Parse(current.Substring(4).Trim(), 1f) + 5f);
                 VrLog.Info("cmd start " + currentId + ": " + current);
                 Start(rig, now);
             }
             if (current == null) return;
             string why;
             if (Finished(rig, now, out why)) Done();
-            else if (now - currentSince > Timeout) Fail("timed out" + (why.Length > 0 ? ", waiting for " + why : ""));
+            else if (now - currentSince > timeout)
+            {
+                string arg;
+                string verb = Verb(out arg);
+                if (verb == "click") rig.DropClicks(arg);
+                else if (verb == "hover") rig.DropClicks("?" + arg);
+                Fail("timed out after " + timeout + " s" + (why.Length > 0 ? ", waiting for " + why : ""));
+            }
         }
 
         static string Verb(out string arg)
@@ -102,6 +114,8 @@ namespace BesiegeVR
                         break;
                     case "wait": waitUntil = now + VrSettings.Parse(arg, 1f); break;
                     case "srdebug": SrDebug(arg); break;
+                    case "call": Call(arg); break;
+                    case "where": Where(arg); break;
                     case "console": Console(arg); break;
                     case "quit": Done(); Application.Quit(); break;
                     default: Fail("unknown command " + verb); break;
@@ -116,6 +130,51 @@ namespace BesiegeVR
         // SRDebugger 1.6 ships in the game (StompyRobot's debug panel: console, options, profiler,
         // bug reporter). `srdebug` logs its settings, `srdebug open` starts it (SRDebug.Init) and
         // shows the panel, `srdebug close` hides it.
+        // "Type.Method [path part]": a method without arguments (public or not) on the first active
+        // behaviour of that type name (whose place in the scene holds the path part, if given).
+        // `where ~Parent/child`: each active match's collider in game pixels (top-left origin), for
+        // `testgame.sh xclick`: a real click goes through Unity's mouse events and the mod's
+        // collider placing, which `click` (a direct OnClick) skips.
+        static void Where(string arg)
+        {
+            string tail = "/" + arg.TrimStart('~');
+            int n = 0;
+            foreach (Transform t in Object.FindObjectsOfType<Transform>())
+            {
+                if (!t.gameObject.activeInHierarchy) continue;
+                string path = "/" + t.name;
+                for (Transform u = t.parent; u != null && path.Length <= tail.Length; u = u.parent) path = "/" + u.name + path;
+                if (!path.EndsWith(tail)) continue;
+                Rect r;
+                VrLog.Info("where " + path + ": " + (VrPanes.ColliderRect(t, out r) ? "centre " + (int)r.center.x + "," + (int)r.center.y + " rect " + r : "no collider"));
+                if (++n >= 8) break;
+            }
+            if (n == 0) VrLog.Info("where " + arg + ": none");
+        }
+
+        static void Call(string arg)
+        {
+            int sp = arg.IndexOf(' ');
+            string what = sp > 0 ? arg.Substring(0, sp) : arg, where = sp > 0 ? arg.Substring(sp + 1) : "";
+            int dot = what.LastIndexOf('.');
+            if (dot < 1) { Fail("call Type.Method"); return; }
+            string type = what.Substring(0, dot), method = what.Substring(dot + 1);
+            foreach (MonoBehaviour mb in Object.FindObjectsOfType<MonoBehaviour>())
+            {
+                if (mb == null || mb.GetType().Name != type) continue;
+                string path = mb.name;
+                for (Transform t = mb.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                if (where.Length > 0 && path.IndexOf(where) < 0) continue;
+                System.Reflection.MethodInfo m = mb.GetType().GetMethod(method, System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, System.Type.EmptyTypes, null);
+                if (m == null) { Fail(type + " has no " + method + "()"); return; }
+                object r = m.Invoke(mb, null);
+                VrLog.Info("call: " + type + "." + method + " on " + path + (r != null ? " -> " + r : ""));
+                return;
+            }
+            Fail("no active " + type + (where.Length > 0 ? " under " + where : ""));
+        }
+
         static bool srStarted;
 
         static void SrDebug(string arg)

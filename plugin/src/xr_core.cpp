@@ -608,7 +608,7 @@ struct XrHelper::Impl {
     }
 
     void makeCursor() {
-        // Left to right: the cursor (a dark ring with a bright centre reads on both light and
+        // Left to right: the cursor (a dark ring round a bright one reads on both light and
         // dark UI), the left hand's ray (blue), the right's (orange), handles drawn as quads.
         // The same colours as the mod's stand-in controllers, so which hand points is plain.
         const int W = kCursorSize * 4, H = kCursorSize;
@@ -619,8 +619,15 @@ struct XrHelper::Impl {
                 int slot = x / kCursorSize, sx = x % kCursorSize;
                 uint8_t* p = &px[(size_t(y) * W + x) * 4];
                 if (slot == kSolidCursor) {
-                    bool centre = sx >= 4 && sx < kCursorSize - 4 && y >= 4 && y < H - 4;
-                    p[0] = p[1] = p[2] = centre ? 255 : 13;
+                    // A ring, clear inside (premultiplied: clear is all zero). Filled, the cursor
+                    // hid what it was on: the Paint list's thin page arrows showed as a white square. Thin rings
+                    // round a clear middle 9 mm across, so a small icon fits inside it.
+                    float dx = sx + 0.5f - kCursorSize * 0.5f, dy = y + 0.5f - H * 0.5f;
+                    float r = std::sqrt(dx * dx + dy * dy);
+                    uint8_t v = r < 5.4f ? 0 : r < 6.2f ? 255 : r < 7.0f ? 13 : 0;
+                    uint8_t a = (r < 5.4f || r >= 7.0f) ? 0 : 255;
+                    p[0] = p[1] = p[2] = v;
+                    p[3] = a;
                 } else {
                     for (int c = 0; c < 3; c++) p[c] = colors[slot][c];
                 }
@@ -1905,6 +1912,7 @@ struct XrHelper::Impl {
                 // smaller (its hovered toggle, its tips) go with it; nothing else does (hovered tools
                 // whose middle fell in a popup's rectangle moved and grew).
                 const float pmx = parent->rect.x + parent->rect.w * 0.5f, pmy = parent->rect.y + parent->rect.h * 0.5f;
+                std::string withPopup;
                 for (const Pane& q : shownPanes) {
                     if (q.lift != 2 || q.parent != p.parent) continue;
                     auto ql = live.find(q.name);
@@ -1931,6 +1939,7 @@ struct XrHelper::Impl {
                     // off to one side of the tool, and grown they stood further off.
                     const float qcx = qr.x + qr.w * 0.5f;
                     if (anchored && ax > qr.x + 2 && ax < qr.x + qr.w - 2) cx += ax - (ax + (qcx - ax) * S);
+                    withPopup = q.name;
                     break;
                 }
                 float lx = (cx - pmx) * k;
@@ -1960,6 +1969,7 @@ struct XrHelper::Impl {
                 PaneTarget t;
                 t.name = p.name;
                 t.raised = true;
+                t.popup = withPopup;
                 // 1: the button under the mouse, its click area reaching up to it; 3: a tip, drawn
                 // only (over other buttons, it would move the mouse onto them); 2: a popup; 4: the
                 // hovered item's 3D model, one eye's half each, drawn only, 3 cm out.
@@ -2353,6 +2363,7 @@ struct XrHelper::Impl {
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                 q.subImage.swapchain = solids.handle;
+                q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 q.subImage.imageRect = solidRect(kSolidCursor);
                 q.pose = cursorPose;
                 q.size = {0.012f, 0.012f};
@@ -2520,14 +2531,22 @@ struct XrHelper::Impl {
         const float walk[2] = {result.walkX, result.walkY};
         // A ray on a fanned bar: the bars lie under windows in the game window (the win screen over
         // the tools while simulating), and the mouse's pixel alone does not say which the ray is on.
-        bool onBar = false;
+        uint32_t barFlags = 0;
         for (int h = 0; h < 2; h++) {
             const std::string& n = result.hovered[h];
-            if (n == "TopBar" || n == "BottomBar" || n.rfind("UpTopBar", 0) == 0 || n.rfind("UpBottomBar", 0) == 0) onBar = true;
+            if (n == "TopBar" || n == "BottomBar" || n.rfind("UpTopBar", 0) == 0 || n.rfind("UpBottomBar", 0) == 0) barFlags |= kFlagOnBar;
+        }
+        // The block bar's open skin list lies over the tools (the info button) in the game window,
+        // and its skins took a click the ray put on a tool: the mod sends them away, and closes the
+        // list on a click, unless the pointing ray is on the list itself.
+        {
+            const std::string& n = result.hovered[result.pointHand];
+            for (const PaneTarget& t : panes)
+                if (!n.empty() && t.name == n && (t.name == "UpBottomBar_skins" || t.popup == "UpBottomBar_skins")) barFlags |= kFlagOnSkins;
         }
         const float orbit[2] = {result.orbitX, result.orbitY};
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, onBar, result.keys, result.recenterSeconds, result.pad, result.dragX);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, barFlags, result.keys, result.recenterSeconds, result.pad, result.dragX);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

@@ -245,16 +245,27 @@ namespace BesiegeVR
     public class VrDragScroll : MonoBehaviour
     {
         const float DragPixels = 12f;
+        const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
-        static readonly System.Reflection.FieldInfo sizeField = typeof(UIScrollbar).GetField("contentSize",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        static readonly System.Reflection.FieldInfo pctField = typeof(UIScrollbar).GetField("relativeScrollerPosPct",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        static readonly System.Reflection.FieldInfo sizeField = typeof(UIScrollbar).GetField("contentSize", Private);
+        static readonly System.Reflection.FieldInfo pctField = typeof(UIScrollbar).GetField("relativeScrollerPosPct", Private);
+        // Besiege's other list scroller (Scrollbar: the skin pack window's block list, among others)
+        // has the same parts but no SetPct, and moves its list only on a frame with wheel input:
+        // set here as its Update would, from its private bounds.
+        static readonly System.Reflection.FieldInfo sbSize = typeof(Scrollbar).GetField("contentSize", Private);
+        static readonly System.Reflection.FieldInfo sbPct = typeof(Scrollbar).GetField("relativeScrollerPosPct", Private);
+        static readonly System.Reflection.FieldInfo sbYMax = typeof(Scrollbar).GetField("yMax", Private);
+        static readonly System.Reflection.FieldInfo sbSpectrum = typeof(Scrollbar).GetField("spectrumSize", Private);
+        static readonly System.Reflection.FieldInfo sbMaskMin = typeof(Scrollbar).GetField("maskMin", Private);
 
-        UIScrollbar[] bars = new UIScrollbar[0];
+        Behaviour[] bars = new Behaviour[0];
+        readonly List<Behaviour> found = new List<Behaviour>();
         float nextScan;
         int scanScene = -1, scanWindows = -1;
-        UIScrollbar held;
+        Behaviour held;
+        Camera heldCam;
+        float pct;    // where the drag has the list, 0 top to 1 bottom
+        bool onBar;   // pressed on a Scrollbar's own bar: the handle is dragged, not the rows
         Vector2 pressedAt;
         float lastY;
         bool dragging;
@@ -262,11 +273,14 @@ namespace BesiegeVR
         int unmuteFrame = -1;
         // Let go while moving, a list glides on and slows, as uGUI's ScrollRect does (the
         // achievements list): `velocity` in list fractions a second, decaying by `Decel`.
-        UIScrollbar gliding;
+        Behaviour gliding;
         float velocity;
         const float Decel = 0.135f;   // ScrollRect's default decelerationRate: speed kept after a second
 
-        void Update()
+        // LateUpdate: after Besiege's own handle drag (Scrollbar.OnClickHeld, through Main Camera,
+        // which the world pointer holds), which threw the handle to an end every frame: the drag's
+        // place is kept here (`pct`) and set last.
+        void LateUpdate()
         {
             if (unmuteFrame >= 0 && Time.frameCount >= unmuteFrame) Unmute();
             Glide();
@@ -277,7 +291,10 @@ namespace BesiegeVR
                 nextScan = Time.unscaledTime + 4f;
                 scanScene = Application.loadedLevel;
                 scanWindows = VrRig.WindowsSerial;
-                bars = Object.FindObjectsOfType<UIScrollbar>();
+                found.Clear();
+                found.AddRange(Object.FindObjectsOfType<UIScrollbar>());
+                found.AddRange(Object.FindObjectsOfType<Scrollbar>());
+                bars = found.ToArray();
             }
             Vector2 mouse = Input.mousePosition;
             if (Input.GetMouseButtonDown(0))
@@ -286,35 +303,62 @@ namespace BesiegeVR
                 if (held != null) gliding = null;   // a press stops a glide
                 pressedAt = mouse;
                 dragging = false;
-                if (held != null) lastY = World(held, mouse).y;
+                if (held != null)
+                {
+                    lastY = World(heldCam, mouse).y;
+                    pct = Pct(held);
+                    // Besiege's own handle drag (OnClickHeld, through Main Camera) runs after this
+                    // and put the list back: the drag's place is set again before each camera
+                    // culls (PreCull). Switched off instead, the Scrollbar's OnEnable sent the
+                    // list back to its top at the release.
+                    if (onBar) barHeld = held;
+                }
             }
             if (held == null) return;
             if (!Input.GetMouseButton(0) || !held.isActiveAndEnabled)
             {
-                if (dragging && Mathf.Abs(velocity) > 0.05f) gliding = held;
+                barHeld = null;
+                if (dragging && !onBar && Mathf.Abs(velocity) > 0.05f) gliding = held;   // a handle stops where let go
                 held = null;
                 if (dragging) unmuteFrame = Time.frameCount + 2;   // after the release has gone nowhere
                 return;
             }
-            if (!dragging && Mathf.Abs(mouse.y - pressedAt.y) < DragPixels) return;
+            if (!dragging && Mathf.Abs(mouse.y - pressedAt.y) < DragPixels)
+            {
+                if (onBar) SetPct(held, pct);   // Besiege's own handle drag runs from the press
+                return;
+            }
             if (!dragging)
             {
                 dragging = true;
                 velocity = 0f;
                 Mute(held);
             }
-            float y = World(held, mouse).y;
-            float range = (float)sizeField.GetValue(held) - held.contentMask.lossyScale.y;
-            if (range > 0f)
+            float y = World(heldCam, mouse).y;
+            // On the bar the handle follows the pointer (down is further on); in the list the rows do.
+            float range = onBar ? -Spectrum(held) : Range(held);
+            if (Mathf.Abs(range) > 1e-5f)
             {
                 float step = (y - lastY) / range;
-                float pct = Mathf.Clamp01((float)pctField.GetValue(held) + step);
-                held.SetPct(pct);
+                pct = Mathf.Clamp01(pct + step);
                 // Smoothed, as ScrollRect does, so the last jittery frame does not decide the glide.
                 float dt = Mathf.Max(0.001f, Time.unscaledDeltaTime);
                 velocity = Mathf.Lerp(velocity, step / dt, Mathf.Clamp01(dt * 10f));
             }
+            SetPct(held, pct);
             lastY = y;
+        }
+
+        Behaviour barHeld;   // a Scrollbar whose handle is being dragged: set again before culling
+
+        void OnEnable()
+        {
+            Camera.onPreCull += PreCull;
+        }
+
+        void PreCull(Camera c)
+        {
+            if (barHeld != null && barHeld.isActiveAndEnabled) SetPct(barHeld, pct);
         }
 
         void Glide()
@@ -327,34 +371,119 @@ namespace BesiegeVR
             }
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             velocity *= Mathf.Pow(Decel, dt);
-            float pct = (float)pctField.GetValue(gliding) + velocity * dt;
+            float pct = Pct(gliding) + velocity * dt;
             if (pct <= 0f || pct >= 1f) velocity = 0f;   // stops at the ends
-            gliding.SetPct(Mathf.Clamp01(pct));
+            SetPct(gliding, Mathf.Clamp01(pct));
         }
 
-        static Vector3 World(UIScrollbar bar, Vector2 mouse)
+        static Camera Cam(Behaviour b)
         {
-            return bar.camUsed.ScreenToWorldPoint(new Vector3(mouse.x, mouse.y, 10f));
+            UIScrollbar u = b as UIScrollbar;
+            return u != null ? u.camUsed : ((Scrollbar)b).camUsed;
         }
 
-        UIScrollbar Under(Vector2 mouse)
+        static Transform Mask(Behaviour b)
         {
-            if (sizeField == null || pctField == null) return null;
-            foreach (UIScrollbar b in bars)
+            UIScrollbar u = b as UIScrollbar;
+            return u != null ? u.contentMask : ((Scrollbar)b).contentMask;
+        }
+
+        static Transform Content(Behaviour b)
+        {
+            UIScrollbar u = b as UIScrollbar;
+            return u != null ? u.contentParent : ((Scrollbar)b).contentParent;
+        }
+
+        static float Range(Behaviour b)
+        {
+            UIScrollbar u = b as UIScrollbar;
+            if (u != null) return (float)sizeField.GetValue(u) - u.contentMask.lossyScale.y;
+            Scrollbar s = (Scrollbar)b;
+            return (float)sbSize.GetValue(s) - s.contentMask.localScale.y;
+        }
+
+        static float Pct(Behaviour b)
+        {
+            UIScrollbar u = b as UIScrollbar;
+            return u != null ? (float)pctField.GetValue(u) : (float)sbPct.GetValue(b);
+        }
+
+        static void SetPct(Behaviour b, float pct)
+        {
+            UIScrollbar u = b as UIScrollbar;
+            if (u != null)
             {
-                if (b == null || !b.isActiveAndEnabled || b.camUsed == null || b.contentMask == null || b.contentParent == null) continue;
-                Renderer mask = b.contentMask.GetComponent<Renderer>();
-                if (mask == null) continue;
-                Bounds world = mask.bounds;
-                Vector3 p = World(b, mouse);
+                u.SetPct(pct);
+                return;
+            }
+            // As Scrollbar.Update does for the wheel: the handle from the top of its run, the list
+            // from the mask's lowest place.
+            Scrollbar s = (Scrollbar)b;
+            float yMax = (float)sbYMax.GetValue(s), spectrum = (float)sbSpectrum.GetValue(s);
+            Vector3 sp = s.scroller.position;
+            s.scroller.position = new Vector3(sp.x, yMax - pct * spectrum, sp.z);
+            sbPct.SetValue(s, pct);
+            float y = (float)sbMaskMin.GetValue(s) + ((float)sbSize.GetValue(s) - s.contentMask.localScale.y) * pct;
+            Vector3 cp = s.contentParent.position;
+            s.contentParent.position = new Vector3(cp.x, y, cp.z);
+        }
+
+        static Vector3 World(Camera cam, Vector2 mouse)
+        {
+            return cam.ScreenToWorldPoint(new Vector3(mouse.x, mouse.y, 10f));
+        }
+
+        // The camera that draws the list, not its camUsed: Besiege's Scrollbar names Main Camera,
+        // which the world pointer holds looking down the controller ray, and every pointer place
+        // came out at the origin (its own handle drag barely moved for the same reason).
+        static Camera ListCamera(Behaviour b)
+        {
+            Camera c = VrPanes.CameraFor(Mask(b).gameObject.layer);
+            return c != null ? c : Cam(b);
+        }
+
+        static float Spectrum(Behaviour b)
+        {
+            Scrollbar s = b as Scrollbar;
+            return s != null ? (float)sbSpectrum.GetValue(s) : 0f;
+        }
+
+        Behaviour Under(Vector2 mouse)
+        {
+            if (sizeField == null || pctField == null || sbSize == null || sbPct == null || sbYMax == null || sbSpectrum == null || sbMaskMin == null) return null;
+            foreach (Behaviour b in bars)
+            {
+                if (b == null || !b.isActiveAndEnabled || Cam(b) == null || Mask(b) == null || Content(b) == null) continue;
+                // The mask's renderer, else its collider (the pack window's `masking` has only a box).
+                Renderer mask = Mask(b).GetComponent<Renderer>();
+                Collider maskBox = mask == null ? Mask(b).GetComponent<Collider>() : null;
+                if (mask == null && maskBox == null) continue;
+                Bounds world = mask != null ? mask.bounds : maskBox.bounds;
+                Camera cam = ListCamera(b);
+                Vector3 p = World(cam, mouse);
+                heldCam = cam;
+                onBar = false;
+                // Besiege's Scrollbar: on its own bar, the handle is dragged. Looked at first: the
+                // pack window's mask box reaches over the bar.
+                Collider bar = b is Scrollbar ? b.GetComponent<Collider>() : null;
+                if (bar != null && bar.enabled && Spectrum(b) > 0f)
+                {
+                    Bounds bb = bar.bounds;
+                    if (p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y)
+                    {
+                        onBar = true;
+                        return b;
+                    }
+                }
                 if (p.x >= world.min.x && p.x <= world.max.x && p.y >= world.min.y && p.y <= world.max.y) return b;
             }
             return null;
         }
 
-        void Mute(UIScrollbar bar)
+        void Mute(Behaviour bar)
         {
-            foreach (Collider c in bar.contentParent.GetComponentsInChildren<Collider>(false))
+
+            foreach (Collider c in Content(bar).GetComponentsInChildren<Collider>(false))
                 if (c.enabled)
                 {
                     c.enabled = false;
@@ -372,6 +501,8 @@ namespace BesiegeVR
 
         void OnDisable()
         {
+            Camera.onPreCull -= PreCull;
+            barHeld = null;
             Unmute();
         }
     }

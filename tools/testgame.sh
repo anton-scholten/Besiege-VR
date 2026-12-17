@@ -3,9 +3,10 @@
 # A test game kept running, driven by commands (docs/TESTING.md, "A test game kept running").
 #
 #   tools/testgame.sh start [editor|title|scene <name>] [-- <game args>]
-#   tools/testgame.sh cmd '<command>' [timeout]   # click, hover, panes, eye, tree, scene, vr, set, wait
+#   tools/testgame.sh cmd '<command>' [timeout]   # click, hover, where, call, panes, eye, tree, scene, vr, set, wait
 #   tools/testgame.sh wait '<regex>' [timeout]    # a Player.log line of this run
 #   tools/testgame.sh shot [name] [both|full]     # the headset's left eye, halved, to $OUT/<name>.png
+#   tools/testgame.sh xclick <x> <y> [c|up|down] # X pointer to that game pixel (2560x1440); c clicks, up/down: 3 wheel steps
 #   tools/testgame.sh move                        # put the game and Monado windows side by side again
 #   tools/testgame.sh log [lines]                 # the mod's last lines
 #   tools/testgame.sh stop                        # quit the game, put config back, stop Monado
@@ -156,6 +157,28 @@ shot() {
     fi && echo "$OUT/$name.png"
 }
 
+# Moves the X pointer onto the game window at a game pixel (2560x1440 by default, top left), and
+# clicks with a third argument: where a controller's ray would put the mouse. XTest through ctypes.
+xclick() {
+    local gx="$1" gy="$2" click="${3:-}" gw="${GAME_W:-2560}" gh="${GAME_H:-1440}" win X Y W H
+    win=$(xwininfo -root -tree | grep '"Besiege": (' | awk '{print $1}' | head -1)
+    [[ -n "$win" ]] || { echo "no Besiege window" >&2; return 1; }
+    eval "$(xwininfo -id "$win" | awk '/Absolute upper-left X/{print "X="$4} /Absolute upper-left Y/{print "Y="$4} /Width:/{print "W="$2} /Height:/{print "H="$2}')"
+    python3 -I - "$((X + gx * W / gw))" "$((Y + gy * H / gh))" "$click" <<'PY'
+import ctypes, sys, time
+x11 = ctypes.CDLL("libX11.so.6"); xt = ctypes.CDLL("libXtst.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+d = ctypes.c_void_p(x11.XOpenDisplay(None))
+xt.XTestFakeMotionEvent(d, -1, int(sys.argv[1]), int(sys.argv[2]), 0); x11.XFlush(d)
+button = {"c": 1, "up": 4, "down": 5}.get(sys.argv[3], 0)
+for _ in range(1 if button == 1 else 3 if button else 0):
+    time.sleep(0.2)
+    xt.XTestFakeButtonEvent(d, button, 1, 0); x11.XFlush(d); time.sleep(0.15)
+    xt.XTestFakeButtonEvent(d, button, 0, 0); x11.XFlush(d)
+x11.XCloseDisplay(d)
+PY
+}
+
 stop() {
     local p
     for p in $(test_pids); do kill "$p"; done
@@ -178,6 +201,7 @@ case "${1:-}" in
     wait) shift; wait_log "$@" ;;
     shot) shift; shot "$@" ;;
     move) move_windows ;;
+    xclick) shift; xclick "$@" ;;
     log) grep -a 'BesiegeVR\]' "$LOG" | tail -"${2:-30}" ;;
     stop) stop ;;
     *) sed -n '3,19p' "$0"; exit 1 ;;

@@ -577,6 +577,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     // The pointing hand (mouse, delete, simulate, orbit) and the other one (time knob,
     // walk). Left-handed mode swaps them; stick directions stay as they are.
     const int kRight = leftHanded ? 0 : 1, kLeft = 1 - kRight;
+    out.pointHand = kRight;
     if (leftHanded != m.leftHandedWas) {
         m.leftHandedWas = leftHanded;
         m.releaseAll();

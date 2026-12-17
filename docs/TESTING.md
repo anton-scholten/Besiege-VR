@@ -166,6 +166,20 @@ index>`, `settle [scene]`, `vr <args>`, `set <NAME> <value>` (for switches read 
 waits for that, prints what the command logged and moves the dumps to the out folder. `wait '<regex>'`
 waits for any line of the run's Player.log; `log` shows the mod's last lines; `move` puts the windows
 side by side again (KWin, by fractions of the screen: the desktop is scaled 1.7 on the test machine).
+`where <path>` logs each active match's click area in game pixels (top-left origin), to click it
+for real with `xclick`: `click` calls the button's handler and skips Unity's mouse events and the
+mod's collider placing, which is where clicks through overlapping menus go wrong. A one-frame XTest
+press can be missed; press and hold a few frames (a press, 0.2 s, release) when a click must land.
+The game window itself, menus packed as the plugin takes them, is captured with
+`import -window <id>` of the `"Besiege"` window (`xwininfo -root -tree`).
+`call PlayButton.OnClicked` does not start a simulation in Cottage or the level editor; press Space
+with `BESIEGEVR_TEST_KEYS="1@22~0.3"` (bit 1, at 22 s: the scene must have settled). In the level
+editor (MasterSceneMultiplayer) `StatMaster.levelSimulating` stayed false in the one try made: test the god
+tools in a level (`start scene 1`).
+`BESIEGEVR_TEST_OFFSKINS=1` acts as if the pointing ray were on a bar but off the block bar's open
+skin list (PROTOCOL bit 19 clear): with the list open (`click ~LogBlock (1)`, `call
+PrefabVisualUI.Open`), a held XTest press on the info button (`where ~Buttons/INFO`) must close the
+list and open the info panel.
 
 What makes it fast, measured December 2026 (187 Workshop subscriptions):
 - Besiege's own arguments open a scene without the title: `+dedicated 3 +leveleditor_only` (what its

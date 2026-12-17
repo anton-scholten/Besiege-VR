@@ -170,6 +170,8 @@ namespace BesiegeVR
             VrLog.Info("god buttons: added under " + VrName.Of(panel.gameObject) + " (backing to " + bottom.ToString("F2") + ")");
         }
 
+        static readonly string[] ScalerFields = { "startScale", "normalScale", "overScale", "pressedScale" };
+
         /// <summary>One copied god button made the k-th tool's: toggle, icon and tip.</summary>
         static void Dress(Transform b, int k, Dictionary<string, Texture> icons)
         {
@@ -203,15 +205,28 @@ namespace BesiegeVR
                 Renderer r = icon.GetComponent<Renderer>();
                 if (r != null && r.sharedMaterial != null)
                 {
-                    const float grow = 2.6f;   // twice the 1.3 that matched Besiege's glyphs
+                    const float grow = 1.95f;   // 1.5 times the 1.3 that matched Besiege's glyphs (twice was too large)
                     icon.localScale = new Vector3(icon.localScale.x * grow, icon.localScale.y * grow, icon.localScale.z);
-                    foreach (MonoBehaviour mb in icon.GetComponents<MonoBehaviour>())
+                    // The button's own ScaleOnMouseOver scales the icon (objToScale) and, with
+                    // absoluteScale, eases it back to its startScale every frame: grown on the icon
+                    // alone, the icon stayed at the template's size.
+                    foreach (MonoBehaviour mb in b.GetComponentsInChildren<MonoBehaviour>(true))
                     {
-                        System.Reflection.FieldInfo rest = mb != null ? mb.GetType().GetField("startScale",
-                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) : null;
-                        if (rest == null || rest.FieldType != typeof(Vector3)) continue;
-                        Vector3 v = (Vector3)rest.GetValue(mb);
-                        rest.SetValue(mb, new Vector3(v.x * grow, v.y * grow, v.z));
+                        if (mb == null) continue;
+                        if (mb.transform != icon)
+                        {
+                            ScaleOnMouseOver so = mb as ScaleOnMouseOver;
+                            if (so == null || so.objToScale != icon) continue;
+                        }
+                        // Awake keeps the hovered and pressed sizes too, worked out from startScale.
+                        foreach (string f in ScalerFields)
+                        {
+                            System.Reflection.FieldInfo rest = mb.GetType().GetField(f,
+                                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                            if (rest == null || rest.FieldType != typeof(Vector3)) continue;
+                            Vector3 v = (Vector3)rest.GetValue(mb);
+                            rest.SetValue(mb, new Vector3(v.x * grow, v.y * grow, v.z));
+                        }
                     }
                     Material m = new Material(r.sharedMaterial);
                     m.mainTexture = own;
