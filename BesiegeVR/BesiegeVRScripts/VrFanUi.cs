@@ -3109,7 +3109,7 @@ namespace BesiegeVR
             // A panel of block skins: opaque all over but at its corners. Keyed black see-through as
             // popups are, a black skin (bottom left of Ballast's twelve) showed the world through it.
             public bool Solid;
-            public bool Big;           // shown twice as large again by the plugin (flag 32): the Paint tool's skin list
+            public bool Big;           // shown twice as large again by the plugin (flag 32): both skin lists
             public readonly List<Transform> Keep = new List<Transform>();
             public readonly List<Transform> Skip = new List<Transform>();
         }
@@ -3610,6 +3610,8 @@ namespace BesiegeVR
             {
                 Raised skins = AddRaised("BottomBar", 2, "skins", skinHolder, skinRect);
                 skins.Solid = true;
+                // Twice as large again, as the Paint tool's list: at 1.6 its skins were small to aim at.
+                skins.Big = true;
                 AnchorAt(skins, skinSel != null ? skinSel.T : null);
                 // Its tips (a skin's name) rise in front of it, a little nearer, and the panel
                 // keeps its size and place.
@@ -3618,7 +3620,7 @@ namespace BesiegeVR
                 foreach (Transform tip in tipList)
                 {
                     skins.Skip.Add(tip);
-                    // With the picker's anchor: the plugin shows the picker 1.6 times its size,
+                    // With the picker's anchor: the plugin shows the picker 3.2 times its size,
                     // grown from its block, and a tip raised by its own place stood off its skin.
                     Raised up = tipSeen.Add(tip) && Open(tip, 30f, 30f, out r) ? AddRaised("BottomBar", 3, "tip", tip, r) : null;
                     if (up != null) up.Anchor = skins.Anchor;

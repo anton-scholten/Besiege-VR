@@ -176,6 +176,9 @@ The game window itself, menus packed as the plugin takes them, is captured with
 with `BESIEGEVR_TEST_KEYS="1@22~0.3"` (bit 1, at 22 s: the scene must have settled). In the level
 editor (MasterSceneMultiplayer) `StatMaster.levelSimulating` stayed false in the one try made: test the god
 tools in a level (`start scene 1`).
+`BESIEGEVR_TEST_GOD=bats` switches the swords on only once the level simulates, as a player does, and
+logs the machine's first body each second (`god test: swords, StartingBlock at ... speed ...`): its speed
+must stay near 0 (with `BESIEGEVR_TEST_HANDS`, or there are no hands to hold them).
 `BESIEGEVR_TEST_OFFSKINS=1` acts as if the pointing ray were on a bar but off the block bar's open
 skin list (PROTOCOL bit 19 clear): with the list open (`click ~LogBlock (1)`, `call
 PrefabVisualUI.Open`), a held XTest press on the info button (`where ~Buttons/INFO`) must close the

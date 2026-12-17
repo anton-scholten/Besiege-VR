@@ -77,3 +77,14 @@ more work, so check each on the G2 before calling it done. Tick a box only after
 - Meteor and sun: a ring and cross on the ground where they will land, while simulating.
 - Ruler: the mirror move is held for the drag; its rectangle is the same on every frame of a drag
   (translate, rotate, block mapper).
+
+## Fixes after the second 2026-12-17 report
+
+- Title MODS cut on the left when grown: the corner menus keep room for each button at its own
+  hover size (MODS grows 1.1 times, the cog and cross 1.4).
+- Mod list's border: its 40 px margin of translucent floor is gone; its own card is the window.
+- Swords flung the starting block: made at the origin and swept to the hand; now placed outright
+  (`BESIEGEVR_TEST_GOD=bats`: the starting block stays at speed 0).
+- Meteors land about 70 degrees steep, side, height, time and climb random, along a dashed line.
+- God icons 1.56 (1.2 times the 1.3 that matched Besiege's glyphs): asked for 2, then 1.5, then 1.2.
+- Block bar skin picker shown 3.2 times its size, as the Paint tool's list.

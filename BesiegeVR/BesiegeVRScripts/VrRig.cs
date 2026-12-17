@@ -3066,6 +3066,7 @@ namespace BesiegeVR
         readonly Quaternion[] godHandRot = new Quaternion[2];
         readonly bool[] godHandOk = new bool[2];
         static string testGod;
+        float testBatLog;
 
         void GodTools(Quaternion unturn, Vector3 anchorPosition, Quaternion anchorRotation, float scale)
         {
@@ -3088,6 +3089,21 @@ namespace BesiegeVR
             // simulates; held throughout, the meteor pulled every 3 s.
             if (testGod == null) testGod = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_GOD") ?? "";
             bool test = testGod == "wind" || testGod == "meteor" || testGod == "sun";
+            // =bats: the swords switched on once the level simulates (as a player does from the
+            // fold-out), and the machine's first body's speed logged each second: made at the world's
+            // origin and swept to the hand, they flung the starting block.
+            if (testGod == "bats")
+            {
+                bool simNow = level && StatMaster.levelSimulating;
+                VrSettings.GodTool = simNow ? "bats" : "";
+                Machine bm = Machine.Active();
+                if (simNow && bm != null && bm.SimulationMachine != null && Time.time >= testBatLog)
+                {
+                    testBatLog = Time.time + 1f;
+                    Rigidbody first = bm.SimulationMachine.GetComponentInChildren<Rigidbody>();
+                    if (first != null) VrLog.Info("god test: swords, " + first.name + " at " + first.position.ToString("F1") + " speed " + first.velocity.magnitude.ToString("F1"));
+                }
+            }
             if (test)
             {
                 VrSettings.GodTool = testGod;

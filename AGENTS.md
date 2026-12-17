@@ -687,7 +687,7 @@ made for every menu, it took the level editor window's header off and left a dar
 block bar), the achievements (`JournalCanvas_`
 on the title, `Canvas_Achievement_UI_List` from a level's Home menu) and the link notice. They
 are shown twice as large (`important`, not saved), with room round their content (`VrPanes.Margin`)
-except the destroy and clear-level questions, whose own dark card is their window (with room, a
+except the destroy and clear-level questions and the title's mod list, whose own dark card is their window (with room, a
 ring of the translucent floor stood round the card), but never wider than 1.4 times their distance
 (about 70 degrees): the file browser is the whole screen wide and ran out of the view. The file
 browser (machines and levels, load and save) is measured at least 0.9 of the screen wide and 0.55
@@ -798,7 +798,10 @@ much (the tip of the row below showed).
 button by 1.4; measured grown, the title's options and mod list changed size as the pointer
 crossed them. `VrPanes.MeshRect` shrinks such a renderer's bounds about its pivot by rest / now
 (`startScale`, private) and touches no transform: scaling them back for the measure, mid-frame,
-crashed the player in Unity's transform code during the level editor's load.
+crashed the player in Unity's transform code during the level editor's load. The title's corner
+menus (children of `HUD Cam`) keep room for each button grown by its own `sizeScaler` (`roomFor`):
+their hovered button is drawn in the menu's picture, and MODS, the leftmost, grown 1.1 times, was cut
+off on the left.
 
 **Masked lists are clipped to their mask.** The mod list's rows draw with `Custom/Stencil/*`
 shaders under a `Custom/Stencil/Mask` renderer; their bounds run far below the window. Renderers
@@ -1024,8 +1027,8 @@ INFINITE AMMO group (button, tooltip, icon) in a 2 × 2 grid under a copy of the
 `BG` stretched down to hold them. Each copy's `ToggleGodModeButton` is replaced by `VrGodToggle`, a
 subclass whose `IsRuleOn` is `godTool` being its tool and `ToggleRule` sets it (one at a time, as a
 radio), so Besiege's own `UpdateVisual` draws it red or dark; the icons are the mod's own
-(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.95 times the template icon's size
-(1.3 matched Besiege's glyphs; twice that was too large, players settled on 1.5 times); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
+(`BesiegeVR/Icons/god-<tool>.png`, white glyphs on clear, trimmed to the glyph, shown 1.56 times the template icon's size
+(1.3 matched Besiege's glyphs; twice and 1.5 times that were too large, players settled on 1.2 times); a hover scaler's private `startScale` is grown with it, or it put the size back), else level objects' `LevelPrefab.icon` (a log, wind, an
 asteroid or boulder, a torch). `VrPanes` takes them for buttons through the base type's
 name. Made once a scene, destroyed, and the backing put back, when VR stops.
 The fold-out reaches down over the block bar's backing (`BLOCK BUTTONS/MenuBG`, nearer the camera),
@@ -1038,14 +1041,19 @@ moved by `MovePosition`, so what it hits takes its speed. The sword is a copy of
 materials, and the prefab's own three box colliders (blade, crossguard, grip; not the fourth, which
 has a renderer), scaled to 1.6 m tip to pommel (`SwordLength`) and held 30 % of the way from the
 crossguard (the widest box) to the pommel, the flat of the blade sideways. Its colliders are on
-Ignore Raycast: it lies along the pointing ray, and the picking would stop on it. Without the prefab
+Ignore Raycast: it lies along the pointing ray, and the picking would stop on it. A sword is put in
+the hand outright when made, shown again or after a jump of over 2 m: made at the world's origin,
+where the starting block stands, and moved from there by `MovePosition`, it swept through the machine
+and flung the starting block up. Without the prefab
 it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates and the pointing trigger is
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
-acceleration, weaker with distance. Meteor: each pull of that trigger brings a rock in from orbit onto where the ray meets
-something: from 220 units off (45-75° to one side of the line from the target back to the player)
-and 100 up, nearly level at first, falling on a parabola under a gravity of its own (no Unity gravity
-until it lands) that brings it down in 4 s, about 35° steep. It looks like a level object's mesh,
+acceleration, weaker with distance. Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
+70-120 units off (25-155° to one side of the line from the target back to the player) and 130-170
+up, falling on a parabola under a gravity of its own (no Unity gravity until it lands) that brings it
+down in 2.7-3.5 s, about 70° steep; each drawn at random, with a first climb of -8 to 2 units a
+second. At 35° from 220 units off it came in nearly level. Its way down is a see-through orange
+dashed line (`MeteorPath`: dashes of two crossed quads, 4 units on, 3 off) until it lands. It looks like a level object's mesh,
 copied (the Space DLC's `Asteroid`, without the DLC `BoulderBall`; instantiating the prefab brings level
 scripts that expect a level's setup), and lands with Besiege's own god explosion
 (`GodExplodeOnClick.Explodey`: force, effect, multiplayer message; the component sits inactive until
@@ -1062,7 +1070,8 @@ pulsing, each of its vertices dropped onto the first surface straight below (a r
 it lies on hills, blocks and buildings; a piece whose ends differ much in height is left out, or it
 stood up as a wall from the ground to a block. The meteors are on Ignore Raycast, or the marker's
 rays and the next meteor's aim stopped on a rock still falling.
-`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s).
+`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s);
+`=bats` switches the swords on once the level simulates and logs the machine's first body's speed.
 
 **The fanned toolbars' arc radius is a setting** (`fanRadius`, "Toolbar arc radius %", 50-300 %). It
 scales both arcs' radius in `VrFanUi` (the block bar's after its minimum from `BottomArc`); larger is
@@ -1092,7 +1101,8 @@ returns. The same `TransformTool` drives the level editor's handles (`Entity*Too
 click (`UseDragTool` false), no drag.
 
 **Popups on the bars are shown 1.6 times their size** (`kPopupScale`, `targets()` in `xr_core.cpp`;
-the Paint tool's open skin list twice that, flag 32, `Raised.Big`, its anchor worked out for 3.2):
+the Paint tool's open skin list and the block bar's skin picker twice that, flag 32, `Raised.Big`,
+their anchor worked out for 3.2):
 a tool's options, symmetry, the skins panel; grown from the middle of the opening tool's edge that
 faces them (`VrFanUi.AnchorAt`, sent as `,ax,ay` after the flags) and centred across on that tool:
 grown from their own bottom edge, symmetry's stood off its tool (its rectangle takes in a hidden square

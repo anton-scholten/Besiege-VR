@@ -142,7 +142,9 @@ namespace BesiegeVR
         {
             if (name == HomeMenu) return HomeMargin;
             if (name == "OptionsMenu") return 96f;
-            if (name == "Mod List") return 40f;
+            // The mod list's own card is its window: with room round it, a border of the
+            // translucent floor stood round the card.
+            if (name == "Mod List") return 0f;
             // The destroy and clear-level questions are measured with their own dark card, which is
             // their window: with room round it they showed a ring of the translucent floor about the
             // card, a card in a card, unlike the other important windows.
@@ -545,6 +547,10 @@ namespace BesiegeVR
         // Buttons grown by ScaleOnMouseOver this measure: the grown transform and rest / now.
         static readonly List<Transform> grown = new List<Transform>();
         static readonly List<float> shrinkBy = new List<float>();
+        // Buttons whose grown size the menu keeps room for (the title's corners): their transform and
+        // how much they grow.
+        static readonly List<Transform> roomFor = new List<Transform>();
+        static readonly List<float> roomBy = new List<float>();
         // MeshRect's lists, kept: arrays made for every menu each frame were garbage.
         static readonly List<ScaleOnMouseOver> scalers = new List<ScaleOnMouseOver>();
         static readonly List<Renderer> measured = new List<Renderer>();
@@ -558,12 +564,23 @@ namespace BesiegeVR
             // (scaling them back and forth here crashed the player during a level load).
             grown.Clear();
             shrinkBy.Clear();
+            roomFor.Clear();
+            roomBy.Clear();
+            // The title's corner menus (logo, top and bottom right) are not raised on hover: their
+            // grown button is drawn in the menu's own picture, and MODS, the leftmost, was cut off on
+            // the left. They keep room for every button grown.
+            bool keepRoom = root.parent != null && VrName.Of(root.parent) == "HUD Cam";
             if (restScale != null)
             {
                 root.GetComponentsInChildren<ScaleOnMouseOver>(false, scalers);
                 foreach (ScaleOnMouseOver s in scalers)
                 {
                     if (s.objToScale == null) continue;
+                    if (keepRoom && s.sizeScaler > 1f)
+                    {
+                        roomFor.Add(s.objToScale);
+                        roomBy.Add(s.sizeScaler);
+                    }
                     Vector3 rest = (Vector3)restScale.GetValue(s);
                     float now = Mathf.Abs(s.objToScale.localScale.x);
                     if (rest == Vector3.zero || now < 1e-6f || Mathf.Abs(Mathf.Abs(rest.x) - now) < 1e-4f) continue;
@@ -574,6 +591,8 @@ namespace BesiegeVR
             bool any = MeasureMeshes(root, clip, out rect);
             grown.Clear();
             shrinkBy.Clear();
+            roomFor.Clear();
+            roomBy.Clear();
             return any;
         }
 
@@ -973,6 +992,13 @@ namespace BesiegeVR
                 if (grown.Count > 0) corner = AtRest(r.transform, corner);
                 Vector3 s = camera.WorldToScreenPoint(corner);
                 box.Add(new Vector2(s.x, s.y));
+                for (int k = 0; k < roomFor.Count; k++)
+                    if (roomFor[k] != null && (r.transform == roomFor[k] || r.transform.IsChildOf(roomFor[k])))
+                    {
+                        Vector3 pivot = roomFor[k].position;
+                        Vector3 g = camera.WorldToScreenPoint(pivot + (corner - pivot) * roomBy[k]);
+                        box.Add(new Vector2(g.x, g.y));
+                    }
             }
         }
 

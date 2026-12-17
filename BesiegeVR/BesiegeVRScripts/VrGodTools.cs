@@ -17,7 +17,8 @@ namespace BesiegeVR
     /// mouse on no menu), every Rigidbody within a sphere swept along the ray is pushed along it,
     /// as an acceleration (mass left out), weaker with distance.
     /// Meteor: each pull of the pointing trigger in the world brings a burning rock in from orbit, on a
-    /// parabola from far off to one side of the player, onto
+    /// steep parabola from high up to one side of the player (side, height, time drawn at random), its
+    /// way down shown as a see-through dashed line until it lands, onto
     /// where the ray meets something (VrMeteor). Its look is a level object's mesh, copied: the Space
     /// DLC's Asteroid, or without it the BoulderBall; the prefabs themselves carry level scripts that
     /// expect a level's setup. It lands with Besiege's own god explosion
@@ -223,13 +224,15 @@ namespace BesiegeVR
         // ---- Meteor --------------------------------------------------------------------------
 
         const float MeteorSize = 2.5f;      // world units across
-        // It comes in de-orbiting: from far off to one side of the player's line to the target, high,
-        // flying almost level, and falls along a parabola under a gravity of its own that brings it
-        // onto the target in MeteorTime seconds, landing about 35 degrees steep.
-        const float MeteorHeight = 100f;    // above the target it starts
-        const float MeteorReach = 220f;     // and this far off, level
-        const float MeteorTime = 4f;        // seconds in flight
-        const float MeteorClimb = 4f;       // upwards speed at the start, world units a second
+        // It comes in from high and to one side, falling along a parabola under a gravity of its own
+        // that brings it onto the target in its flight time, landing about 70 degrees steep (at 35
+        // degrees, from 220 units off, it was nearly level). Each one's side, height, reach, time and
+        // first climb are drawn at random, so no two come in alike.
+        const float MeteorHeightMin = 130f, MeteorHeightMax = 170f;   // above the target it starts
+        const float MeteorReachMin = 70f, MeteorReachMax = 120f;      // and this far off, level
+        const float MeteorTimeMin = 2.7f, MeteorTimeMax = 3.5f;       // seconds in flight
+        const float MeteorClimbMin = -8f, MeteorClimbMax = 2f;        // upwards speed at the start
+        const float PathDash = 4f, PathGap = 3f, PathWidth = 0.7f;    // its trajectory's dashes, world units
 
         void Meteor(Vector3 at, Vector3 from)
         {
@@ -237,16 +240,18 @@ namespace BesiegeVR
             Vector3 back = from - at;
             back.y = 0f;
             back = back.sqrMagnitude > 1e-4f ? back.normalized : Vector3.forward;
-            // From behind the player's shoulder, 45-75 degrees off the line, left or right: it
-            // crosses the view on its way in, rather than coming straight at the head.
-            float side = Random.Range(45f, 75f) * (Random.value < 0.5f ? -1f : 1f);
+            // From 25-155 degrees off the line back to the player, left or right: it crosses the
+            // view on its way in, never comes straight at the head or from straight behind it.
+            float side = Random.Range(25f, 155f) * (Random.value < 0.5f ? -1f : 1f);
             Vector3 dir = Quaternion.AngleAxis(side, Vector3.up) * back;
-            Vector3 start = at + Vector3.up * MeteorHeight + dir * MeteorReach;
-            // at = start + v t + a t^2 / 2, with v's upward part MeteorClimb: a straight down.
-            float t = MeteorTime;
-            float fall = 2f * (MeteorHeight + MeteorClimb * t) / (t * t);
+            float height = Random.Range(MeteorHeightMin, MeteorHeightMax);
+            float t = Random.Range(MeteorTimeMin, MeteorTimeMax);
+            float climb = Random.Range(MeteorClimbMin, MeteorClimbMax);
+            Vector3 start = at + Vector3.up * height + dir * Random.Range(MeteorReachMin, MeteorReachMax);
+            // at = start + v t + a t^2 / 2, with v's upward part the climb: a straight down.
+            float fall = 2f * (height + climb * t) / (t * t);
             Vector3 velocity = (at - start) / t;
-            velocity.y = MeteorClimb;
+            velocity.y = climb;
             GameObject g = new GameObject("BesiegeVR_Meteor");
             g.transform.position = start;
             g.transform.rotation = Random.rotation;
@@ -297,8 +302,86 @@ namespace BesiegeVR
             VrMeteor m = g.AddComponent<VrMeteor>();
             m.Tools = this;
             m.Fall = fall;
+            m.Path = MeteorPath(start, velocity, fall, t);
             meteors.Add(g);
             VrLog.Info("god tool: meteor at " + at.ToString("F1") + " from " + start.ToString("F1") + (rockMesh != null ? " (" + rockMesh.name + ")" : " (sphere)"));
+        }
+
+        /// <summary>The meteor's way down to its target, a see-through dashed line: each dash two thin
+        /// quads crossed along it, so it shows from any side.</summary>
+        GameObject MeteorPath(Vector3 start, Vector3 velocity, float fall, float time)
+        {
+            pathVerts.Clear();
+            pathTris.Clear();
+            const int steps = 240;
+            Vector3 prev = start, dashFrom = start;
+            float along = 0f;           // into the current dash or gap
+            bool inDash = true;
+            for (int i = 1; i <= steps; i++)
+            {
+                float u = time * i / steps;
+                Vector3 p = start + velocity * u + Vector3.down * (0.5f * fall * u * u);
+                along += Vector3.Distance(prev, p);
+                prev = p;
+                if (inDash && (along >= PathDash || i == steps))
+                {
+                    Dash(dashFrom, p);
+                    inDash = false;
+                    along = 0f;
+                }
+                else if (!inDash && along >= PathGap)
+                {
+                    inDash = true;
+                    along = 0f;
+                    dashFrom = p;
+                }
+            }
+            if (pathMaterial == null)
+            {
+                Shader sh = Shader.Find("Sprites/Default");
+                pathMaterial = new Material(sh != null ? sh : Shader.Find("Unlit/Color"));
+                pathMaterial.color = new Color(1f, 0.55f, 0.2f, 0.35f);
+                pathMaterial.renderQueue = 3100;
+            }
+            GameObject g = new GameObject("BesiegeVR_MeteorPath");
+            g.layer = 2;
+            Mesh mesh = new Mesh();
+            mesh.name = "BesiegeVR_MeteorPath";
+            mesh.SetVertices(pathVerts);
+            mesh.SetTriangles(pathTris, 0);
+            mesh.RecalculateBounds();
+            g.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer r = g.AddComponent<MeshRenderer>();
+            r.sharedMaterial = pathMaterial;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return g;
+        }
+
+        static readonly List<Vector3> pathVerts = new List<Vector3>();
+        static readonly List<int> pathTris = new List<int>();
+        Material pathMaterial;
+
+        static void Dash(Vector3 a, Vector3 b)
+        {
+            Vector3 d = b - a;
+            if (d.sqrMagnitude < 1e-6f) return;
+            d.Normalize();
+            Vector3 s1 = Vector3.Cross(d, Vector3.up);
+            if (s1.sqrMagnitude < 1e-6f) s1 = Vector3.right;
+            s1 = s1.normalized * (PathWidth * 0.5f);
+            Vector3 s2 = Vector3.Cross(d, s1).normalized * (PathWidth * 0.5f);
+            for (int k = 0; k < 2; k++)
+            {
+                Vector3 side = k == 0 ? s1 : s2;
+                int v = pathVerts.Count;
+                pathVerts.Add(a - side);
+                pathVerts.Add(a + side);
+                pathVerts.Add(b + side);
+                pathVerts.Add(b - side);
+                pathTris.Add(v); pathTris.Add(v + 1); pathTris.Add(v + 2);
+                pathTris.Add(v); pathTris.Add(v + 2); pathTris.Add(v + 3);
+            }
         }
 
         /// <summary>The rock's look, once a scene: the Space DLC's Asteroid, else the BoulderBall.</summary>
@@ -458,10 +541,29 @@ namespace BesiegeVR
             batScale = scale;
             for (int h = 0; h < 2; h++)
             {
-                if (bats[h] == null) MakeBat(h, scale);
+                bool made = bats[h] == null;
+                if (made) MakeBat(h, scale);
                 bool on = handOk[h];
-                if (bats[h].activeSelf != on) bats[h].SetActive(on);
-                if (!on) continue;
+                bool shown = on && !bats[h].activeSelf;
+                if (!on)
+                {
+                    if (bats[h].activeSelf) bats[h].SetActive(false);
+                    continue;
+                }
+                // A new sword is made at the world's origin, where the machine's starting block
+                // stands, and one shown again is where it was hidden: moved by MovePosition from
+                // there, the kinematic body swept through whatever lay between at that speed, and
+                // the starting block flew up. It is put in the hand at once instead, as after any
+                // jump no swing makes in a frame (a recentre, a new walk).
+                if (made || shown || (batBodies[h].position - handPos[h]).sqrMagnitude > 4f * scale * scale)
+                {
+                    bats[h].transform.position = handPos[h];
+                    bats[h].transform.rotation = handRot[h];
+                    batBodies[h].position = handPos[h];
+                    batBodies[h].rotation = handRot[h];
+                    if (shown) bats[h].SetActive(true);
+                    continue;
+                }
                 batBodies[h].MovePosition(handPos[h]);
                 batBodies[h].MoveRotation(handRot[h]);
             }
@@ -683,6 +785,8 @@ namespace BesiegeVR
             marker = null;
             markerMesh = null;
             markerMaterial = null;
+            if (pathMaterial != null) Object.Destroy(pathMaterial);
+            pathMaterial = null;
             beamLight = null;
             rockMesh = null;
             rockMaterials = null;
@@ -705,6 +809,7 @@ namespace BesiegeVR
     {
         internal VrGodTools Tools;
         internal float Fall;   // its own gravity, world units a second squared, until it lands
+        internal GameObject Path;   // its dashed way down, gone when it lands
         bool landed;
         Rigidbody body;
         float born;
@@ -725,10 +830,25 @@ namespace BesiegeVR
             if (!landed && Time.time - born > 15f) Destroy(gameObject);
         }
 
+        void OnDestroy()
+        {
+            DropPath();
+        }
+
+        void DropPath()
+        {
+            if (Path == null) return;
+            MeshFilter f = Path.GetComponent<MeshFilter>();
+            if (f != null && f.sharedMesh != null) Destroy(f.sharedMesh);
+            Destroy(Path);
+            Path = null;
+        }
+
         void OnCollisionEnter(Collision c)
         {
             if (landed || Tools == null) return;
             landed = true;
+            DropPath();
             if (body != null) body.useGravity = true;
             Vector3 at = c.contacts.Length > 0 ? c.contacts[0].point : transform.position;
             Tools.Landed(gameObject, at);

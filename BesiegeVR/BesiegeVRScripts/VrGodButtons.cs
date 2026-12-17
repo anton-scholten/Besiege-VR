@@ -205,7 +205,7 @@ namespace BesiegeVR
                 Renderer r = icon.GetComponent<Renderer>();
                 if (r != null && r.sharedMaterial != null)
                 {
-                    const float grow = 1.95f;   // 1.5 times the 1.3 that matched Besiege's glyphs (twice was too large)
+                    const float grow = 1.56f;   // 1.2 times the 1.3 that matched Besiege's glyphs (2 and 1.5 were too large)
                     icon.localScale = new Vector3(icon.localScale.x * grow, icon.localScale.y * grow, icon.localScale.z);
                     // The button's own ScaleOnMouseOver scales the icon (objToScale) and, with
                     // absoluteScale, eases it back to its startScale every frame: grown on the icon
