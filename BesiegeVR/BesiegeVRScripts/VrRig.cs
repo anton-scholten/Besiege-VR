@@ -31,6 +31,7 @@ namespace BesiegeVR
         readonly VrPace pace = new VrPace();
         readonly VrTitleFx titleFx = new VrTitleFx();
         readonly VrCloseButtons closeButtons = new VrCloseButtons();
+        readonly VrSliderLines sliderLines = new VrSliderLines();
         readonly VrSubButtons subButtons = new VrSubButtons();
         readonly VrKeyMenu keyMenu = new VrKeyMenu();
         // BESIEGEVR_TRACE_HOVER: every 2 s, the block Besiege has under the mouse, whether it
@@ -933,6 +934,7 @@ namespace BesiegeVR
                 VrProf.Mark("titlefx");
                 if (menusChanged) VrPad.FindCaps();
                 closeButtons.Update(menusChanged);
+                sliderLines.Update(menusChanged);
                 noDrag.Update(menusChanged);
                 subButtons.Update(fanUi);
                 keyMenu.Update();
@@ -1530,6 +1532,7 @@ namespace BesiegeVR
             pace.Restore();
             titleFx.Restore();
             closeButtons.Restore();
+            sliderLines.Restore();
             subButtons.Restore();
             godTools.Restore();
             boxSelect.Restore();

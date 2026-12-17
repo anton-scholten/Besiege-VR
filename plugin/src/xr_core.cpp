@@ -949,7 +949,7 @@ struct XrHelper::Impl {
                name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window" || name == "SKIN_PACK_WINDOW";
     }
 
-    // A fixed window opening: on the title where the logo is but at head height, in a level
+    // A fixed window opening: on the title towards the logo but at head height, in a level
     // straight ahead, a little below the eyes; facing the head.
     void placeFixed(const std::string& name, PaneState& s) {
         V3 h = of(head.position);
@@ -965,13 +965,13 @@ struct XrHelper::Impl {
             V3 d = sub(of(lp.position), h);
             float flat = std::sqrt(d.x * d.x + d.z * d.z);
             if (flat > 0.2f) {
-                // Straight ahead of the head at eye height, upright and facing it, at the distance
-                // and size the same windows have in a level (the achievements from the Home menu):
-                // the mod moves the planets back while one is open (VrRig, titlePush), so they stand
-                // in front. Under the logo they stood off to the side of the view, and the mod list,
-                // raised to the logo, leant back.
-                const float ff = std::sqrt(forward.x * forward.x + forward.z * forward.z);
-                if (ff > 0.2f) yaw = std::atan2(forward.x, -forward.z);
+                // Towards the logo and the planet under it, at eye height, upright and facing the
+                // head level, at the distance and size the same windows have in a level (the
+                // achievements from the Home menu): the mod moves the planets back while one is open
+                // (VrRig, titlePush), so they stand in front. Under the logo they stood above the
+                // view and the mod list leant back; straight ahead of the head, they opened wherever
+                // the head happened to look rather than over the planet.
+                yaw = std::atan2(d.x, -d.z);
                 pitch = 0;
                 square = true;
             }
@@ -1005,7 +1005,7 @@ struct XrHelper::Impl {
         s.facesFrom = {h.x, pos.y, h.z};
         s.hasFacesFrom = true;
         fprintf(stderr, "[vr] fixed window %s placed at %.2f,%.2f,%.2f from head %.2f,%.2f,%.2f yaw %.1f%s\n", name.c_str(), pos.x, pos.y,
-                pos.z, h.x, h.y, h.z, yaw * 180 / kPi, square ? " (title: ahead of the head)" : "");
+                pos.z, h.x, h.y, h.z, yaw * 180 / kPi, square ? " (title: towards the logo, eye height)" : "");
         auto mods = states.find("Mod_List");
         if (name != "Mod_List" && name != "Credits" && mods != states.end()) s.scale = mods->second.scale;
     }

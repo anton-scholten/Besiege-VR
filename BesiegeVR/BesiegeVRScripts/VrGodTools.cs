@@ -775,7 +775,6 @@ namespace BesiegeVR
         bool windLooked, windOn;
         Material windMaterial;
         float windScale = -1f;
-        const int WindTwirls = 4;
 
         void WindLook(bool blowing, Vector3 origin, Vector3 dir, float scale)
         {
@@ -833,7 +832,7 @@ namespace BesiegeVR
                 float speed = 18f * scale, reach = WindReach * scale;
                 windDust.startSpeed = speed;
                 windDust.startLifetime = reach / speed;
-                windDust.startSize = src.startSize * 0.8f * scale;
+                windDust.startSize = src.startSize * 0.35f * scale;   // at 0.8 the specks were blobs before the eye
                 // Its own drift (velocity and force over its life, in the object's frame) is the
                 // level object's; here the dust flies with the ray.
                 ParticleSystem.VelocityOverLifetimeModule vel = windDust.velocityOverLifetime;
@@ -860,24 +859,28 @@ namespace BesiegeVR
                 em.rate = new ParticleSystem.MinMaxCurve(140f);
                 windDust.Stop();
             }
+            // The level object's three twirls (one group, `HideOnPlay/Upright/Wind`), as one copy in
+            // the same proportion to the wind as on the object: there the group spans about 0.4 of
+            // the 18-unit zone, here about 0.4 of the cone's width a few metres out, unturned (the
+            // group faces the object's wind along +Z, as the holder faces the ray). Four groups,
+            // small and rolled, were not seen as Besiege's swirl.
             Transform twirls = wind.Find("HideOnPlay/Upright/Wind");
             if (twirls != null)
-                for (int i = 0; i < WindTwirls; i++)
-                {
-                    GameObject g = (GameObject)Object.Instantiate(twirls.gameObject);
-                    g.name = "Twirl" + i;
-                    g.transform.SetParent(windHolder.transform, false);
-                    // As far along as the wind reaches, each a little turned, growing with the cone.
-                    float along = (i + 1f) / (WindTwirls + 1f);
-                    g.transform.localPosition = new Vector3(0f, 0f, along * WindReach * scale);
-                    g.transform.localRotation = Quaternion.AngleAxis(i * 77f, Vector3.forward);
-                    g.transform.localScale = Vector3.one * (0.6f + 2.4f * along) * WindTwirlSize * scale;
-                    g.SetActive(false);
-                    windTwirls.Add(g.transform);
-                }
+            {
+                GameObject g = (GameObject)Object.Instantiate(twirls.gameObject);
+                g.name = "Twirls";
+                g.transform.SetParent(windHolder.transform, false);
+                g.transform.localPosition = new Vector3(0f, 0f, WindTwirlAt * scale);
+                g.transform.localRotation = Quaternion.identity;
+                g.transform.localScale = Vector3.one * WindTwirlSize * scale;
+                g.SetActive(false);
+                windTwirls.Add(g.transform);
+            }
         }
 
-        const float WindTwirlSize = 0.25f;   // the twirls' group times this is about a metre across
+        // The group's meshes span about 0.7 of its own units: 1.7 times that is about 1.2 m, 0.4 of
+        // the wind's 3 m width; 3 m out, where the dust has spread to it.
+        const float WindTwirlSize = 1.7f, WindTwirlAt = 3f;
 
         void DestroyWindLook()
         {

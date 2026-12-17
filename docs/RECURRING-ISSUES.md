@@ -99,3 +99,17 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   are not raised now, and Besiege's own hover shows in place.
 - Block skin list: a click on its own block closes it again (closed at the press, the release reopened it).
 
+
+## Fixes after the fourth 2026-12-17 report
+
+- Title windows (mod list, achievements, options) again: towards the logo and the planet, at eye
+  height, upright (straight ahead of the head, they opened wherever the head looked). Third time this
+  placement came up.
+- Wind god tool: smaller specks and one group of the Wind object's three twirls at its proportions
+  (four small rolled groups were not seen).
+- Ruler drag on a value box scrolled the modify window's list; a press on a value box never scrolls
+  now (every `VrDragScroll` list: block and level object mappers, level settings, options). Not
+  reproduced on Monado: the simulated hand holds the mouse, so no XTest drag moved a list at all.
+- Level object sliders showed no line: the line's tint is lightened while VR runs.
+- Block skin list covered its block's icon in the headset; it now stands wholly above the block.
+  Second report of the skin list and its block.

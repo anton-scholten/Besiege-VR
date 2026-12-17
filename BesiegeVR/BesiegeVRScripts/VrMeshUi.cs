@@ -315,6 +315,15 @@ namespace BesiegeVR
                 }
             }
             if (held == null) return;
+            // A press on a value box is the ruler's (VrValueDrag): the list stays where it is. In
+            // the level editor's modify window the rows scrolled as a value was dragged, the hand's
+            // drift up or down being 12 pixels before its sideways travel was.
+            if (!dragging && !onBar && VrValueDrag.Pressed != null)
+            {
+                held = null;
+                barHeld = null;
+                return;
+            }
             if (!Input.GetMouseButton(0) || !held.isActiveAndEnabled)
             {
                 barHeld = null;
@@ -504,6 +513,49 @@ namespace BesiegeVR
             Camera.onPreCull -= PreCull;
             barHeld = null;
             Unmute();
+        }
+    }
+}
+
+namespace BesiegeVR
+{
+    /// <summary>
+    /// The block mapper's slider lines (`Slider/Background`, material BMSlider) are dark on its
+    /// translucent dark backing: on the monitor the world behind lightens the backing round them.
+    /// In the headset menus are drawn over black and keyed by brightness, so line and backing came
+    /// out alike and the line was not seen. While VR runs the line's tint is lightened; put back
+    /// when VR stops. Looked for when a window opens or closes.
+    /// </summary>
+    public class VrSliderLines
+    {
+        static readonly System.Reflection.FieldInfo backgroundField = typeof(Selectors.SliderSelector).GetField("sliderBackground",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        static readonly Color Lit = new Color(0.32f, 0.32f, 0.34f, 0.5f);   // the shader doubles it
+        readonly List<Material> changed = new List<Material>();
+        readonly List<Color> before = new List<Color>();
+
+        public void Update(bool menusChanged)
+        {
+            if (!menusChanged || backgroundField == null) return;
+            foreach (Selectors.SliderSelector s in Object.FindObjectsOfType<Selectors.SliderSelector>())
+            {
+                Transform bg = backgroundField.GetValue(s) as Transform;
+                Renderer r = bg != null ? bg.GetComponent<Renderer>() : null;
+                Material m = r != null ? r.sharedMaterial : null;
+                if (m == null || !m.HasProperty("_TintColor") || changed.Contains(m)) continue;
+                changed.Add(m);
+                before.Add(m.GetColor("_TintColor"));
+                VrLog.Info("slider line " + m.name + " (" + m.shader.name + "): tint " + m.GetColor("_TintColor") + " lightened while VR runs");
+                m.SetColor("_TintColor", Lit);
+            }
+        }
+
+        public void Restore()
+        {
+            for (int i = 0; i < changed.Count; i++)
+                if (changed[i] != null) changed[i].SetColor("_TintColor", before[i]);
+            changed.Clear();
+            before.Clear();
         }
     }
 }

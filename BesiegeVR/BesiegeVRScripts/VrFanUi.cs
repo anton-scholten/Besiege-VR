@@ -3634,7 +3634,10 @@ namespace BesiegeVR
                 skins.Solid = true;
                 // Twice as large again, as the Paint tool's list: at 1.6 its skins were small to aim at.
                 skins.Big = true;
-                AnchorAt(skins, skinSel != null ? skinSel.T : null);
+                // Wholly above its block, tab and all: grown from the block's top edge, the tab and
+                // the room below it (40 pixels, 128 grown) lay over the block's icon in the headset,
+                // which then could hardly be clicked again to close the list.
+                AnchorAt(skins, skinSel != null ? skinSel.T : null, true);
                 // Its tips (a skin's name) rise in front of it, a little nearer, and the panel
                 // keeps its size and place.
                 tipList.Clear();

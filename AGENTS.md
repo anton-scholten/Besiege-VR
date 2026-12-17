@@ -676,8 +676,10 @@ achievements, the Home menu (`RETURN_TO_MENU`), the level's options, the credits
 question (`DestroyConfirm`), the link notice and a level's opening name and description
 (`LevelTitle`: at the horizon, not modal, hidden by its pixels when it fades) are `fixedWindow`s in the plugin: no handles,
 placed by `placeFixed` when first seen or after 30 frames unseen, at the mod list's scale. On the
-title they stand straight ahead of the head at eye height, upright, facing it, at the distance and
-size they have in a level (under the logo they stood off to the side of the view) (the achievements from a level's Home menu); while an important one is open the mod moves
+title they stand towards the logo and the planet under it (its bearing from the head), at eye height,
+upright, facing the head level, at the distance and size they have in a level (the achievements from a
+level's Home menu): under the logo they stood above the view and the mod list leant back, and straight
+ahead of the head they opened wherever it happened to look; while an important one is open the mod moves
 the title's eye 2.5 times further from the planets (`VrRig.titlePush`, eased over a fifth of a
 second), so the window stands in front of them. Elsewhere they stand straight ahead. The black-sample probe never hides them: the title's options window is mostly
 empty and measured as hidden.
@@ -707,6 +709,12 @@ darkens the eyes (`VrRig.DimEye`) while `VrPanes.ModalOpen`. Outside the title t
 play space faces (LOCAL -Z), not where the head looked. A veil quad near the head darkened the
 world first; Monado did not draw a quad much wider than the view that close. The destroy
 question's lines are named `TooltipText`: not tips (`VrPanes.InTooltip`, `FindRaised`).
+
+**The block mapper's slider lines are lightened while VR runs** (`VrSliderLines`). `Slider/Background`
+(material `BMSlider`, `Custom/Stencil/Alpha Blended`, tint black at 0.235) is dark on a translucent dark
+backing that the world lightens on the monitor; drawn over black and keyed by brightness, line and
+backing came out alike and the level objects' sliders showed no line. Its tint is a mid grey while VR
+runs, found through `SliderSelector.sliderBackground` when a window opens or closes, put back at stop.
 
 **Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
 too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round
@@ -815,7 +823,9 @@ with a stencil shader count only inside the union of the mask renderers, so the 
 size as the list scrolls. `VrDragScroll` scrolls any `UIScrollbar` list, and any of Besiege's
 `Scrollbar` lists (the skin pack window's blocks), by pressing and dragging in it (12 px before it
 counts as a drag, the rows' colliders muted until two frames after release so nothing in them
-toggles). A `Scrollbar` moves its list only for the mouse wheel and drags its handle through its
+toggles). A press on a value box is the ruler's (`VrValueDrag.Pressed`) and never scrolls: in the
+level editor's modify window the rows scrolled while a value was dragged, the hand's drift up or down
+passing 12 px before its sideways travel did. A `Scrollbar` moves its list only for the mouse wheel and drags its handle through its
 `camUsed`, Main Camera, which the world pointer holds down the controller ray: the handle went to an
 end and the list could not be dragged. The mod maps the mouse through the camera that draws the
 list (`VrPanes.CameraFor`), and a press on the bar itself drags the handle, its place set again in
@@ -838,7 +848,9 @@ away, and a click closes it (`PrefabVisualUI.Close`). A press on its own block o
 closes it at the release instead: that is the picker's `openButton`, which opens it on release
 (`Click`), and closed at the press the list came straight back. Besiege itself closes it only on a click that
 no HUD part takes (`LateUpdate`: `!hudOccluding && !MouseOver()`). `BESIEGEVR_TEST_OFFSKINS` sets
-`RayOffSkins` for a test that clicks a tool with XTest.
+`RayOffSkins` for a test that clicks a tool with XTest. The open list stands wholly above its block
+in the headset, tab and all (`AnchorAt(..., clear)`): grown 3.2 times from the block's top edge, the
+tab and the room under it covered the block's icon, which could hardly be clicked again to close it.
 
 **The credits keep their speed.** `CreditsNewController` scrolls with `Translate` in `Space.Self`,
 world units: on the overlay canvas one a pixel, on the camera canvas the mod makes of it about a
@@ -1059,8 +1071,11 @@ on, times the world scale; a sphere cast misses what it starts inside) is pushed
 acceleration, weaker with distance. It looks like the level editor's Wind object (`Virtual/Wind`):
 a copy of its dust (`Obj/Particle System`, windparticle) blows from 1.2 m ahead of the hand along the
 ray to its reach, in a cone widening to the wind's width, its own velocity and force over life off and
-its tint brightened (Besiege's grey at alpha 0.29 was lost against the sky), with four copies of its
-twirls (`WindTwirl`, scrolled by Besiege's `TextureScroll`) along the ray (`WindLook`). Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
+its tint brightened (Besiege's grey at alpha 0.29 was lost against the sky), its specks 0.35 of the
+object's size (at 0.8 they were blobs before the eye), with one copy of its group of three twirls
+(`HideOnPlay/Upright/Wind`, `WindTwirl` meshes scrolled by Besiege's `TextureScroll`) 3 m along the
+ray, unturned, about 0.4 of the wind's width across as on the object (`WindLook`); four smaller rolled
+copies were not seen as Besiege's swirl. Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
 70-120 units off (25-155° to one side of the line from the target back to the player) and 130-170
 up, falling on a parabola under a gravity of its own (no Unity gravity until it lands) that brings it
 down in 2.7-3.5 s, about 70° steep; each drawn at random, with a first climb of -8 to 2 units a
