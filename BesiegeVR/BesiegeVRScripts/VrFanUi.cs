@@ -223,7 +223,19 @@ namespace BesiegeVR
             if (skinHolder != null && skinOpen && RayOffSkins)
             {
                 if (skinOverlay != null) SendAwayBut(skinHolder, skinOverlay.transform);
-                if (Input.GetMouseButtonDown(0) && skinPicker != null && !skinPicker.collapsed) skinPicker.Close();
+                if (Input.GetMouseButtonDown(0) && skinPicker != null && !skinPicker.collapsed)
+                {
+                    // On its own block or the tab over it the press waits for the release: that
+                    // button is the picker's `openButton`, which opens it on release (`Click`), so a
+                    // list closed at the press was opened again by the same click.
+                    if (MouseOnSkinBlock()) closeSkinsAtUp = true;
+                    else skinPicker.Close();
+                }
+            }
+            if (closeSkinsAtUp && !Input.GetMouseButton(0))
+            {
+                closeSkinsAtUp = false;
+                if (skinPicker != null && !skinPicker.collapsed && MouseOnSkinBlock()) skinPicker.Close();
             }
             bool onWindow = MouseOnWindow();
             Transform popup = MouseOnPopup();
@@ -2148,6 +2160,16 @@ namespace BesiegeVR
 
         // The skin picker found this frame, placed at draw time.
         Transform skinHolder;
+
+        bool closeSkinsAtUp;
+
+        bool MouseOnSkinBlock()
+        {
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            Rect r;
+            if (skinOverlay != null && VrPanes.ColliderRect(skinOverlay.transform, out r) && r.Contains(mouse)) return true;
+            return skinSel != null && skinSel.T != null && VrPanes.ColliderRect(skinSel.T, out r) && r.Contains(mouse);
+        }
         BoxCollider skinOverlay;
         Moved skinSel;
         const float TabGap = 4f;   // pixels between the selected block's tile and its skins tab
@@ -3767,6 +3789,14 @@ namespace BesiegeVR
                     if (rend.transform.IsChildOf(s)) skipped = true;
                 }
                 if (skipped || !rend.enabled || VrPanes.Transparent(rend) || !RendRect(rend, out d)) continue;
+                // Drawn through a stencil mask (the block mapper's toggles, copy and paste in a level
+                // object's mapper, `Custom/Stencil/*`): raised alone, without the mask, it drew
+                // nothing and rose as an empty dark card. Besiege's own hover shows in the menu.
+                if (rend.sharedMaterial != null && VrName.Of(rend.sharedMaterial.shader).Contains("Stencil"))
+                {
+                    RaisedParts.Remove(h);
+                    return;
+                }
                 icon = any ? Rect.MinMaxRect(Mathf.Min(icon.xMin, d.xMin), Mathf.Min(icon.yMin, d.yMin), Mathf.Max(icon.xMax, d.xMax), Mathf.Max(icon.yMax, d.yMax)) : d;
                 any = true;
             }

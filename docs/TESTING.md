@@ -179,6 +179,11 @@ tools in a level (`start scene 1`).
 `BESIEGEVR_TEST_GOD=bats` switches the swords on only once the level simulates, as a player does, and
 logs the machine's first body each second (`god test: swords, StartingBlock at ... speed ...`): its speed
 must stay near 0 (with `BESIEGEVR_TEST_HANDS`, or there are no hands to hold them).
+`BESIEGEVR_TEST_ENTITY=<id>@<seconds>` (`start editor`) adds that level object (1002 is a hut) by the
+machine and opens it in the level's modify tool (`LevelEditor.OpenBlockMapper`, private): its mapper is
+`BlockMapper`, at game pixels 1672,152 584x821; hover a part with `xclick` and dump `panes Mapper`.
+`vr off` then shows Besiege's own 2D window to compare with.
+`BESIEGEVR_TEST_GOD=wind` blows from just below the head, so its dust is seen going out.
 `BESIEGEVR_TEST_OFFSKINS=1` acts as if the pointing ray were on a bar but off the block bar's open
 skin list (PROTOCOL bit 19 clear): with the list open (`click ~LogBlock (1)`, `call
 PrefabVisualUI.Open`), a held XTest press on the info button (`where ~Buttons/INFO`) must close the

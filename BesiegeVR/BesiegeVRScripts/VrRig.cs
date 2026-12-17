@@ -3067,6 +3067,8 @@ namespace BesiegeVR
         readonly bool[] godHandOk = new bool[2];
         static string testGod;
         float testBatLog;
+        float testEntityAt = -2f;
+        int testEntityId = 1002;
 
         void GodTools(Quaternion unturn, Vector3 anchorPosition, Quaternion anchorRotation, float scale)
         {
@@ -3116,7 +3118,9 @@ namespace BesiegeVR
                     Rigidbody first = m.SimulationMachine.GetComponentInChildren<Rigidbody>();
                     if (first != null) at = first.worldCenterOfMass;
                     dir = (at - origin).normalized;
-                    origin = at - dir * 10f;
+                    // The wind from just below the head, so its dust and twirls are seen going out.
+                    if (testGod == "wind") origin += Vector3.down * 0.3f * scale;
+                    else origin = at - dir * 10f;
                 }
             }
             bool firing = test ? (testGod != "meteor" || Time.time % 3f < 0.2f) : aim && Input.GetMouseButton(0) && !MouseOnMenu();
@@ -3137,6 +3141,35 @@ namespace BesiegeVR
                     string path = w.text.name;
                     for (Transform t = w.text.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
                     VrLog.Info("intersect test: warning shown, its text at " + path + " \"" + w.text.text + "\"");
+                }
+            }
+            // BESIEGEVR_TEST_ENTITY=<id>@<seconds>: in the level editor, that level object added by the
+            // machine and opened in the level's modify tool (its mapper), as a click with that tool does.
+            if (testEntityAt == -2f)
+            {
+                string e = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_ENTITY") ?? "";
+                int at = e.IndexOf('@');
+                testEntityAt = at > 0 ? VrSettings.Parse(e.Substring(at + 1), -1f) : -1f;
+                if (at > 0) int.TryParse(e.Substring(0, at), out testEntityId);
+            }
+            if (testEntityAt >= 0f && Time.realtimeSinceStartup > testEntityAt && StatMaster.isMP && LevelEditor.Instance != null && Machine.Active() != null)
+            {
+                testEntityAt = -1f;
+                Vector3 c = Machine.Active().BuildingMachine.position + new Vector3(0f, 0f, 4f);
+                LevelEditor.Instance.AddEntity(testEntityId, c, Quaternion.identity, Vector3.one, false);
+                LevelEditor.Instance.SetActiveTool(StatMaster.Tool.Modify);
+                List<LevelEntity> entities = LevelEditor.Instance.Entities;
+                LevelEntity added = entities != null && entities.Count > 0 ? entities[entities.Count - 1] : null;
+                if (added != null)
+                {
+                    LevelEditor.Instance.selectionController.Select(new List<ISelectable> { added }, true, false,
+                                                                    new List<SelectionTool.AdditionalData>());
+                    // As LevelEditor.LateUpdate does on a click with the modify tool.
+                    System.Reflection.MethodInfo open = typeof(LevelEditor).GetMethod("OpenBlockMapper",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                    GenericEntity ge = added.GetComponent<GenericEntity>();
+                    if (open != null && ge != null) open.Invoke(LevelEditor.Instance, new object[] { ge });
+                    VrLog.Info("entity test: " + added.name + " added and selected with the modify tool, mapper " + (BlockMapper.IsOpen ? "open" : "closed"));
                 }
             }
             if (testBox == -2f) testBox = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_BOX") ?? "", -1f);

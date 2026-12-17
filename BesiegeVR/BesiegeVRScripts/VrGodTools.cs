@@ -72,6 +72,7 @@ namespace BesiegeVR
             else Bats(handPos, handRot, handOk, scale);
             bool sim = level && StatMaster.levelSimulating;
             if (sim && tool == "wind" && firing) Wind(aimOrigin, aimDir, scale);
+            WindLook(sim && tool == "wind" && firing, aimOrigin, aimDir, scale);
             if (sim && tool == "meteor" && firing && !wasFiring && Time.unscaledTime >= nextMeteor)
             {
                 nextMeteor = Time.unscaledTime + 0.25f;
@@ -232,7 +233,7 @@ namespace BesiegeVR
         const float MeteorReachMin = 70f, MeteorReachMax = 120f;      // and this far off, level
         const float MeteorTimeMin = 2.7f, MeteorTimeMax = 3.5f;       // seconds in flight
         const float MeteorClimbMin = -8f, MeteorClimbMax = 2f;        // upwards speed at the start
-        const float PathDash = 4f, PathGap = 3f, PathWidth = 0.7f;    // its trajectory's dashes, world units
+        const float PathDash = 4f, PathGap = 3f, PathWidth = 0.35f;    // its trajectory's dashes, world units
 
         void Meteor(Vector3 at, Vector3 from)
         {
@@ -340,7 +341,7 @@ namespace BesiegeVR
             {
                 Shader sh = Shader.Find("Sprites/Default");
                 pathMaterial = new Material(sh != null ? sh : Shader.Find("Unlit/Color"));
-                pathMaterial.color = new Color(1f, 0.55f, 0.2f, 0.35f);
+                pathMaterial.color = new Color(1f, 0.55f, 0.2f, 0.25f);
                 pathMaterial.renderQueue = 3100;
             }
             GameObject g = new GameObject("BesiegeVR_MeteorPath");
@@ -756,11 +757,139 @@ namespace BesiegeVR
             if (Time.unscaledTime >= nextLog)
             {
                 nextLog = Time.unscaledTime + 2f;
-                VrLog.Info("god tool: wind on " + pushed.Count + " bodies (" + touched + " colliders) from " + origin.ToString("F1") + " along " + dir.ToString("F2") + ", scale " + scale.ToString("F2"));
+                VrLog.Info("god tool: wind on " + pushed.Count + " bodies (" + touched + " colliders) from " + origin.ToString("F1") + " along " + dir.ToString("F2") + ", scale " + scale.ToString("F2")
+                           + (windDust != null ? ", dust " + windDust.particleCount + (windDust.isPlaying ? " playing" : " stopped") : ", no dust"));
             }
         }
         float nextLog;
         int touched;
+
+        // ---- Wind's look -------------------------------------------------------------------------
+        // The level editor's Wind object (`Virtual/Wind`) draws its wind with a particle system of
+        // dust (`Obj/Particle System`, material windparticle) and a few twirls (`WindTwirl` meshes,
+        // scrolled by Besiege's TextureScroll). Copies of both blow along the ray while the wind does.
+
+        GameObject windHolder;
+        ParticleSystem windDust;
+        readonly List<Transform> windTwirls = new List<Transform>();
+        bool windLooked, windOn;
+        Material windMaterial;
+        float windScale = -1f;
+        const int WindTwirls = 4;
+
+        void WindLook(bool blowing, Vector3 origin, Vector3 dir, float scale)
+        {
+            if (!blowing)
+            {
+                if (windHolder == null) return;
+                if (windDust != null && windOn) windDust.Stop();
+                windOn = false;
+                if (windTwirls.Count > 0 && windTwirls[0] != null && windTwirls[0].gameObject.activeSelf)
+                    foreach (Transform t in windTwirls) if (t != null) t.gameObject.SetActive(false);
+                return;
+            }
+            if (scale != windScale) DestroyWindLook();
+            windScale = scale;
+            if (!windLooked) MakeWindLook(scale);
+            if (windHolder == null) return;
+            windHolder.transform.position = origin;
+            windHolder.transform.rotation = Quaternion.LookRotation(dir);
+            if (windDust != null && !windOn) windDust.Play();
+            windOn = true;
+            foreach (Transform t in windTwirls) if (t != null && !t.gameObject.activeSelf) t.gameObject.SetActive(true);
+        }
+
+        void MakeWindLook(float scale)
+        {
+            windLooked = true;
+            PrefabMaster master = Object.FindObjectOfType<PrefabMaster>();
+            Transform wind = master != null ? master.transform.Find("OBJECTS/Prefabs/Virtual/Wind/Obj") : null;
+            if (wind == null)
+            {
+                VrLog.Info("god tool: no Virtual/Wind here, wind is unseen");
+                return;
+            }
+            windHolder = new GameObject("BesiegeVR_Wind");
+            windHolder.layer = 2;
+            Transform dust = wind.Find("Particle System");
+            ParticleSystem src = dust != null ? dust.GetComponent<ParticleSystem>() : null;
+            if (src != null)
+            {
+                VrLog.Info("god tool: wind dust as Virtual/Wind's: speed " + src.startSpeed + ", life " + src.startLifetime + ", size "
+                           + src.startSize + ", rate " + src.emission.rate.constantMax + ", shape " + src.shape.shapeType + " r "
+                           + src.shape.radius + " box " + src.shape.box + ", space " + src.simulationSpace + ", max " + src.maxParticles + ", colour " + src.startColor
+                           + ", render " + dust.GetComponent<ParticleSystemRenderer>().renderMode + " layer " + dust.gameObject.layer
+                           + ", tint " + (dust.GetComponent<Renderer>().sharedMaterial.HasProperty("_TintColor") ? dust.GetComponent<Renderer>().sharedMaterial.GetColor("_TintColor").ToString() : "-")
+                           + ", colour over life " + src.colorOverLifetime.enabled + ", size over life " + src.sizeOverLifetime.enabled
+                           + ", velocity over life " + src.velocityOverLifetime.enabled + ", force " + src.forceOverLifetime.enabled);
+                GameObject g = (GameObject)Object.Instantiate(dust.gameObject);
+                g.name = "Dust";
+                g.transform.SetParent(windHolder.transform, false);
+                g.transform.localPosition = new Vector3(0f, 0f, 1.2f * scale);   // nearer, its specks were blurs before the eye
+                g.transform.localRotation = Quaternion.identity;
+                g.transform.localScale = Vector3.one;
+                windDust = g.GetComponent<ParticleSystem>();
+                // Along the ray to its reach, from a disc round the hand widening to the wind's width.
+                float speed = 18f * scale, reach = WindReach * scale;
+                windDust.startSpeed = speed;
+                windDust.startLifetime = reach / speed;
+                windDust.startSize = src.startSize * 0.8f * scale;
+                // Its own drift (velocity and force over its life, in the object's frame) is the
+                // level object's; here the dust flies with the ray.
+                ParticleSystem.VelocityOverLifetimeModule vel = windDust.velocityOverLifetime;
+                vel.enabled = false;
+                ParticleSystem.ForceOverLifetimeModule force = windDust.forceOverLifetime;
+                force.enabled = false;
+                // Besiege's tint is a faint grey (alpha 0.29), lost against a bright sky in the headset.
+                Renderer dr = g.GetComponent<Renderer>();
+                if (dr != null && dr.sharedMaterial != null)
+                {
+                    windMaterial = new Material(dr.sharedMaterial);
+                    if (windMaterial.HasProperty("_TintColor")) windMaterial.SetColor("_TintColor", new Color(0.75f, 0.75f, 0.72f, 0.55f));
+                    dr.sharedMaterial = windMaterial;
+                }
+                windDust.simulationSpace = ParticleSystemSimulationSpace.World;
+                windDust.maxParticles = 600;
+                ParticleSystem.ShapeModule shape = windDust.shape;
+                shape.enabled = true;
+                shape.shapeType = ParticleSystemShapeType.Cone;
+                shape.radius = 0.25f * scale;
+                shape.angle = Mathf.Atan2(WindRadius - 0.25f, WindReach) * Mathf.Rad2Deg;
+                ParticleSystem.EmissionModule em = windDust.emission;
+                em.enabled = true;
+                em.rate = new ParticleSystem.MinMaxCurve(140f);
+                windDust.Stop();
+            }
+            Transform twirls = wind.Find("HideOnPlay/Upright/Wind");
+            if (twirls != null)
+                for (int i = 0; i < WindTwirls; i++)
+                {
+                    GameObject g = (GameObject)Object.Instantiate(twirls.gameObject);
+                    g.name = "Twirl" + i;
+                    g.transform.SetParent(windHolder.transform, false);
+                    // As far along as the wind reaches, each a little turned, growing with the cone.
+                    float along = (i + 1f) / (WindTwirls + 1f);
+                    g.transform.localPosition = new Vector3(0f, 0f, along * WindReach * scale);
+                    g.transform.localRotation = Quaternion.AngleAxis(i * 77f, Vector3.forward);
+                    g.transform.localScale = Vector3.one * (0.6f + 2.4f * along) * WindTwirlSize * scale;
+                    g.SetActive(false);
+                    windTwirls.Add(g.transform);
+                }
+        }
+
+        const float WindTwirlSize = 0.25f;   // the twirls' group times this is about a metre across
+
+        void DestroyWindLook()
+        {
+            if (windHolder != null) Object.Destroy(windHolder);
+            windHolder = null;
+            if (windMaterial != null) Object.Destroy(windMaterial);
+            windMaterial = null;
+            windDust = null;
+            windTwirls.Clear();
+            windLooked = false;
+            windOn = false;
+        }
 
         void DestroyBats()
         {
@@ -776,6 +905,7 @@ namespace BesiegeVR
         {
             DestroyBats();
             DestroyMeteors();
+            DestroyWindLook();
             pushed.Clear();
             if (beam != null) Object.Destroy(beam);
             beam = null;

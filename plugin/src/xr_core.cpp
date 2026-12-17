@@ -129,6 +129,8 @@ struct PaneState {
     float scale = 1;
     float fixedScale = 1;  // not saved: a fixed window placed nearer than its reference distance shrinks by this
     float important = 1;   // not saved: the important (modal) windows are shown this much larger
+    V3 facesFrom{0, 0, 0};  // not saved: where a fixed window faces, the head level where it opened
+    bool hasFacesFrom = false;
 };
 
 // Where a group of buttons lives (docs/DESIGN-BUTTONS.md), remembered across runs in groups.txt.
@@ -925,9 +927,6 @@ struct XrHelper::Impl {
     // The islands' back arrow is a lone 81-pixel arrow, hard to find in the headset: three times
     // the size. Not saved, like `important`, so a player's own scale stays theirs.
     static constexpr float kBackArrowScale = 1.5f;
-    // The title's mod list: a long narrow window, standing higher than the other windows, its top
-    // about the logo's.
-    static constexpr float kModListRise = 0.12f;
     // An important window is made larger only as far as it stays within about 70 degrees across
     // (kImportantMaxWidth times its distance): the file browser is the whole screen wide, and twice
     // that ran out of the view on both sides. `widthPixels`: the menu's width in the window.
@@ -958,8 +957,7 @@ struct XrHelper::Impl {
         float yaw = std::atan2(forward.x, -forward.z);
         float dist = opt.panelDistance, pitch = -8.0f * kPi / 180.0f;
         float shrink = 1;
-        bool square = false;  // faces the way the logo does, not the head
-        V3 logoNormal{0, 0, 1};
+        bool square = false;  // on the title: ahead of the head, facing it level
         auto logo = states.find("Title_TITLE_BIT");
         auto logoLive = live.find("Title_TITLE_BIT");
         if (logo != states.end() && logoLive != live.end() && frameCount - logoLive->second.lastSeen < 120 && logo->second.hand < 0) {
@@ -967,17 +965,15 @@ struct XrHelper::Impl {
             V3 d = sub(of(lp.position), h);
             float flat = std::sqrt(d.x * d.x + d.z * d.z);
             if (flat > 0.2f) {
-                // Under the logo, at the distance and size the same windows have in a level (the
-                // achievements from the Home menu): the mod moves the planets back while one is
-                // open (VrRig, titlePush), so they stand in front.
-                yaw = std::atan2(d.x, -d.z);
+                // Straight ahead of the head at eye height, upright and facing it, at the distance
+                // and size the same windows have in a level (the achievements from the Home menu):
+                // the mod moves the planets back while one is open (VrRig, titlePush), so they stand
+                // in front. Under the logo they stood off to the side of the view, and the mod list,
+                // raised to the logo, leant back.
+                const float ff = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+                if (ff > 0.2f) yaw = std::atan2(forward.x, -forward.z);
                 pitch = 0;
-                V3 n = rotate(lp.orientation, {0, 0, 1});
-                float nf = std::sqrt(n.x * n.x + n.z * n.z);
-                if (nf > 0.3f) {
-                    logoNormal = {n.x / nf, 0, n.z / nf};
-                    square = true;
-                }
+                square = true;
             }
         }
         // Outside the title, the important windows stand where the play space faces (as the
@@ -1000,13 +996,16 @@ struct XrHelper::Impl {
             dist = kWinPanelDistance;
         }
         V3 pos = add(h, ahead(yaw, pitch, dist));
-        if (name == "Mod_List") pos.y += kModListRise * dist;
         s.view = false;
         s.hand = -1;
         s.fixedScale = shrink;
         s.important = modalWindow(name) ? kImportantScale : 1.0f;
         s.world.position = xr(pos);
-        s.world.orientation = square ? facing(pos, add(pos, logoNormal)) : facing(pos, h);
+        s.world.orientation = square ? facing(pos, {h.x, pos.y, h.z}) : facing(pos, h);
+        s.facesFrom = {h.x, pos.y, h.z};
+        s.hasFacesFrom = true;
+        fprintf(stderr, "[vr] fixed window %s placed at %.2f,%.2f,%.2f from head %.2f,%.2f,%.2f yaw %.1f%s\n", name.c_str(), pos.x, pos.y,
+                pos.z, h.x, h.y, h.z, yaw * 180 / kPi, square ? " (title: ahead of the head)" : "");
         auto mods = states.find("Mod_List");
         if (name != "Mod_List" && name != "Credits" && mods != states.end()) s.scale = mods->second.scale;
     }
@@ -1526,9 +1525,16 @@ struct XrHelper::Impl {
             // The title's menus and the fixed windows face the play space's origin (where a
             // recentre puts the player), not wherever the head was when they were first placed:
             // the logo, placed facing a head turned 7 degrees, stood turned for good.
+            // Fixed windows turn about the vertical only, upright: the mod list, raised to the
+            // logo's height and facing the origin below it, leant back as if hung from the ceiling.
             if (p.lift == 0 && st != states.end() && !st->second.view && st->second.hand < 0 &&
-                (fixedWindow(p.name) || p.name.compare(0, 6, "Title_") == 0))
-                st->second.world.orientation = facing(of(st->second.world.position), {0, 0, 0});
+                (fixedWindow(p.name) || p.name.compare(0, 6, "Title_") == 0)) {
+                const V3 at = of(st->second.world.position);
+                // A fixed window keeps facing the head where it opened: turned to the play space's
+                // origin, one opened ahead of a head standing off it stood turned.
+                if (fixedWindow(p.name) && st->second.hasFacesFrom) st->second.world.orientation = facing(at, st->second.facesFrom);
+                else st->second.world.orientation = facing(at, {0, fixedWindow(p.name) ? at.y : 0, 0});
+            }
             float tw = 0, th = 0;
             const int lit = (litHandles.count("@move:" + p.name) ? 1 : 0) | (litHandles.count("@size:" + p.name) ? 2 : 0) |
                             (litHandles.count("@pin:" + p.name) || (st != states.end() && st->second.view) ? 4 : 0);

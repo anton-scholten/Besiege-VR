@@ -417,6 +417,10 @@ round it. Their tips (anything named `Tooltip`) are no part of the menu's rectan
 (`VrPanes.MeshRect`) and rise as tips of their own (`,3,Menu`), on the raised icon's plane: the
 level editor's list grew sideways whenever one showed.
 
+**A button drawn through a stencil mask is not raised** (`Custom/Stencil/*`: the block mapper's
+toggles, a level object's copy and paste): raised alone, without its mask, it drew nothing and rose as an
+empty dark card; Besiege's own hover shows in the menu's picture instead.
+
 **Raised tips, and raised buttons of menus that are not fanned bars, stand on a dark rounded
 card** (`VrRig.DrawBacking`, nine pieces of a 64-pixel texture drawn before the raised part's
 render, which then skips clearing cameras): risen over their menu, the level editor's tips and
@@ -661,17 +665,19 @@ pointing at the quad and moving the real pointer to the matching window pixel ma
 menu work with no change to the mod. The bindings in `controllers.cpp` mirror
 [docs/STEAM-INPUT.md](docs/STEAM-INPUT.md).
 
-**Menus in space face the play space's origin.** Fixed windows and the title's `Title_*` panes
-are turned every frame to face the LOCAL origin (the recentre point), not the head where it was
-when they were first placed: the logo kept a 7 degree lean that way.
+**Menus in space face the play space's origin.** The title's `Title_*` panes are turned every frame
+to face the LOCAL origin (the recentre point), not the head where it was when they were first placed:
+the logo kept a 7 degree lean that way. Fixed windows are upright and face, level, the head where
+they opened (`PaneState::facesFrom`): turned to the origin, the mod list, raised to the logo's height,
+leant back as if hung from the ceiling, and one opened ahead of a head off the origin stood turned.
 
 **Windows that cannot be open together stand fixed in front.** The title's options, mod list and
 achievements, the Home menu (`RETURN_TO_MENU`), the level's options, the credits, the destroy
 question (`DestroyConfirm`), the link notice and a level's opening name and description
 (`LevelTitle`: at the horizon, not modal, hidden by its pixels when it fades) are `fixedWindow`s in the plugin: no handles,
 placed by `placeFixed` when first seen or after 30 frames unseen, at the mod list's scale. On the
-title they stand under the logo, facing the way it does, at the distance and size they have in a
-level (the achievements from a level's Home menu); while an important one is open the mod moves
+title they stand straight ahead of the head at eye height, upright, facing it, at the distance and
+size they have in a level (under the logo they stood off to the side of the view) (the achievements from a level's Home menu); while an important one is open the mod moves
 the title's eye 2.5 times further from the planets (`VrRig.titlePush`, eased over a fifth of a
 second), so the window stands in front of them. Elsewhere they stand straight ahead. The black-sample probe never hides them: the title's options window is mostly
 empty and measured as hidden.
@@ -828,7 +834,9 @@ with the mouse inside the list's rectangle the mod took the list for the popup u
 sent every other bar collider away. The plugin sets bit 19 (`kFlagOnSkins`) while the pointing ray
 is on `UpBottomBar_skins` or a part raised with it (`PaneTarget.popup`); with bit 18 and not 19
 (`VrFanUi.RayOffSkins`) the list is no popup under the mouse, its colliders but the tab are sent
-away, and a click closes it (`PrefabVisualUI.Close`). Besiege itself closes it only on a click that
+away, and a click closes it (`PrefabVisualUI.Close`). A press on its own block or the tab over it
+closes it at the release instead: that is the picker's `openButton`, which opens it on release
+(`Click`), and closed at the press the list came straight back. Besiege itself closes it only on a click that
 no HUD part takes (`LateUpdate`: `!hudOccluding && !MouseOver()`). `BESIEGEVR_TEST_OFFSKINS` sets
 `RayOffSkins` for a test that clicks a tool with XTest.
 
@@ -1048,12 +1056,17 @@ and flung the starting block up. Without the prefab
 it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates and the pointing trigger is
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
-acceleration, weaker with distance. Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
+acceleration, weaker with distance. It looks like the level editor's Wind object (`Virtual/Wind`):
+a copy of its dust (`Obj/Particle System`, windparticle) blows from 1.2 m ahead of the hand along the
+ray to its reach, in a cone widening to the wind's width, its own velocity and force over life off and
+its tint brightened (Besiege's grey at alpha 0.29 was lost against the sky), with four copies of its
+twirls (`WindTwirl`, scrolled by Besiege's `TextureScroll`) along the ray (`WindLook`). Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
 70-120 units off (25-155° to one side of the line from the target back to the player) and 130-170
 up, falling on a parabola under a gravity of its own (no Unity gravity until it lands) that brings it
 down in 2.7-3.5 s, about 70° steep; each drawn at random, with a first climb of -8 to 2 units a
 second. At 35° from 220 units off it came in nearly level. Its way down is a see-through orange
-dashed line (`MeteorPath`: dashes of two crossed quads, 4 units on, 3 off) until it lands. It looks like a level object's mesh,
+dashed line (`MeteorPath`: dashes of two crossed quads 0.35 units wide, 4 on, 3 off, alpha 0.25) until
+it lands. It looks like a level object's mesh,
 copied (the Space DLC's `Asteroid`, without the DLC `BoulderBall`; instantiating the prefab brings level
 scripts that expect a level's setup), and lands with Besiege's own god explosion
 (`GodExplodeOnClick.Explodey`: force, effect, multiplayer message; the component sits inactive until

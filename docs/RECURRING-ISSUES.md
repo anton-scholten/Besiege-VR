@@ -88,3 +88,14 @@ more work, so check each on the G2 before calling it done. Tick a box only after
 - Meteors land about 70 degrees steep, side, height, time and climb random, along a dashed line.
 - God icons 1.56 (1.2 times the 1.3 that matched Besiege's glyphs): asked for 2, then 1.5, then 1.2.
 - Block bar skin picker shown 3.2 times its size, as the Paint tool's list.
+
+## Fixes after the third 2026-12-17 report
+
+- Title mod list, achievements and options: straight ahead of the head at eye height, upright, facing
+  it (the mod list was raised to the logo and leant back; all stood off to the side under the logo).
+- Wind god tool: the level editor's Wind object's dust and twirls blow along the ray.
+- Meteor's dashed line half as wide and fainter.
+- Level object mapper: toggles drawn through its stencil mask rose as empty black cards on hover; they
+  are not raised now, and Besiege's own hover shows in place.
+- Block skin list: a click on its own block closes it again (closed at the press, the release reopened it).
+
