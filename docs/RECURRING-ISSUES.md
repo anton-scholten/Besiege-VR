@@ -150,3 +150,12 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   line only ahead of it, and a meteor for every pull of the trigger. Second report about the meteor.
 - Wind dust fades in and out over each speck's flight. Fourth report about the wind's look.
 - Sun beam from one point in space.
+
+## Fixes after the ninth 2026-12-17 report
+
+- Sun beam straight down again. Third report about the sun beam.
+- Controller rays fade out after 0.6 m, like SteamVR's; the cursor still marks menus.
+- Wind dust grows from the hand when the wind starts, and a stopped wind's specks fly on. Fifth
+  report about the wind's look.
+- The view is free of Besiege's camera by default (no following the machine); a middle click ties it,
+  the recentre hold frees it; the right stick turns in place while free.

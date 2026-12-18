@@ -34,6 +34,14 @@ constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
+// Rays fade out like SteamVR's: whole at the hand, nothing kRayFade metres out, and never drawn
+// further. Drawn to what they met (up to 30 m) they crossed the whole view; the cursor still marks
+// the menu or thing the ray is on.
+constexpr float kRayFade = 0.6f;
+constexpr int kRayTexW = 4, kRayTexH = 256;   // tall and thin, as the ray is, so mips keep the fade
+// Image row 0 is the quad's +Y edge, the ray's far end (measured on Monado: painted the other way, the
+// ray was faint at the hand and whole at its end), so the hand is the last row.
+constexpr bool rayFromTop = false;
 constexpr float kLaserLength = 30.0f;      // metres of visible ray from a hand pointing into the world: where blocks go
 constexpr int kGroupGap = 4;               // pixels between a group's buttons
 constexpr float kMaxArcRad = 150.0f * 3.14159265f / 180.0f;  // a group's arc wraps into rows beyond this
@@ -636,13 +644,22 @@ struct XrHelper::Impl {
             }
         if (!ensureSwapchain(solids, W, H) || !fill(solids, [&](uint64_t image) { backend.paintPixels(image, W, H, px.data()); }))
             destroySwapchain(solids);
-        // Each ray one colour all over, so every mip is that colour.
+        // Each ray its own colour, fading along its length (the last row at the hand: kRayFade metres
+        // in kRayTexH rows), premultiplied. Its own swapchain, tall and thin as the ray: in a square of
+        // the atlas SteamVR's small mips ran the ray together with the cursor's black.
         for (int h = 0; h < 2; h++) {
-            std::vector<uint8_t> ray(size_t(kCursorSize) * kCursorSize * 4, 255);
-            for (size_t i = 0; i < ray.size(); i += 4)
-                for (int c = 0; c < 3; c++) ray[i + size_t(c)] = colors[kSolidRay + h][c];
-            if (!ensureSwapchain(rayColor[h], kCursorSize, kCursorSize) ||
-                !fill(rayColor[h], [&](uint64_t image) { backend.paintPixels(image, kCursorSize, kCursorSize, ray.data()); }))
+            std::vector<uint8_t> ray(size_t(kRayTexW) * kRayTexH * 4, 0);
+            for (int y = 0; y < kRayTexH; y++) {
+                float t = (y + 0.5f) / kRayTexH;
+                float a = std::pow(t, 1.6f);
+                for (int x = 0; x < kRayTexW; x++) {
+                    uint8_t* q = &ray[(size_t(y) * kRayTexW + size_t(x)) * 4];
+                    for (int c = 0; c < 3; c++) q[c] = uint8_t(colors[kSolidRay + h][c] * a + 0.5f);
+                    q[3] = uint8_t(255 * a + 0.5f);
+                }
+            }
+            if (!ensureSwapchain(rayColor[h], kRayTexW, kRayTexH) ||
+                !fill(rayColor[h], [&](uint64_t image) { backend.paintPixels(image, kRayTexW, kRayTexH, ray.data()); }))
                 destroySwapchain(rayColor[h]);
         }
     }
@@ -2346,8 +2363,13 @@ struct XrHelper::Impl {
                 XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.space = local;
                 q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 q.subImage.swapchain = rayColor[h].handle;
-                q.subImage.imageRect = {{0, 0}, {kCursorSize, kCursorSize}};
+                // The part of the fade as long as the ray: a ray ending on a menu nearer than kRayFade
+                // ends part-way through it.
+                int rows = std::max(1, std::min(kRayTexH, int(std::lround(kRayTexH * rays[h].length / kRayFade))));
+                q.subImage.imageRect = rayFromTop ? XrRect2Di{{0, 0}, {kRayTexW, rows}}
+                                                  : XrRect2Di{{0, kRayTexH - rows}, {kRayTexW, rows}};
                 q.pose = rays[h].pose;
                 q.size = {0.003f, rays[h].length};
                 addQuad(q, kRankRay, 0);
@@ -2650,6 +2672,7 @@ struct XrHelper::Impl {
             if (!result.ray[h]) continue;
             const XrPosef& handPose = result.rayPose[h];
             float len = std::max(0.02f, std::min(result.rayLength[h], kLaserLength));
+            len = std::min(len, kRayFade);
             // Into the world, the ray ends on what the game's picking meets (the mod's raycast
             // along the same ray, a game frame old): a block, a level object, a planet.
             if (h == result.worldHand && worldHit > 0) len = std::max(0.02f, std::min(len, worldHit));

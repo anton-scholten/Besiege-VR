@@ -557,7 +557,10 @@ The cursor and the handles' colour now share one (`solids`, a 64 × 16 picture, 
 and two come and go. The rays keep one swapchain each (`rayColor`), one colour all over: SteamVR
 mipmaps quad layers, and a ray 3 mm wide and up to 30 m long drew from the atlas's smallest mips,
 where its square ran together with the cursor's black; on the G2 the rays showed only on menus
-(short), never into the world. Monado showed them either way. A refusal logs the count alive and the menus holding one (`the runtime refused`
+(short), never into the world. Monado showed them either way. The rays fade out like SteamVR's (`kRayFade`, 0.6 m, never drawn
+further; the cursor still marks what they are on): each its own tall thin swapchain (4 x 256, so mips
+keep the fade along it), cropped to the ray's length, with source alpha; image row 0 is the quad's far end
+(measured on Monado). Drawn to what they met, up to 30 m, they crossed the whole view. A refusal logs the count alive and the menus holding one (`the runtime refused`
 in vr.log), and the stats line shows the count: SteamVR's real limit is not known. Group places live in
 `groups.txt`. Button size in the headset follows the button's window size, not its tile.
 
@@ -998,7 +1001,15 @@ builds its pages from data, so a copy of the CONTROLS tab button and a fifth ent
 `tabData` give the mod's settings Besiege's own sliders and arrows (`mod` options show their plain
 name). Saved to settings.txt half a second after the last change.
 
-**The right stick orbits the camera; its click is a middle click.** Right stick sideways (flag 32,
+**The view is free of Besiege's camera until a middle click** (`VrRig.FreeView`). Two seconds after a
+level settles the player stands where the camera stood then and follows nothing, the machine
+included; the right stick sideways turns the player about the head (`TurnInPlace`, stick left turns
+left: with nothing to orbit). A middle click ties the view to Besiege's camera again, which then
+follows what was clicked, and the stick orbits as below; the recentre hold (`F1`) frees it again at
+the start view. Tied always, the player was carried along by every machine. Sound is still heard
+from Besiege's camera.
+
+**The right stick orbits the camera (while the view is tied to it); its click is a middle click.** Right stick sideways (flag 32,
 offset 204) turns `MouseOrbit.x` 90° a second, the stick's way round (pushed left, the view turns left: `orbit.x -=`; the other sign felt backwards). Up and down (offset 208) moves the player
 straight up and down at the walk's speed (`VrRig.Rise`, `walked.y`), so recentring, a new scene and a
 middle click undo it like the walk; Besiege's camera is untouched. Up and down was the mouse wheel
@@ -1089,7 +1100,10 @@ it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
 acceleration, weaker with distance. It looks like the level editor's Wind object (`Virtual/Wind`):
-a copy of its dust (`Obj/Particle System`, windparticle) blows from 0.4 m ahead of the hand along the
+dust with its look (`Obj/Particle System`'s material, colour and size, on a particle system of the mod's
+own: a copy came with the object's prewarm, which Unity 5.4 cannot switch off from code, and filled the
+whole wind the moment it started; stopped, its specks fly on in world space wherever the wind starts
+next) blows from 0.4 m ahead of the hand along the
 ray at 18 m/s (`WindSpeed`) to where the wind ends, in a cone widening to the wind's width, its own
 velocity and force over life off and its tint brightened (Besiege's grey at alpha 0.29 was lost against
 the sky), its specks 0.35 of the object's size (at 0.8 they were blobs before the eye), 22 a second
@@ -1129,8 +1143,9 @@ dashed line shows only ahead of it (`VrMeteorPath.TrimTo`: dashes passed fold aw
 starts at the rock, by its level travel over its level speed); whole, it ran on up through the smoke.
 A meteor comes with every pull of the trigger, as fast as the player pulls (a quarter second apart was
 too slow). Its emitters stop at the landing. Sun: while the trigger
-is held, a beam (two see-through tubes, `Sprites/Default`, and a light) comes from a point 2500 units
-above the world's origin (`SunSource`), as if from space, fading upwards by vertex alpha (`BeamMesh`: rings spaced wider going up,
+is held, a beam (two see-through tubes, `Sprites/Default`, and a light) comes straight down from
+2500 units, as if from space (from one point in space it leant as it was aimed about, which players
+did not want), fading upwards by vertex alpha (`BeamMesh`: rings spaced wider going up,
 half at 20 units, nothing at the top; Unity's cylinder has vertices only at its ends) onto the point, onto the first thing under it, and ten times a second sets on fire what it
 falls on (`FireTag.Ignite(1f)` on the hit body, as Krolmar's desert mirror beam does, `DesertMirror1`)
 and sends `LaserHit` up the hit objects (the laser orb levels' melting enemies, `LaserHitAI`). That

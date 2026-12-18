@@ -1287,6 +1287,69 @@ namespace BesiegeVR
 
         const float OrbitDegreesPerSecond = 90f;
 
+        // The player's view is free of Besiege's camera by default: it stands where the camera stood
+        // when the level had settled (startPos, startYaw) and follows nothing, the machine included.
+        // A middle click (the right stick's click: Besiege's focus on what the pointer is on) ties it
+        // to the camera again, which then follows what was clicked; holding the stick to recenter
+        // (F1) frees it again, back at the start. Tied to the camera always, the player was carried
+        // along by every machine.
+        bool freeView, startTaken;
+        Vector3 freePos, startPos;
+        float freeYaw, startYaw;
+        string freeScene;
+        const float FreeAfter = 2f;   // seconds a scene is settled before its start view is taken
+
+        void FreeView(ref Vector3 anchorPosition, ref Quaternion anchorRotation)
+        {
+            string scene = Application.loadedLevelName;
+            if (freeScene != scene)
+            {
+                freeScene = scene;
+                freeView = false;
+                startTaken = false;
+            }
+            if (!startTaken && !Loading() && SceneSettled(Time.realtimeSinceStartup - FreeAfter))
+            {
+                startTaken = true;
+                startPos = anchorPosition;
+                startYaw = anchorRotation.eulerAngles.y;
+                SetFree(true, "the level's start view");
+            }
+            if (Input.GetMouseButtonUp(2) && freeView) SetFree(false, "middle click");
+            if (Input.GetKeyDown(KeyCode.F1) && startTaken) SetFree(true, "recentre");
+            if (!freeView) return;
+            anchorPosition = freePos;
+            anchorRotation = Quaternion.Euler(0f, freeYaw, 0f);
+        }
+
+        void SetFree(bool free, string why)
+        {
+            if (free)
+            {
+                freePos = startPos;
+                freeYaw = startYaw;
+            }
+            if (free != freeView || free) VrLog.Info("view " + (free ? "free at " + freePos.ToString("F1") : "follows Besiege's camera") + " (" + why + ")");
+            freeView = free;
+        }
+
+        /// <summary>While the view is free there is nothing to orbit: the right stick sideways turns the
+        /// player about the head, stick left turning left.</summary>
+        void TurnInPlace(Quaternion anchorRotation, float scale)
+        {
+            if (sizeHeld || !haveOrigin) return;
+            float stick = SidewaysStick();
+            if (TestStick().Length == 2) stick = Mathf.Abs(testStick[0]) > Mathf.Abs(testStick[1]) ? testStick[0] : 0f;
+            if (Mathf.Abs(stick) < 0.01f) return;
+            float turn = stick * OrbitDegreesPerSecond * Time.unscaledDeltaTime;
+            // The head keeps its place: head = anchor + walked + yaw * h.
+            Quaternion unturn = Quaternion.Euler(0f, -originYaw, 0f);
+            Vector3 h = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition) * scale;
+            Quaternion after = Quaternion.Euler(0f, freeYaw + turn, 0f);
+            walked += anchorRotation * h - after * h;
+            freeYaw += turn;
+        }
+
         // The right stick sideways turns Besiege's own camera round what it orbits (the machine,
         // or the block centred by a middle click), as dragging with the right mouse button does.
         // Up and down moves the player up and down instead (Rise).
@@ -1634,12 +1697,14 @@ namespace BesiegeVR
             else
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+                FreeView(ref anchorPosition, ref anchorRotation);
                 ScaleWorld(anchorPosition, anchorRotation, ref scale);
                 ZoomCamera();
                 Walk(anchorRotation, scale);
                 Rise(scale);
                 ReturnOnFocus();
-                Orbit();
+                if (freeView) TurnInPlace(anchorRotation, scale);
+                else Orbit();
                 anchorPosition += walked;
                 foreach (Camera c in stack)
                 {

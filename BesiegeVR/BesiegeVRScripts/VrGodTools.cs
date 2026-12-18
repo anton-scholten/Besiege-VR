@@ -716,32 +716,22 @@ namespace BesiegeVR
         // gone a few hundred units up (BeamMesh). 200 units up it showed its end against the sky.
         const float BeamHeight = 2500f;
 
-        // The beam's source: BeamHeight above the level's middle (the world's origin, where the machine
-        // starts). Drawn straight up from the aimed point, its far end moved across the sky with the
-        // ray; from one point the beam pivots about it like light from a star.
-        static Vector3 SunSource()
-        {
-            return Vector3.up * BeamHeight;
-        }
-
         /// <summary>The beam onto the point; false when nothing is under it.</summary>
         bool Sun(Vector3 at)
         {
-            // From one point in space, the same wherever the beam is aimed (SunSource): what it falls
-            // on first along the line from there, which may be before the point.
-            Vector3 source = SunSource();
-            Vector3 down = (at - source).normalized;
+            // Straight down from the sky: what it falls on first, which may be above the point. From one
+            // point in space instead (tried), the beam leant as it was aimed about; players wanted it upright.
+            Vector3 down = Vector3.down;
             Vector3 top = at - down * SunHeight;
             RaycastHit hit;
             if (Physics.Raycast(top, down, out hit, SunHeight * 1.5f, AimMask, QueryTriggerInteraction.Ignore))
                 at = hit.point;
             if (beam == null) MakeBeam();
             if (!beam.activeSelf) beam.SetActive(true);
-            Vector3 up = source - at;
-            float length = up.magnitude;
+            Vector3 source = at + Vector3.up * BeamHeight;
             beam.transform.position = (source + at) * 0.5f;
-            beam.transform.rotation = Quaternion.FromToRotation(Vector3.up, up);
-            beam.transform.localScale = new Vector3(1f, length * 0.5f, 1f);
+            beam.transform.rotation = Quaternion.identity;
+            beam.transform.localScale = new Vector3(1f, BeamHeight * 0.5f, 1f);
             beamLight.transform.position = at - down * 0.6f;
             // Pulse the light a little, like heat.
             beamLight.intensity = 5f + Mathf.Sin(Time.time * 23f) * 0.6f;
@@ -1225,24 +1215,31 @@ namespace BesiegeVR
                            + ", tint " + (dust.GetComponent<Renderer>().sharedMaterial.HasProperty("_TintColor") ? dust.GetComponent<Renderer>().sharedMaterial.GetColor("_TintColor").ToString() : "-")
                            + ", colour over life " + src.colorOverLifetime.enabled + ", size over life " + src.sizeOverLifetime.enabled
                            + ", velocity over life " + src.velocityOverLifetime.enabled + ", force " + src.forceOverLifetime.enabled);
-                GameObject g = (GameObject)Object.Instantiate(dust.gameObject);
-                g.name = "Dust";
+                // A particle system of the mod's own with the object's look (material, colour, size), not
+                // a copy: the copy came with the object's settings (prewarm, which Unity 5.4 cannot
+                // switch off from code), and its specks filled the whole wind the moment it started.
+                GameObject g = new GameObject("Dust");
                 g.transform.SetParent(windHolder.transform, false);
                 g.transform.localPosition = new Vector3(0f, 0f, WindDustAt * scale);   // from the hand
                 g.transform.localRotation = Quaternion.identity;
                 g.transform.localScale = Vector3.one;
-                windDust = g.GetComponent<ParticleSystem>();
+                windDust = g.AddComponent<ParticleSystem>();
+                windDust.Stop();
+                windDust.loop = true;
+                windDust.playOnAwake = false;
+                windDust.startColor = src.startColor;
+                windDust.startRotation = src.startRotation;
+                ParticleSystemRenderer srcR = dust.GetComponent<ParticleSystemRenderer>();
+                ParticleSystemRenderer dustR = g.GetComponent<ParticleSystemRenderer>();
+                dustR.renderMode = ParticleSystemRenderMode.Billboard;
+                dustR.sharedMaterial = srcR != null ? srcR.sharedMaterial : null;
+                dustR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                dustR.receiveShadows = false;
                 // Along the ray to its reach, from a disc round the hand widening to the wind's width.
                 float speed = WindSpeed * scale, reach = WindReach * scale;
                 windDust.startSpeed = speed;
                 windDust.startLifetime = reach / speed;
                 windDust.startSize = src.startSize * 0.35f * scale;   // at 0.8 the specks were blobs before the eye
-                // Its own drift (velocity and force over its life, in the object's frame) is the
-                // level object's; here the dust flies with the ray.
-                ParticleSystem.VelocityOverLifetimeModule vel = windDust.velocityOverLifetime;
-                vel.enabled = false;
-                ParticleSystem.ForceOverLifetimeModule force = windDust.forceOverLifetime;
-                force.enabled = false;
                 // Besiege's tint is a faint grey (alpha 0.29), lost against a bright sky in the headset.
                 Renderer dr = g.GetComponent<Renderer>();
                 if (dr != null && dr.sharedMaterial != null)
