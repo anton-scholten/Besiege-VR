@@ -27,6 +27,9 @@ namespace BesiegeVR
         int templateScene = -1;
         static readonly MethodInfo updateVisual = typeof(KeySelectorExtender).GetMethod("UpdateVisual", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         readonly List<KeyCode> keys = new List<KeyCode>();
+        /// <summary>The keys mapped on the simulating machine (empty while building).</summary>
+        public List<KeyCode> Keys { get { return wasSimulating ? keys : None; } }
+        static readonly List<KeyCode> None = new List<KeyCode>();
         readonly List<Renderer> rends = new List<Renderer>();
 
         public void Update()

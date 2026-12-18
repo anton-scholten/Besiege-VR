@@ -963,6 +963,8 @@ namespace BesiegeVR
                 subButtons.Update(fanUi);
                 keyMenu.Update();
                 godButtons.Update();
+                bindings.Update(VrSettings.ShowBindings && !screenMode, titleCamera != null && !IslandsShown(), IslandsShown(),
+                                MouseOnMenu(), sizeHeld, freeView, Link.Pad, keyMenu.Keys);
                 menusChanged = false;
                 VrProf.Mark("closebuttons");
                 TraceHover();
@@ -1623,6 +1625,7 @@ namespace BesiegeVR
             subButtons.Restore();
             godTools.Restore();
             hearing.Restore();
+            bindings.Restore();
             boxSelect.Restore();
             valueDrag.Restore();
             godButtons.Restore();
@@ -1651,6 +1654,7 @@ namespace BesiegeVR
 
         readonly VrGizmos gizmos = new VrGizmos();
         readonly VrHearing hearing = new VrHearing();
+        readonly VrBindings bindings = new VrBindings();
         readonly VrGameKeys gameKeys = new VrGameKeys();
         readonly VrOutline outline = new VrOutline();
 
@@ -3334,6 +3338,21 @@ namespace BesiegeVR
                 if (!Input.GetMouseButton(0)) boxArmed = false;
                 boxSelect.Update(level, origin, dir, aim && boxArmed && Input.GetMouseButton(0), aim && !MouseOnMenu(), scale);
             }
+        }
+
+        static int islandsLevel = -2;
+        static bool islandsShown;
+
+        // A world's islands (LevelSelect*), worked out once a scene: the name is a new string a read.
+        static bool IslandsShown()
+        {
+            int level = Application.loadedLevel;
+            if (level != islandsLevel)
+            {
+                islandsLevel = level;
+                islandsShown = Application.loadedLevelName.StartsWith("LevelSelect");
+            }
+            return islandsShown;
         }
 
         bool MouseOnMenu()

@@ -14,6 +14,25 @@ namespace BesiegeVR
         public string Url = "";
         public bool Clicked;
 
+        // A text button's colours (the update window's): `Rest`, and `Hover` while the mouse is on it.
+        public TextMesh Tint;
+        public Color Rest = Color.white, Hover = new Color(0.86f, 0.16f, 0.27f, 1f);   // Besiege's red
+
+        void OnMouseEnter()
+        {
+            if (Tint != null) Tint.color = Hover;
+        }
+
+        void OnMouseExit()
+        {
+            if (Tint != null) Tint.color = Rest;
+        }
+
+        void OnDisable()
+        {
+            if (Tint != null) Tint.color = Rest;
+        }
+
         void OnMouseUpAsButton()
         {
             Clicked = true;
@@ -25,6 +44,13 @@ namespace BesiegeVR
         /// ScaleOnMouseOver on one of Besiege's buttons), copied before it wakes.
         /// </summary>
         public static VrMeshButton Make(GameObject go, Component style, string url)
+        {
+            return Make(go, style, url, 0f);
+        }
+
+        /// <summary>As above, grown `grow` times under the mouse (0: as `style` grows). The scaler
+        /// reads its size in Awake, so it is set while the copy is still switched off.</summary>
+        public static VrMeshButton Make(GameObject go, Component style, string url, float grow)
         {
             BoxCollider box = go.GetComponent<BoxCollider>();
             if (box == null) box = go.AddComponent<BoxCollider>();
@@ -42,6 +68,8 @@ namespace BesiegeVR
                     if (f.Name != "objToScale") f.SetValue(scale, f.GetValue(style));
                 FieldInfo target = style.GetType().GetField("objToScale");
                 if (target != null) target.SetValue(scale, go.transform);
+                FieldInfo scaler = style.GetType().GetField("sizeScaler");
+                if (grow > 0f && scaler != null) scaler.SetValue(scale, grow);
             }
             VrMeshButton b = go.AddComponent<VrMeshButton>();
             b.Url = url ?? "";
@@ -140,13 +168,23 @@ namespace BesiegeVR
                 card.GetComponent<Renderer>().sharedMaterial = m;
             }
 
-            p.heading = Text(p.root.transform, "Heading", font, fontMaterial, new Vector3(0f, 0.75f, 0f), 44);
-            p.line = Text(p.root.transform, "Line", font, fontMaterial, new Vector3(0f, 0.2f, 0f), 26);
-            p.line.color = new Color(0.8f, 0.85f, 0.88f, 1f);
+            // Heading and line grey, one size; the buttons
+            // larger and white, red and grown under the mouse.
+            p.heading = Text(p.root.transform, "Heading", font, fontMaterial, new Vector3(0f, 0.7f, 0f), TextSize);
+            p.line = Text(p.root.transform, "Line", font, fontMaterial, new Vector3(0f, 0.2f, 0f), TextSize);
+            // "BY SPIDERLING"'s own grey is dark on the card: the lighter grey of Besiege's menu text.
+            p.heading.color = p.line.color = TextGrey;
             for (int i = 0; i < 3; i++)
-                p.labels[i] = Text(p.root.transform, "Button" + i, font, fontMaterial, new Vector3(-2f + 2f * i, -0.7f, 0f), 34);
+            {
+                p.labels[i] = Text(p.root.transform, "Button" + i, font, fontMaterial, new Vector3(-2f + 2f * i, -0.75f, 0f), ButtonSize);
+                p.labels[i].color = Color.white;
+            }
             return p;
         }
+
+        const int TextSize = 30, ButtonSize = 40;
+        static readonly Color TextGrey = new Color(0.62f, 0.63f, 0.65f, 1f);
+        const float ButtonGrow = 1.2f;   // the buttons' size under the mouse
 
         static TextMesh Text(Transform parent, string name, TextMesh style, Material material, Vector3 at, int size)
         {
@@ -170,7 +208,7 @@ namespace BesiegeVR
         {
             if (root == null) return;
             heading.text = head;
-            line.text = Wrap(text, 52);
+            line.text = Wrap(text, 46);
             string[] wanted = { a, b, c };
             List<int> on = new List<int>();
             for (int i = 0; i < 3; i++) if (wanted[i].Length > 0) on.Add(i);
@@ -181,7 +219,11 @@ namespace BesiegeVR
                 labels[i].text = wanted[i];
                 labels[i].gameObject.SetActive(wanted[i].Length > 0);
                 if (wanted[i].Length == 0) continue;
-                if (buttons[i] == null) buttons[i] = VrMeshButton.Make(labels[i].gameObject, VrMeshButton.TitleHoverStyle(), "");
+                if (buttons[i] == null)
+                {
+                    buttons[i] = VrMeshButton.Make(labels[i].gameObject, VrMeshButton.TitleHoverStyle(), "", ButtonGrow);
+                    buttons[i].Tint = labels[i];
+                }
                 else VrMeshButton.Fit(labels[i].GetComponent<BoxCollider>());
             }
             for (int k = 0; k < on.Count; k++)

@@ -172,3 +172,18 @@ more work, so check each on the G2 before calling it done. Tick a box only after
 - The sun beam is heard: a deep hum and a roar where it lands.
 - SteamVR's binding screen and "show bindings on controller" name what each control does now, per hand.
 - `tools/try-update.sh`: an update to try in the game, unpacked into a scratch folder.
+
+## Fixes after the twelfth 2026-12-17 report
+
+- The update window: heading and line one size in grey, the three buttons larger, white, growing and red
+  under the pointer; "Please restart Besiege to apply the update."
+- SteamVR still showed `click`, `move`, `arrange`: it shows action names, not their labels. The actions
+  are renamed after what they do. Second report about SteamVR's binding text. Saved SteamVR bindings for
+  Besiege reset once; on the G2 bind the menu button to Close again.
+- The renamed actions read as long sentences in SteamVR's callouts: shortened to `click_use`,
+  `delete_time_knob`, `turn_walk`, `play`, `rotate_resize`, `menu_back`, `focus_recenter`. Third report.
+- B and Y both read `rotate_resize`: one action served both hands. Each hand now has its own action
+  where the jobs differ (`rotate` / `resize`, `turn` / `walk`, `delete` / `time_knob`...). Fourth report.
+- Names with dashes for spaces and after each control's job (`click`, `simulation`, `timescale`,
+  `rotate-object`, `hold-size-zoom`), following the pointing hand from settings.txt; buttons without a job
+  are no longer bound, so SteamVR shows nothing on them. Fifth report.

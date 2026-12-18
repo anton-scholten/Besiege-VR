@@ -129,7 +129,7 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
 
 void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                          const WirePose* aim, const WirePose* const* hands, uint32_t recenters, const float* walk,
-                   const float* orbit, const float* knob, const WirePose* const* aims, uint32_t barFlags, uint32_t keys, float recenterSeconds, uint32_t pad, float dragX) {
+                   const float* orbit, const float* knob, const WirePose* const* aims, uint32_t barFlags, uint32_t keys, float recenterSeconds, uint32_t pad, float dragX, const uint8_t* bound) {
     uint8_t p[kPayloadSize] = {};
     put32(p, kMagic);
     put32(p + 4, record.id);
@@ -166,6 +166,10 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
     putF(p + 276, recenterSeconds);
     put32(p + 280, pad);
     putF(p + 284, dragX);
+    if (bound) {
+        flags |= kFlagBindings;
+        memcpy(p + 288, bound, 28);
+    }
     put32(p + 8, flags);
     if (aim) {
         for (int k = 0; k < 3; k++) putF(p + 112 + 4 * k, aim->pos[k]);

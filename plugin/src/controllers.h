@@ -111,6 +111,12 @@ public:
     void update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
                 uintptr_t window, bool focused, bool leftHanded, int pointerX, int pointerY, ControllerResult& out);
 
+    // What each of the mod's binding rows is bound to on each hand, as the runtime says now
+    // (xrEnumerateBoundSourcesForAction): out[hand * 14 + row * 2 + k], up to two inputs a row,
+    // kBound* codes (common.h), 0 for none. Rows: trigger, grip, A/X, B/Y, stick, stick click,
+    // menu. False until the runtime has bound a profile. Asked again every 2 s.
+    bool bindings(uint8_t out[28]);
+
     // A hand's aim pose at another time, e.g. the time the eyes are predicted for.
     bool aim(int hand, XrTime time, XrSpace space, XrPosef& pose);
     // Where a hand holds its controller (OpenXR's grip pose), for drawing it in the game.

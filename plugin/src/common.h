@@ -9,7 +9,7 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 288;
+inline constexpr size_t kPayloadSize = 316;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
@@ -20,6 +20,11 @@ inline constexpr uint32_t kFlagKnob = 64;      // the left grip holds the time k
 inline constexpr uint32_t kFlagLeftAim = 65536; // left controller's aim pose at offset 216: its ray is on no menu
 inline constexpr uint32_t kFlagRightAim = 131072; // right controller's aim pose at offset 244: its ray is on no menu
 inline constexpr uint32_t kFlagOnBar = 262144;  // a ray is on a fanned bar (TopBar, BottomBar) or a part raised from one
+// A bound input's kind (the part of its path after /input/), for the mod's binding icons.
+inline constexpr uint8_t kBoundTrigger = 1, kBoundGrip = 2, kBoundA = 3, kBoundB = 4, kBoundX = 5, kBoundY = 6,
+                         kBoundStick = 7, kBoundPad = 8, kBoundMenu = 9, kBoundSystem = 10, kBoundSelect = 11, kBoundOther = 12,
+                         kBoundDpadUp = 13, kBoundDpadDown = 14, kBoundDpadLeft = 15, kBoundDpadRight = 16, kBoundView = 17;
+inline constexpr uint32_t kFlagBindings = 1048576; // bytes 288-315 hold the actions' bound inputs (kBound*)
 inline constexpr uint32_t kFlagOnSkins = 524288; // the pointing ray is on the block bar's open skin list (or a part raised with it)
 // Besiege's keys the controllers hold down, at offset 272. The mod presses them inside the game
 // (the loader's patched Input.GetKey): keys sent through the X server went to whichever window had

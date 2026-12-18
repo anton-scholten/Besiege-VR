@@ -24,7 +24,7 @@ public:
     void publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, uint32_t eyeHeight, float refreshHz,
                  const WirePose* aim = nullptr, const WirePose* const* hands = nullptr, uint32_t recenters = 0,
                  const float* walk = nullptr, const float* orbit = nullptr,
-                 const float* knob = nullptr, const WirePose* const* aims = nullptr, uint32_t barFlags = 0, uint32_t keys = 0, float recenterSeconds = 0, uint32_t pad = 0, float dragX = -1e9f);
+                 const float* knob = nullptr, const WirePose* const* aims = nullptr, uint32_t barFlags = 0, uint32_t keys = 0, float recenterSeconds = 0, uint32_t pad = 0, float dragX = -1e9f, const uint8_t* bound = nullptr);
 
     // The runtime's controller models this frame: appended to every pose answer.
     void publishModels(const ModelFrame models[2]);

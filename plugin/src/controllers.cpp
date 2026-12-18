@@ -1,4 +1,7 @@
 #include <algorithm>
+#include <map>
+#include <fstream>
+#include "steamvr.h"
 #include "controllers.h"
 
 #include "xr_math.h"
@@ -111,11 +114,25 @@ struct Controllers::Impl {
     XrSession session = XR_NULL_HANDLE;
     Input* input = nullptr;
     bool ready = false;
+    uint8_t bound[28] = {};
+    bool boundKnown = false;
+    std::chrono::steady_clock::time_point boundAsked{};
 
     XrActionSet set = XR_NULL_HANDLE;
     XrAction aim = XR_NULL_HANDLE, gripPose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
              simulate = XR_NULL_HANDLE, close = XR_NULL_HANDLE, rotateAction = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE;
     XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    // Each button whose two hands do different jobs is two actions, one a hand, so SteamVR's binding
+    // screen writes each hand's own name by it (one action for both hands named B and Y alike). The
+    // members above are the right hand's; this gives the left hand's. Shared actions map to nothing.
+    std::map<XrAction, XrAction> lefts;
+    std::map<XrAction, int> onlyHand;   // actions of one hand only (`makeOnly`)
+    int pointing = 1;                   // the pointing hand when the actions were made (kRight unless left-handed)
+    XrAction forHand(XrAction action, int h) const {
+        if (h != 0) return action;   // kLeft is 0
+        std::map<XrAction, XrAction>::const_iterator it = lefts.find(action);
+        return it == lefts.end() ? action : it->second;
+    }
     XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};  // the latest head pose update() was given
@@ -229,16 +246,38 @@ struct Controllers::Impl {
         return p;
     }
 
-    XrAction makeAction(const char* name, const char* label, XrActionType type) {
+    XrAction makeAction(const char* name, const char* label, XrActionType type, int only = -1) {
         XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
         strncpy(ci.actionName, name, XR_MAX_ACTION_NAME_SIZE - 1);
         strncpy(ci.localizedActionName, label, XR_MAX_LOCALIZED_ACTION_NAME_SIZE - 1);
         ci.actionType = type;
-        ci.countSubactionPaths = 2;
-        ci.subactionPaths = hand;
+        ci.countSubactionPaths = only < 0 ? 2 : 1;
+        ci.subactionPaths = only < 0 ? hand : &hand[only];
         XrAction action = XR_NULL_HANDLE;
         if (XR_FAILED(xrCreateAction(set, &ci, &action))) fprintf(stderr, "[vr] cannot create action %s\n", name);
         return action;
+    }
+
+    // The pointing hand's action and the other hand's (see `lefts`); returns the right hand's.
+    XrAction makePair(const char* pointName, const char* pointLabel, const char* otherName, const char* otherLabel, XrActionType type) {
+        bool rightPoints = pointing == 1;
+        XrAction right = makeAction(rightPoints ? pointName : otherName, rightPoints ? pointLabel : otherLabel, type, 1);
+        XrAction left = makeAction(rightPoints ? otherName : pointName, rightPoints ? otherLabel : pointLabel, type, 0);
+        lefts[right] = left;
+        return right;
+    }
+
+    // An action of the pointing hand only: the other hand's button has no job, so it is not bound
+    // and SteamVR's callouts leave it out.
+    XrAction makeOnly(const char* name, const char* label, XrActionType type) {
+        XrAction a = makeAction(name, label, type, pointing);
+        onlyHand[a] = pointing;
+        return a;
+    }
+
+    bool boundOn(XrAction action, int h) const {
+        std::map<XrAction, int>::const_iterator it = onlyHand.find(action);
+        return it == onlyHand.end() || it->second == h;
     }
 
     // `left`/`right` name each action's input path per hand (null: that hand lacks it).
@@ -252,20 +291,20 @@ struct Controllers::Impl {
     void suggest(const char* profile, const std::vector<Binding>& list) {
         std::vector<XrActionSuggestedBinding> bindings;
         for (const Binding& b : list) {
-            if (b.left) bindings.push_back({b.action, path(std::string("/user/hand/left/") + b.left)});
-            if (b.right) bindings.push_back({b.action, path(std::string("/user/hand/right/") + b.right)});
+            if (b.left && boundOn(b.action, 0)) bindings.push_back({forHand(b.action, 0), path(std::string("/user/hand/left/") + b.left)});
+            if (b.right && boundOn(b.action, 1)) bindings.push_back({b.action, path(std::string("/user/hand/right/") + b.right)});
         }
         XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         sb.interactionProfile = path(profile);
         sb.countSuggestedBindings = uint32_t(bindings.size());
         sb.suggestedBindings = bindings.data();
-        if (XR_FAILED(xrSuggestInteractionProfileBindings(instance, &sb)))
-            fprintf(stderr, "[vr] runtime refused bindings for %s\n", profile);
+        XrResult r = xrSuggestInteractionProfileBindings(instance, &sb);
+        if (XR_FAILED(r)) fprintf(stderr, "[vr] runtime refused bindings for %s (%d)\n", profile, int(r));
     }
 
     float getFloat(XrAction action, int h) {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-        gi.action = action;
+        gi.action = forHand(action, h);
         gi.subactionPath = hand[h];
         XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
         if (XR_FAILED(xrGetActionStateFloat(session, &gi, &state)) || !state.isActive) return 0;
@@ -273,8 +312,10 @@ struct Controllers::Impl {
     }
 
     bool getBool(XrAction action, int h) {   // h -1: either hand
+        if (h < 0 && lefts.count(action)) return getBool(action, 0) || getBool(action, 1);
+        if (h >= 0 && !boundOn(action, h)) return false;
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-        gi.action = action;
+        gi.action = forHand(action, h);
         gi.subactionPath = h < 0 ? XR_NULL_PATH : hand[h];
         XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
         if (XR_FAILED(xrGetActionStateBoolean(session, &gi, &state)) || !state.isActive) return false;
@@ -283,7 +324,7 @@ struct Controllers::Impl {
 
     XrVector2f getStick(int h) {
         XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-        gi.action = stick;
+        gi.action = forHand(stick, h);
         gi.subactionPath = hand[h];
         XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
         if (XR_FAILED(xrGetActionStateVector2f(session, &gi, &state)) || !state.isActive) return {0, 0};
@@ -438,25 +479,42 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.hand[kLeft] = m.path("/user/hand/left");
     m.hand[kRight] = m.path("/user/hand/right");
 
-    // The labels are what SteamVR's binding screen and its "show bindings on controller" write by
-    // each input, so they say what the control does now, for the pointing hand and for the other
-    // (the right hand points; left-handed mode swaps them). The action names stay as they were, or
-    // bindings players saved in SteamVR would lose them.
-    m.aim = m.makeAction("aim", "Pointer (ray)", XR_ACTION_TYPE_POSE_INPUT);
-    m.gripPose = m.makeAction("grip", "Hand pose (swords, controller model)", XR_ACTION_TYPE_POSE_INPUT);
-    m.trigger = m.makeAction("click", "Trigger: click, drag, box select, god tool (pointing hand); carry menus by their handles", XR_ACTION_TYPE_FLOAT_INPUT);
-    m.squeeze = m.makeAction("right_click", "Grip: right click on menus, delete in the world (pointing hand); time scale knob (other hand)", XR_ACTION_TYPE_FLOAT_INPUT);
-    m.stick = m.makeAction("move", "Stick: turn and rise (pointing hand); walk (other hand)", XR_ACTION_TYPE_VECTOR2F_INPUT);
-    // Simulate and close are actions of their own, so SteamVR's binding screen can put them
-    // anywhere. Simulate is bound to both hands' bottom face button (A, X) and read from the
-    // pointing hand's only (left-handed mode swaps the hands); close from either hand.
-    m.simulate = m.makeAction("simulate", "Start / stop the simulation (Space, pointing hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    m.rotateAction = m.makeAction("rotate", "Rotate the block to place, R (pointing hand); hold: stick sizes world and zooms (other hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    m.close = m.makeAction("close", "Close / back, pause menu (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    // Stick clicks. Walking hand: Besiege's camera reset; pointing hand: a middle click (centre the
-    // camera on what it points at), held 2 s the camera reset. The action keeps its old name,
-    // "arrange", so bindings players saved in SteamVR still find it.
-    m.stickClick = m.makeAction("arrange", "Stick click: follow what you point at; hold 1.5 s: recenter, stop following (pointing hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    // SteamVR's binding screen and its "show bindings on controller" write the action *names* by each
+    // input, not the localized names (measured, SteamVR 2.19), so the names are short and say what
+    // the control does. OpenXR allows only a-z, 0-9, '-', '_' and '.' in them: no spaces or capitals.
+    // Where the hands' jobs differ each hand has an action of its own, named for its job: which hand
+    // points is read from the mod's settings.txt here (left-handed mode set during a headset session
+    // swaps the jobs at once, the names at the next one). `makeOnly` makes an action for one hand
+    // alone (no suggestion for the other, so SteamVR draws nothing there); none uses it now. Renaming one drops it from every binding players saved in SteamVR. No two
+    // labels may be alike: the runtime refuses the action (XR_ERROR_LOCALIZED_NAME_DUPLICATED) and
+    // every profile that names it.
+    m.aim = m.makeAction("pointer", "Pointer (ray)", XR_ACTION_TYPE_POSE_INPUT);
+    m.gripPose = m.makeAction("hand", "Hand pose (swords, controller model)", XR_ACTION_TYPE_POSE_INPUT);
+    m.lefts.clear();
+    m.onlyHand.clear();
+    {
+        m.pointing = 1;
+        std::ifstream f(configFile("settings.txt"));
+        std::string line;
+        while (std::getline(f, line))
+            if (line.compare(0, 11, "leftHanded=") == 0) m.pointing = line.compare(11, 4, "true") == 0 ? 0 : 1;
+        if (m.pointing == 0) fprintf(stderr, "[vr] left-handed: the left hand points\n");
+    }
+    m.trigger = m.makePair("click", "Click, drag, box select, god tool; carry menus by their handles",
+                           "grab-menu", "Carry menus by their handles", XR_ACTION_TYPE_FLOAT_INPUT);
+    m.squeeze = m.makePair("delete", "Right click on menus, delete in the world",
+                           "timescale", "Time scale knob (turn the wrist)", XR_ACTION_TYPE_FLOAT_INPUT);
+    m.stick = m.makePair("turn-rise", "Turn, and up and down; with the other hand's Y held: size and zoom",
+                         "walk", "Walk", XR_ACTION_TYPE_VECTOR2F_INPUT);
+    // The other hand's A/X and stick click have no job of their own: named as what they are for, a
+    // machine key (VrPad), so players see them free to map.
+    m.simulate = m.makePair("simulation", "Start / stop the simulation (Space)",
+                            "machine-key-x", "Free: a machine key (X)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.rotateAction = m.makePair("rotate-object", "Rotate the block to place (R)",
+                                "hold-size-zoom", "Hold: the other stick sizes the world and zooms", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.close = m.makeAction("menu", "Close / back, pause menu (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.stickClick = m.makePair("focus-recenter", "Follow what you point at; hold 1.5 s: recenter",
+                              "machine-key-stick", "Free: a machine key (stick click)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
@@ -565,6 +623,78 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
 
     m.ready = true;
     return true;
+}
+
+static uint8_t boundKind(const std::string& path) {
+    const size_t at = path.find("/input/");
+    if (at == std::string::npos) return kBoundOther;
+    std::string c = path.substr(at + 7);
+    c = c.substr(0, c.find('/'));
+    if (c == "trigger") return kBoundTrigger;
+    if (c == "squeeze") return kBoundGrip;
+    if (c == "a") return kBoundA;
+    if (c == "b") return kBoundB;
+    if (c == "x") return kBoundX;
+    if (c == "y") return kBoundY;
+    if (c == "thumbstick" || c == "joystick") return kBoundStick;
+    if (c == "trackpad") return kBoundPad;
+    if (c == "menu" || c == "application_menu" || c == "back") return kBoundMenu;
+    if (c == "view") return kBoundView;
+    if (c == "dpad_up") return kBoundDpadUp;
+    if (c == "dpad_down") return kBoundDpadDown;
+    if (c == "dpad_left") return kBoundDpadLeft;
+    if (c == "dpad_right") return kBoundDpadRight;
+    if (c == "system" || c == "home") return kBoundSystem;
+    if (c == "select") return kBoundSelect;
+    return kBoundOther;
+}
+
+bool Controllers::bindings(uint8_t out[28]) {
+    Impl& m = *impl_;
+    if (!m.ready) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (m.boundAsked.time_since_epoch().count() != 0 && now - m.boundAsked < std::chrono::seconds(2)) {
+        memcpy(out, m.bound, 28);
+        return m.boundKnown;
+    }
+    m.boundAsked = now;
+    const XrAction rows[7] = {m.trigger, m.squeeze, m.simulate, m.rotateAction, m.stick, m.stickClick, m.close};
+    const char* prefix[2] = {"/user/hand/left/", "/user/hand/right/"};
+    uint8_t got[28] = {};
+    bool any = false;
+    for (int h = 0; h < 2; h++)
+        for (int r = 0; r < 7; r++) {
+            XrAction a = m.forHand(rows[r], h);
+            if (a == XR_NULL_HANDLE) continue;
+            XrBoundSourcesForActionEnumerateInfo info{XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO};
+            info.action = a;
+            XrPath paths[8];
+            uint32_t n = 0;
+            if (XR_FAILED(xrEnumerateBoundSourcesForAction(m.session, &info, 8, &n, paths))) continue;
+            int k = 0;
+            for (uint32_t i = 0; i < n && k < 2; i++) {
+                char name[XR_MAX_PATH_LENGTH] = {};
+                uint32_t len = 0;
+                if (XR_FAILED(xrPathToString(m.instance, paths[i], sizeof name, &len, name))) continue;
+                std::string p = name;
+                if (p.compare(0, strlen(prefix[h]), prefix[h]) != 0) continue;
+                const uint8_t kind = boundKind(p);
+                if (k == 1 && got[h * 14 + r * 2] == kind) continue;  // click and touch of one button
+                got[h * 14 + r * 2 + k++] = kind;
+                any = true;
+            }
+        }
+    if (any && memcmp(got, m.bound, 28) != 0) {
+        std::string line;
+        for (int i = 0; i < 28; i++) line += std::to_string(got[i]) + (i % 2 ? (i % 14 == 13 ? " | " : " ") : ",");
+        fprintf(stderr, "[vr] bound inputs (trigger grip bottom top stick click menu; left | right): %s\n", line.c_str());
+    }
+    if (any) {
+        memcpy(m.bound, got, 28);
+        m.boundKnown = true;
+    }
+    memcpy(out, m.bound, 28);
+    return m.boundKnown;
 }
 
 bool Controllers::aim(int hand, XrTime time, XrSpace space, XrPosef& pose) {

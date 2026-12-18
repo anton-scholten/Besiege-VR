@@ -46,13 +46,13 @@ Optional parameters, all about Besiege's menus:
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 288 bytes, little-endian:
+Answer `200`, 316 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
 | 0 | u32 | magic `0x31525642` ("BVR1") |
 | 4 | u32 | pose id, increments every headset frame |
-| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15); bit 18 = a ray is on a fanned bar (`TopBar`, `BottomBar`) or a part raised from one: the bars keep their clicks though the mouse's pixel lies in a window's rectangle too; bit 19 = the pointing ray is on the block bar's open skin list (`UpBottomBar_skins`) or a part raised with it: with bit 18 and not 19 the mod sends the list's colliders away (it lies over the tools in the game window) and closes it on a click |
+| 8 | u32 | flags: bit 0 = orientation tracking valid; bits 8-15 = how often the runtime recentred (mod 256): the mod recentres when it changes (no other flag may use bits 8-15); bit 18 = a ray is on a fanned bar (`TopBar`, `BottomBar`) or a part raised from one: the bars keep their clicks though the mouse's pixel lies in a window's rectangle too; bit 19 = the pointing ray is on the block bar's open skin list (`UpBottomBar_skins`) or a part raised with it: with bit 18 and not 19 the mod sends the list's colliders away (it lies over the tools in the game window) and closes it on a click; bit 20 = the bound inputs at 288 are valid (the runtime has bound a profile) |
 | 12 | u32 | runtime's recommended eye width |
 | 16 | u32 | recommended eye height |
 | 20 | f32 | display refresh, Hz |
@@ -70,6 +70,7 @@ Answer `200`, 288 bytes, little-endian:
 | 276 | f32 | the right stick held for a camera reset: seconds so far, 0 when not held or once the reset (`F1`, at 1.5 s) went out. The mod shows its countdown dial from 0.3 s |
 | 280 | u32 | raw controller inputs, for machine keys and the world size: left hand bits 0-15, right hand 16-31 (not swapped by left-handed mode); per hand 1 trigger, 2 grip, 4 A/X (the simulate action), 8 B/Y (the rotate action), 16 stick click, 32 menu (the close action), 64/128/256/512 stick up/down/left/right (past 0.6). Read from the existing actions, so a saved SteamVR binding needs no new ones |
 | 284 | f32 | the pointing hand's x on the menu it is on or holds (captured), in game pixels, not held inside the window as the mouse is; -1e9 when on no menu. The mod drags value boxes by it |
+| 288 | 28 × u8 | what each of the bindings panels' rows is bound to, as the runtime says (`xrEnumerateBoundSourcesForAction`, asked every 2 s), if flags bit 20: `[hand × 14 + row × 2 + k]`, hands left then right, rows trigger, grip, A/X, B/Y, stick, stick click, menu, up to two inputs a row; each the part of the input's path after `/input/`: 0 none, 1 trigger, 2 squeeze, 3 a, 4 b, 5 x, 6 y, 7 thumbstick, 8 trackpad, 9 menu (application_menu, back), 10 system (home), 11 select, 12 other, 13-16 dpad up, down, left, right, 17 view (`kBound*` in common.h, `VrBindingIcons`) |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -95,7 +96,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 288 bytes:
+does, Monado does not), the answer continues after the 316 bytes:
 
 | Size | Field |
 | --- | --- |

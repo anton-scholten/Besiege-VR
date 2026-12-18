@@ -75,6 +75,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrPad.cs                  controller inputs as machine keys (Joystick7Button0-19), mapped in Besiege's key mapper
     VrValueDrag.cs            value boxes dragged left and right with the trigger, over a ruler of snap marks
     VrRulers.cs               the rulers' marks and ranges, per field, from Rulers/*.txt
+    VrBindings.cs             each controller's buttons and their jobs now, a menu beside each hand
+    VrBindingIcons.cs         the inputs' pictures for it (ring with A, stick with L...), drawn in code
     VrTestCommands.cs         BESIEGEVR_CMD=1: commands from cmd.txt for a test game kept running (tools/testgame.sh)
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
   Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
@@ -1033,8 +1035,7 @@ is held past 0.3 s (`maxFocusTime`) or the cursor travels 200 px. Held 1.5 s (`k
 (the middle click went out at the press): from 0.3 s the time knob's dial counts it down ("1.2 s",
 "RECENTER" over "VIEW", centred; offset 276, `VrTimeArcs.Recenter`), and it goes at the reset or when the stick is
 let go. The other hand's stick click does nothing (it tapped `F1`, which the held right stick
-does as well). The stick click action keeps its old name, `arrange`, so bindings saved in SteamVR
-still find it.
+does as well). Its OpenXR action is `focus-recenter`.
 The walk, the mod's own, would keep the player off that camera, so a middle click or `F1` eases it
 back to nothing (`ReturnOnFocus`). On the title both axes turn the
 planet, and with it every orbit, as a right-button drag does (`PlanetRotateMouse`'s Rigidbodies:
@@ -1329,11 +1330,28 @@ instance, forgotten every 4 s and in each new scene). Loop over a transform's ch
 bar's search field and skin picker are kept once found (`VrFanUi.FindKept`), not looked up by
 name through every block twice a frame. `BESIEGEVR_PROFILE=alloc` shows each section's kilobytes.
 
-**The actions' labels say what each control does** (`makeAction`'s `localizedActionName`): SteamVR's
-binding screen and its "show bindings on controller" write them by each input, so they name both hands'
-jobs ("Grip: right click on menus, delete in the world (pointing hand); time scale knob (other hand)").
-The action names (`click`, `right_click`, `move`, `arrange`...) never change: saved bindings find them by
-name. The WMR controller's trackpad click is simulate (it has no face buttons).
+**The actions' names say what each control does.** SteamVR's binding screen and its "show bindings on
+controller" write the action *name* by each input, not its `localizedActionName` (SteamVR 2.19; the
+labels changed and the screen did not). So the names say what each control does, short (sentences of 30-45 characters
+were too long for the callouts), in OpenXR's `a-z0-9-_.` (no spaces or capitals: dashes stand for spaces).
+Where the hands' jobs differ each hand has an action of its own (`makePair`, `lefts`, `forHand`): one
+action bound to both hands showed the same name on B and Y. Which hand points is read from settings.txt
+when the actions are made (`pointing`), so the names follow the player's hands; left-handed mode switched
+during a headset session swaps the jobs at once and the names and the pointing hand's own buttons at the
+next session. Pointing hand / other hand: trigger `click` / `grab-menu`, grip `delete` / `timescale`,
+stick `turn-rise` / `walk`, B (Y) `rotate-object` / `hold-size-zoom`, A (X) `simulation` /
+`machine-key-x`, stick click `focus-recenter` / `machine-key-stick` (the other hand's two have no job of
+the mod's and are bound only so a machine can take them, `VrPad`; with no action they reached neither
+SteamVR's callouts nor the game); both: menu `menu`, poses `pointer`, `hand`.
+SteamVR's callouts are one still picture per binding, so a combination cannot change them while a button
+is held; it is written into the names (`hold-size-zoom`). The localized names are sentences for runtimes
+that show them, and no two may be alike: the runtime refuses the second action
+(`XR_ERROR_LOCALIZED_NAME_DUPLICATED`) and with it every profile that names it. They were `click`,
+`right_click`, `move`, `simulate`, `rotate`, `close`, `arrange`, `aim`, `grip` until 2026-12-17, then
+long sentences and short shared names for a day; renaming dropped the actions from every binding players
+had saved in SteamVR, which then goes back to the suggested ones (on the G2 the menu button must be bound
+again, below). Rename again only for as good a reason. The WMR controller's trackpad
+click is simulate (it has no face buttons).
 
 **Controllers bind through every common profile.** `controllers.cpp` suggests the same actions for
 Index, Touch, Vive, WMR, the simple controller and, behind their extensions when the runtime offers
@@ -1383,13 +1401,36 @@ machine (`LevelEditor.AddEntity(1002, …)`) and picks the level's move tool (`S
 box is the level objects'.
 
 **On the G2 through Oasis, SteamVR's generated binding misses the menu button.** The plugin suggests
-`/input/menu/click` for `close` on `hp/mixed_reality_controller`; SteamVR writes that into its generated
+`/input/menu/click` for `menu` on `hp/mixed_reality_controller`; SteamVR writes that into its generated
 binding (`~/.local/share/Steam/config/openxr/steam.app.346010_hpmotioncontroller_<n>_binding.json`) as
 `/user/hand/*/input/menu`, but the Oasis driver's controller has `/input/application_menu` and no
 `/input/menu`, so the menu button did nothing. Changing those two paths to `application_menu` in that
 file (or binding Close in SteamVR's binding screen) is the fix; SteamVR may write a new numbered file
 when the suggested bindings change.
 
+
+**Each controller's bindings stand beside it** (`VrBindings`, `showBindings`, "Show bindings on
+controllers" in the VR MOD tab, on by default). Two HUD children, `VRBindings_L` and `VRBindings_R`
+(`Title_` before them on the title, under `HUD Cam`), rows over black: the input as a small picture
+(`VrBindingIcons`, drawn once from signed distances, white on clear: a ring with A, B, X or Y; a stick,
+a trackpad, a trigger (tall tab) or a grip (wide tab) with L or R; its click with the middle filled and
+the letter dark; menu, system, view and the d-pad's arms), then its job in Besiege's font, both Besiege's
+red while it is held (`Link.Pad`). The pictures are what the runtime has bound each action to on that
+hand (`Controllers::bindings`, `xrEnumerateBoundSourcesForAction` every 2 s, bytes 288-315 of the pose
+answer), so they follow any controller and any rebinding in SteamVR; a row bound to nothing is not
+listed (Index has no rotate button, Touch no right menu). Before the runtime has bound a profile
+(Monado's simulated headset) the Touch layout stands in; `BESIEGEVR_TEST_BOUND=touch|hp|index|vive|wmr|frame|simple`
+shows a profile's suggested layout instead. Only buttons with a job are
+listed, and the jobs follow the state: on a menu the trigger clicks and the grip right-clicks, in the
+world they select and delete, while simulating the trigger is the god tool, A reads STOP and B (rotate)
+goes; the other hand's Y held turns the pointing stick's row into world size and zoom; free view turns,
+a tied view orbits; the title and the islands keep only what works there. A button mapped on the
+simulating machine (`VrKeyMenu.Keys` against `VrPad.Code`) adds "MACHINE KEY", or is listed for it
+alone. Texts are set and the panel laid out again only when a row changes. The plugin (`handLabels`)
+stands each 6 cm out from its controller's aim pose on the outer side (`handLabelPose`), at 0.3 mm a
+pixel, facing the head, upright; rounded like the level title (`roundedMenu`), no handles, no hits,
+never in panes.txt. SteamVR's own callouts are one still picture per binding and cannot follow any of
+this.
 
 **Controller inputs are machine keys** (`VrPad`). The plugin sends every hand's trigger, grip, face
 buttons, stick click, menu and stick directions as raw bits (offset 280), read from the actions it

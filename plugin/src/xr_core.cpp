@@ -1522,7 +1522,7 @@ struct XrHelper::Impl {
             }
             // A menu with a place of its own gets its handles painted around it.
             auto st = states.find(p.name);
-            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && !viewFixed(p.name) && st != states.end() &&
+            const bool framed = backend.framesPanes() && p.lift == 0 && !p.softKey && !fixedWindow(p.name) && !viewFixed(p.name) && !handLabels(p.name) && st != states.end() &&
                                 p.rect.w > 0 && p.rect.h > 0;
             // A fixed window that was closed (unseen for a while) opens in front again.
             if (p.lift == 0 && fixedWindow(p.name) && headValid && st != states.end() && frameCount - pane.lastSeen > 30) {
@@ -1710,7 +1710,27 @@ struct XrHelper::Impl {
     // A level's opening name and description (LevelTitle) has no background of its own: the
     // translucent floor every menu gets is its card, so it gets round corners like the fanned
     // tiles' (16 of 64), and no blur behind it, which would show a square corner.
-    static bool roundedMenu(const std::string& name) { return name == "LevelTitle" || name == "WinScreen"; }
+    static bool roundedMenu(const std::string& name) { return name == "LevelTitle" || name == "WinScreen" || handLabels(name); }
+
+    // The controllers' bindings (VRBindings_L, VRBindings_R, the mod's VrBindings; "Title_" before
+    // them on the title): beside each controller on its outer side, facing the head, upright, at a
+    // fixed size. No handles, no clicks.
+    static bool handLabels(const std::string& name) {
+        const size_t n = name.size();
+        return n >= 12 && name.compare(n - 12, 11, "VRBindings_") == 0 && (name[n - 1] == 'L' || name[n - 1] == 'R');
+    }
+    static constexpr float kLabelMpp = 0.0003f;    // metres a pixel of the mod's panel
+    static constexpr float kLabelGap = 0.06f;      // metres from the controller to the panel's inner edge
+    XrPosef handLabelPose(int h, float width) const {
+        const V3 at = add(of(handPose[h].position), rotate(handPose[h].orientation, {0, 0, 0.04f}));
+        const V3 eye = of(head.position);
+        XrPosef pose;
+        pose.orientation = facing(at, eye);
+        const V3 right = rotate(pose.orientation, {1, 0, 0});
+        const float out = (kLabelGap + width * 0.5f) * (h == 0 ? -1.0f : 1.0f);
+        pose.position = xr(add(at, mul(right, out)));
+        return pose;
+    }
 
     // The time knob's dial (VRTimeKnob, the mod's): shown while the left grip turns it, in the
     // middle of the view a little below the line of sight, fixed to the head. No handles, no clicks.
@@ -2041,6 +2061,22 @@ struct XrHelper::Impl {
             t.width = l->second.rect.w * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.height = l->second.rect.h * mpp * sizeFactor(l->first, s->second, l->second.rect.w);
             t.rect = l->second.rect;
+            if (handLabels(p.name)) {
+                const int h = p.name.back() == 'L' ? 0 : 1;
+                if (!handValid[h]) continue;   // that controller is not tracked
+                t.width = l->second.rect.w * kLabelMpp;
+                t.height = l->second.rect.h * kLabelMpp;
+                t.pose = handLabelPose(h, t.width);
+                static int logged = 0;
+                if (logged < 4 && getenv("BESIEGEVR_TRACE_LABELS")) {
+                    logged++;
+                    fprintf(stderr, "[vr] labels %d: head %.2f %.2f %.2f hand %.2f %.2f %.2f panel %.2f %.2f %.2f w %.2f\n", h,
+                            head.position.x, head.position.y, head.position.z, handPose[h].position.x, handPose[h].position.y,
+                            handPose[h].position.z, t.pose.position.x, t.pose.position.y, t.pose.position.z, t.width);
+                }
+                t.back = false;
+                t.noHit = true;
+            }
             {
                 float nd = settingsDistance(p.name, s->second, t.width, t.height, mpp);
                 if (nd > 0 && !t.back) {
@@ -2065,7 +2101,7 @@ struct XrHelper::Impl {
             t.seeThrough = p.keyed || translucentMenu(p) || knobDial(p.name);
             t.modal = modalWindow(p.name);
             out.push_back(t);
-            if (fixedWindow(p.name) || t.back || viewFixed(p.name)) continue;  // no handles (none on a back either)
+            if (fixedWindow(p.name) || t.back || viewFixed(p.name) || handLabels(p.name)) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
             // The title's logo and corner menus (see-through text) keep their place: handles
             // there sat on the text.
@@ -2573,8 +2609,10 @@ struct XrHelper::Impl {
                 if (!n.empty() && t.name == n && (t.name == "UpBottomBar_skins" || t.popup == "UpBottomBar_skins")) barFlags |= kFlagOnSkins;
         }
         const float orbit[2] = {result.orbitX, result.orbitY};
+        uint8_t bound[28];
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
-                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, barFlags, result.keys, result.recenterSeconds, result.pad, result.dragX);
+                     result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, barFlags, result.keys, result.recenterSeconds, result.pad, result.dragX,
+                     haveControllers && controllers.bindings(bound) ? bound : nullptr);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

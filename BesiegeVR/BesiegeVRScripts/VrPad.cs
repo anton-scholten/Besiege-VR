@@ -60,6 +60,20 @@ namespace BesiegeVR
             if (addKey == null) VrLog.Warn("pad: no InputManager.AddKey: the key mapper cannot take controller buttons");
         }
 
+        /// <summary>The key a controller input stands for (hand 0 left, 1 right; input 0-9:
+        /// trigger, grip, bottom and top face button, stick click, menu, stick up, down, left, right).</summary>
+        public static KeyCode Code(int hand, int input)
+        {
+            Init();
+            return codes[hand * PerHand + input];
+        }
+
+        /// <summary>The input is down in `pad` (VrLink.Pad).</summary>
+        public static bool Held(uint pad, int hand, int input)
+        {
+            return Down(pad, hand * PerHand + input);
+        }
+
         /// <summary>The input `index` (0-19) is down in `pad`.</summary>
         static bool Down(uint pad, int index)
         {

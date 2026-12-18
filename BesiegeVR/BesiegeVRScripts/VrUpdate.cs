@@ -191,7 +191,7 @@ namespace BesiegeVR
                     panel.Show("UPDATING BESIEGE VR", message, "", "", "");
                     break;
                 case Done:
-                    panel.Show("BESIEGE VR " + latestTag.ToUpper() + " IS INSTALLED", "RESTART BESIEGE TO USE IT. UNTIL THEN THIS VERSION GOES ON.",
+                    panel.Show("BESIEGE VR " + latestTag.ToUpper() + " IS INSTALLED", "PLEASE RESTART BESIEGE TO APPLY THE UPDATE.",
                                "", "WHAT'S NEW", "OK");
                     break;
                 case Failed:

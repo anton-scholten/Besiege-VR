@@ -23,6 +23,7 @@ namespace BesiegeVR
         public const int SizeWithRecenter = 280;
         public const int SizeWithPad = 284;
         public const int SizeWithDragX = 288;
+        public const int SizeWithBindings = 316;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
@@ -33,7 +34,8 @@ namespace BesiegeVR
         public const uint FlagLeftAim = 65536u;
         public const uint FlagRightAim = 131072u;
         public const uint FlagOnBar = 262144u;   // a ray is on a fanned bar or a part raised from one
-        public const uint FlagOnSkins = 524288u; // the pointing ray is on the block bar's open skin list
+        public const uint FlagOnSkins = 524288u;
+        public const uint FlagBindings = 1048576u; // the actions' bound inputs follow the drag x // the pointing ray is on the block bar's open skin list
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
         public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last
 
@@ -62,6 +64,10 @@ namespace BesiegeVR
         public float RecenterSeconds;
         /// <summary>Every controller input as held (VrPad bits; the right hand shifted by 16).</summary>
         public uint Pad;
+        /// <summary>What each binding row is bound to: [hand * 14 + row * 2 + k], VrBindings' kinds,
+        /// 0 for none; valid while BoundKnown.</summary>
+        public readonly byte[] Bound = new byte[28];
+        public bool BoundKnown;
         /// <summary>The pointing hand's x on its menu in game pixels, not held inside the window (the
         /// mouse is): a value drag goes on past the window's edge. NaN while it is on no menu.</summary>
         public float DragX = float.NaN;
@@ -196,6 +202,8 @@ namespace BesiegeVR
             Pad = d.Length >= SizeWithPad && U32(d, SizeWithRecenter) != ModelMagic ? U32(d, SizeWithRecenter) : 0u;
             float dx = d.Length >= SizeWithDragX && models0(d) ? F32(d, SizeWithPad) : -1e9f;
             DragX = dx > -1e8f ? dx : float.NaN;
+            BoundKnown = (Flags & FlagBindings) != 0 && d.Length >= SizeWithBindings && models0(d);
+            if (BoundKnown) System.Buffer.BlockCopy(d, SizeWithDragX, Bound, 0, 28);
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
             for (int h = 0; h < 2; h++)
@@ -216,6 +224,7 @@ namespace BesiegeVR
             if (models == SizeWithKeys && d.Length >= SizeWithRecenter && U32(d, SizeWithKeys) != ModelMagic) models = SizeWithRecenter;
             if (models == SizeWithRecenter && d.Length >= SizeWithPad && U32(d, SizeWithRecenter) != ModelMagic) models = SizeWithPad;
             if (models == SizeWithPad && d.Length >= SizeWithDragX && U32(d, SizeWithPad) != ModelMagic) models = SizeWithDragX;
+            if (models == SizeWithDragX && d.Length >= SizeWithBindings && U32(d, SizeWithDragX) != ModelMagic) models = SizeWithBindings;
             ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
