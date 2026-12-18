@@ -77,6 +77,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrRulers.cs               the rulers' marks and ranges, per field, from Rulers/*.txt
     VrBindings.cs             each controller's buttons and their jobs now, a menu beside each hand
     VrBindingIcons.cs         the inputs' pictures for it (ring with A, stick with L...), drawn in code
+    VrMultiverse.cs           the multiverse screen's world held still for the eyes, the player among its bridges
+    VrDiag.cs                 game.log (Unity's log, kept in the config folder), the startup block, `vr report`
     VrTestCommands.cs         BESIEGEVR_CMD=1: commands from cmd.txt for a test game kept running (tools/testgame.sh)
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
   Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
@@ -84,8 +86,13 @@ loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Inpu
                               and Application.OpenURL, starts BesiegeVR.dll; in Assembly-CSharp
                               MKey.get_Value (analogue keys), and for tests only
                               (BESIEGEVR_TEST_NOWORKSHOP=1) WorkshopModSource.GetMods
-third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
-plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
+third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); windows/: winhttp.dll and
+                              doorstop_config.ini; see its README
+plugin/                       C++17, libbesiegevr.so / besiegevr.dll (CMake target besiegevr)
+  cmake/mingw-w64.cmake       the Windows cross-build's toolchain (tools/build-windows.sh)
+  src/export.h                BVR_EXPORT: what the plugin exports, on either system
+  src/gl_api.h, gl_win.cpp    OpenGL past 1.1 loaded through wglGetProcAddress on Windows
+  src/input_win.*             injecting input on Windows: SendInput, SetCursorPos
   src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
                               BESIEGEVR_OPTIONS, one headset session at a time
   src/steamvr.*               is SteamVR running, the config folder
@@ -99,12 +106,14 @@ plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/xr_math.h               pose arithmetic for placing menus
   src/group.h                 button groups: row layout, slot -> window pixel
   src/x11_errors.*            X error handler, chained to Unity's, for our threads only
-  src/fetch.cpp               HTTPS GET for the updater through the system's libcurl (bvr_fetch_*)
+  src/fetch.cpp               HTTPS GET for the updater through the system's libcurl, WinHTTP on Windows (bvr_fetch_*)
   third_party/openxr/         OpenXR 1.1.63 headers (render model extensions)
 tools/build.sh                compiles the mod and the loader with Besiege's own compiler
 tools/verify-build.sh         run after editing any .cs
 tools/install.sh              builds both, links (or --copy) them into the game folder, with doorstop
 tools/package.sh              a release tarball laid out as the game folder
+tools/build-windows.sh        the plugin for Windows with mingw-w64 (plugin/build-windows/besiegevr.dll)
+tools/package-windows.sh      the Windows zip and update tar, laid out as the game folder
 tools/testgame.sh             a test game on Monado kept running: start (straight into the editor or a scene), cmd, shot, stop
 docs/                         protocol, testing, mod-specific notes; STUTTER.md: the open
                               head-motion stutter, causes and tests
@@ -195,7 +204,47 @@ cost 5-6 ms of an 11 ms frame; the window capture and those copies are gone.
 **`backend.h` is the graphics boundary.** `xr_core.cpp` knows OpenXR and nothing about GL
 or X11; `backend_unity_gl.cpp` is the only backend. A Windows (D3D11) backend existed for the
 separate helper's desktop-duplication capture and was removed with it (git history, before
-the plugin); an in-game Windows port needs a new one that takes Unity's D3D11 texture.
+the plugin).
+
+**Windows runs the same OpenGL backend: Besiege is started with `-force-glcore`.** Besiege draws
+with Direct3D 11 on Windows by default; a D3D11 backend would be about 1,200 new lines (copies,
+keying, blur), so the player sets the launch option instead and the GL hand-off is the same, WGL in
+place of GLX. On Unity's render thread, where its context is current, the plugin makes its own
+context sharing it (`wglCreateContextAttribsARB`, else `wglCreateContext` and `wglShareLists`):
+sharing with a context current on another thread fails on some drivers. The frame thread makes it
+current on a hidden window given the game's pixel format. `opengl32.dll` exports GL 1.1 only, so
+the rest is loaded (`gl_api.h`). Without OpenGL the mod logs the launch option and does not start
+the plugin (`VrNative.Start`). The plugin is cross-built with mingw-w64, everything of mingw's
+linked in, against Khronos' `openxr_loader.dll` (1.1.63, vendored in
+`plugin/third_party/openxr/windows`), which ships beside `Besiege.exe` (always on the DLL search
+path), the plugin in `Besiege_Data/Plugins`. Doorstop is its `winhttp.dll` proxy, configured by
+`doorstop_config.ini` in the game's folder: no launch script. Windows' OpenXR loader takes the
+active runtime from the registry; `vrserver.exe` is looked for in the process list. Under Wine or
+Proton (`wine_get_version` in ntdll) SteamVR's server is a Linux process Wine cannot see, so VR
+starts whenever the runtime has a headset, as with `BESIEGEVR_RUNTIME`. Updates on Windows take
+`besiege-vr-update-windows.tar`; a loaded DLL cannot be written over there but can be renamed, so
+each file is moved aside (`.bvr-old`, deleted at the next start, `VrUpdate.CleanOld`). Run under
+Proton 11 on Linux (Windows Besiege, depot 346014: the same Unity 5.4.0f3, plugins straight in
+`Besiege_Data/Plugins`, no `x86_64`): doorstop needs `WINEDLLOVERRIDES="winhttp=n,b"` there (Wine's
+own winhttp wins otherwise), and loader, mod and plugin start and the GL context is taken. Proton's
+OpenXR (`wineopenxr`) waits for `HKLM\Software\Wine\VR` `state`, which its SteamVR setup
+(`vrclient`'s `initialize_vr_data`) writes only with SteamVR there, so Monado gives -51. With SteamVR
+the instance, system and headset come through (SteamVR/OpenXR 2.19.7, the G2), but `wineopenxr` has no
+OpenGL sessions (`Unhandled graphics binding type: 1000023000`, `XrGraphicsBindingOpenGLWin32KHR`;
+`xrCreateSession` gives `XR_ERROR_GRAPHICS_DEVICE_INVALID`): under Proton the Windows build cannot
+reach a headset, and players there use the Linux build. The update check failed under Wine with WinHTTP 12157 (TLS); not seen on
+Windows yet. Not yet run on Windows or a headset.
+
+**A player's report is one file** (`vr report`, `VrDiag`). Three logs in the config folder, each
+starting with what a report needs: `loader.log` (system, command line, the environment variables that
+matter, and each installed file's size, date and md5, MISSING when absent), `vr.log` (distribution or
+Windows version, Wine, the OpenXR active runtime files or registry entry) and `game.log` (every message
+of Unity's log through `Application.logMessageReceivedThreaded`, repeats folded, 32 MB at most, with
+the mod and game versions, GPU and settings.txt). Unity's own log is elsewhere on each system and
+starts afresh each run, and players restart after a crash before anyone asks, so each file's run before
+is kept as `*-previous.log` (the loader copies loader.log and vr.log, as it runs before the plugin).
+`vr report` joins all six with settings.txt and keys.txt into `report.txt`, the last 256 KB of each.
+No loader.log at all means doorstop never ran: the launch option.
 
 **Menus: the mod finds them, the plugin owns where they are.** `VrPanes` reports each
 menu's rectangle every frame (children of the scene's `HUD`, the block mapper, uGUI
@@ -728,12 +777,53 @@ backing came out alike and the level objects' sliders showed no line. Its tint i
 runs, found through `SliderSelector.sliderBackground` when a window opens or closes, put back at stop.
 
 **The multiverse menu is an important window** (`Canvas_MultiverseMenu`: browse, create and join,
-the scene `MasterSceneMultiplayer`): fixed straight ahead, larger, the world dimmed, with 48 px of room
-round it. Its BACK, in the screen's top left corner, is moved beside the title at the list's left edge
+the scene `MasterSceneMultiplayer`): fixed straight ahead, upright at eye height, larger, with 48 px of
+room round it. It is the scene's own menu, as the logo is the title's, so the world is not dimmed for it
+(`ModalOpen` leaves it out): the scene, two statues round a black hole over floating islands, stands
+lit behind it, where Besiege's still camera looks, the play space's forward. That world
+(`Main Camera/EnvRoot`: bridges, statues, black hole, star sphere) is a child of Besiege's camera, and
+the eyes are rendered by posing that camera at the head: the world went with every head movement. For
+each eye's render it is set back where Besiege has it (`VrMultiverse.Hold`) and put back after
+(`Release`). The player stands in line with the first bridge section ahead (`bridge*` meshes within 17
+degrees of the view's line: crystals hang among them, and a nearer bridge stands off to the left), 10 m
+short of its near end and 10 m over its top (`VrMultiverse.Offset`, added to the anchor), not at Besiege's
+camera, 90 m short of it. The mods question
+(`Canvas_Mod Mismatch Screen`, `ModMismatchUI`: "the server uses different mods!", match mods and join)
+is an important window over it, dimming the world, measured as its own card (`CardRect`: title bar, the
+match row and the list's rectangles, no margin): measured by what it draws, with room round it, it had a
+second edge round its card and grew whenever Besiege grew a hovered button. While it is up the multiverse menu is not reported
+and is hidden by a `CanvasGroup` of the mod's own (`VrPanes.HideUnderMismatch`; both are uGUI on one
+camera, and its tabs showed through the question), destroyed when the question closes or VR stops. The
+group only stops raycasts, never `interactable`: Selectables keep what a group last allowed, removing it
+tells them nothing, and after a refused join the menu grew under the pointer but took no click.
+Besiege's notice that slides in at the top (`Canvas_GenericUIPopup`: "connecting...", "connection timed
+out!") is, on this screen only, an important window too (`Multiverse_Notice`), alone in the middle of the
+view wherever the head looks (`placeFixed`), the multiverse menu hidden under it the same way. Over the
+mods question (its "You will need to restart the game for the mod(s) to be unloaded.", text 3570, shown
+10 s at the bottom when a mod is disabled there, `ModMismatchEntry.OnDisableClicked`) it stands on the
+question instead, turned as it is, 15 cm nearer the head (`kNoticeStepIn`), and is drawn after it: in the
+middle of the view it stood in the question's own place and the two quads crossed. It counts
+only while mostly on the screen: slid away above it, it stays active, and the menu stayed hidden for good. Its BACK, in the screen's top left corner, is moved beside the title at the list's left edge
 while VR runs (`VrPanes.TuckBack`, put back at stop): measured where Besiege has it, the menu had an
 empty column beside the list. It is measured without its tips and no wider or lower than its panel
 (`MultiverseUINew`): refresh's tip and the hovered DIRECT CONNECT tab (`ScaleOnMouseOverUIAuto`) ran
 past the list, and the menu changed size under the pointer.
+
+**The multiplayer windows in a level are placed for reading.** The small menu bottom right
+(`AlignBottomRight`: server, invite, chat) stood by default 1.5 m below the head, at the floor; its
+default is now 0.62 m out, low and left of the view (the level editor's window stands to the right), at
+1.6 times, with 20 px of room round its icons. The chat (`Canvas_ChatView`) defaults 0.75 m out, left, at
+1.5 times. `kDefaultsRevision` in `default_panes.h`: panes.txt starts with `revision N`, and a file of an
+older revision drops its saved places of the menus in `kRevisedDefaults`, once, so players get a changed
+default. The chat is measured as its container (`CardRect`), with 64 px of room, and moved 120 px in
+from the screen's corner while VR runs (`TuckChat`); its tips opened downwards, under the input bar and
+off the screen, and open upwards over the chat (`TooltipUIAuto.Direction`, `OnValidate()`), all put back
+at stop. The host's server management (`Canvas_ServerManagementMenu`) is an important fixed window
+measured by `title` and `(panel)`, with 48 px of room: by what it drew, hovered tabs and their tips
+changed its size. Its cross, in the screen's corner far from the panels, stands at the panels' right edge
+level with the title while VR runs (`TuckClose`) and is grown 1.6 times (`VrCloseButtons.ServerFactor`);
+uGUI crosses' `ScaleOnMouseOverUIAuto` rest scale (`InitialScale`) is grown with them, or the first hover
+put them back. Tested as LAN host in the level editor; not yet as a client.
 
 **Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
 too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round
@@ -987,7 +1077,9 @@ nearest swung-in expansion or sandbox world, else the planet; `VrRig.titleShift`
 stands straight ahead under the logo. The black hole is three quads at different depths that
 `LookAtCamera` turns to its own camera, so from the headset's side they were three planes: for the
 eyes' render it is turned to the head (`FaceHead`, +Z at it) and put back after (`UnfaceHead`).
-It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null. The Broken Beyond's sun (`SPACE DLC/Sun`) has two `LookAtCamera` quads, its glow 0.8 units
+It is found by its `LookAtCamera`: `GameObject.Find("black hole 3")` gave null. Looked for once a scene
+by `VrRig.SceneLoads`, not the scene's number: back from the multiverse the title has the same number,
+and its disc stayed turned to Besiege's camera. The Broken Beyond's sun (`SPACE DLC/Sun`) has two `LookAtCamera` quads, its glow 0.8 units
 behind the sun along the flat camera and a rim at its middle; seen from the headset the glow stood off
 the sun. For the eyes' render each stands on the line from the head through the sun, as far behind it
 as it was along the title camera, facing the head (`FaceSun`, put back with `UnfaceHead`).

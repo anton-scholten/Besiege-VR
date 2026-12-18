@@ -67,6 +67,15 @@ namespace BesiegeVR
         public static bool Start()
         {
             if (available) return true;
+            // The plugin takes the frame from the game's OpenGL context. Besiege draws with
+            // Direct3D 11 on Windows unless started with -force-glcore (Steam launch option).
+            string api = SystemInfo.graphicsDeviceType.ToString();
+            if (!api.StartsWith("OpenGL"))
+            {
+                VrLog.Warn("the game draws with " + api + ", not OpenGL: VR needs Besiege started with -force-glcore"
+                           + " (Steam: Besiege, Properties, Launch options)");
+                return false;
+            }
             try
             {
                 bvr_start(VrPaths.Config("vr.log"));
@@ -76,7 +85,8 @@ namespace BesiegeVR
             }
             catch (Exception e)
             {
-                VrLog.Warn("native plugin not loaded (is libbesiegevr.so in Besiege_Data/Plugins/x86_64?): " + e.Message);
+                VrLog.Warn("native plugin not loaded (is " + (Application.platform == RuntimePlatform.WindowsPlayer ? "besiegevr.dll" : "libbesiegevr.so")
+                           + " in Besiege_Data/Plugins/x86_64?): " + e.Message);
             }
             return available;
         }

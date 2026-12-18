@@ -20,4 +20,8 @@ game.
 BepInEx itself is not used: its MonoMod-based patching crashes on Besiege's Mono
 (docs/NATIVE-PLAN.md, *Spike results*).
 
-Windows (doorstop's `winhttp.dll` proxy and `doorstop_config.ini`) is not here yet.
+`windows/` holds the same release's Windows proxy, `winhttp.dll` (sha256
+`0f39399eba05dea9419781187ae2a6b0555afcdf1859f1319b6213be7729013b`, from
+`BepInEx_win_x64_5.4.23.6.zip`), and its `doorstop_config.ini` with
+`target_assembly=BesiegeVR\BesiegeVR.Loader.dll`; both go into the game folder, which Windows
+searches first for `winhttp.dll`. No launch script there.

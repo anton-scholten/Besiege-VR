@@ -10,30 +10,47 @@ It is not a Workshop mod. Besiege's mod loader does not let a mod talk to a head
 starts with the game through a small launch script (UnityDoorstop) and reaches the headset
 through OpenXR from inside the game.
 
-Linux only, so far. Tested with an HP Reverb G2 on SteamVR, and with Monado.
+Linux; a Windows build exists but is untested. Tested with an HP Reverb G2 on SteamVR, and with Monado.
 
 <br clear="right">
 
 ## Install
 
-There are no prebuilt downloads yet. Clone the repo (or **Code → Download ZIP**), then:
+No prebuilt downloads yet: build from this repository.
 
-```sh
-sudo apt install cmake g++ pkg-config libopenxr-dev libopenxr-loader1 libjsoncpp26 libx11-dev libgl-dev libxtst6
-./tools/install.sh --copy       # build and copy into the Besiege folder
-./tools/install.sh --uninstall
-```
+### Linux
 
-Set `BESIEGE_DIR` if your install isn't found automatically. The mod is built with Besiege's own
-compiler, so no C# toolchain is needed.
+1. Get the code and the build tools (Debian/Ubuntu package names):
+   ```sh
+   git clone https://github.com/anton-scholten/Besiege-VR && cd Besiege-VR
+   sudo apt install cmake g++ pkg-config libopenxr-dev libopenxr-loader1 libjsoncpp26 libx11-dev libgl-dev libxtst6
+   ```
+2. Build and copy into Besiege's folder (found by itself; else set `BESIEGE_DIR=/path/to/Besiege`):
+   ```sh
+   ./tools/install.sh --copy
+   ```
+3. Steam → right-click Besiege → **Properties** → **Launch options**: the line `install.sh` printed,
+   ```
+   "/path/to/Besiege/run_besiegevr.sh" %command%
+   ```
 
-Then, once, in Steam: right-click Besiege → **Properties** → **Launch options**:
+Uninstall: `./tools/install.sh --uninstall` and clear the launch option.
 
-```
-"/path/to/Besiege/run_besiegevr.sh" %command%
-```
+### Windows (untested)
 
-`install.sh` prints the line with your path. Started without it, Besiege is the plain game.
+1. On Linux, with the code above: `sudo apt install mingw-w64 zip`, then `./tools/package-windows.sh`.
+2. Extract `dist/besiege-vr-windows-x64.zip` into Besiege's folder (Steam → **Manage** → **Browse local files**).
+3. Launch options: `-force-glcore`.
+4. SteamVR → **Settings** → **OpenXR** → **Set SteamVR as OpenXR runtime**.
+
+Under Proton, use the Linux build: Proton's OpenXR cannot run the Windows build's OpenGL session.
+
+## Troubleshooting
+
+Logs and settings are in `~/.config/besiege-vr/` (Windows: `%APPDATA%\besiege-vr\`). In the game,
+open the console (`Ctrl+K`) and type `vr report`: it writes `report.txt` there, with every log of this
+run and the one before. Attach that file to an [issue](https://github.com/anton-scholten/Besiege-VR/issues).
+No `loader.log` in that folder means the mod never started: check the launch option.
 
 ## Play
 

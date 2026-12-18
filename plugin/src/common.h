@@ -98,7 +98,10 @@ inline bool fixedWindow(const std::string& name) {
            name == "Title_TB_Announce_Window" ||   // the title's one-time store announcement
            name == "SKIN_PACK_WINDOW" ||   // a skin pack's settings, over the skins' file browser
            name == "WinScreen" ||   // the win screen's panel: appears in front, then stays
-           name == "Canvas_MultiverseMenu";   // the multiverse scene's whole menu: host, join, browse
+           name == "Canvas_MultiverseMenu" ||   // the multiverse scene's whole menu: host, join, browse
+           name == "Canvas_Mod_Mismatch_Screen" ||   // "the server uses different mods!", over it
+           name == "Multiverse_Notice" ||   // "connecting...", "connection timed out!" there
+           name == "Canvas_ServerManagementMenu";   // the multiplayer host's players and server settings
 }
 
 inline bool translucentMenu(const Pane& p) {

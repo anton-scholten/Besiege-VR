@@ -3,10 +3,19 @@
 // through the system's libcurl, opened at run time: without one, updates are simply not found.
 // One request at a time, on a thread of its own; the mod polls.
 
+// On Windows the system's WinHTTP does the same.
+
+#include "export.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#include <winhttp.h>
+#else
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -18,6 +27,83 @@
 #include <vector>
 
 namespace {
+
+std::mutex g_mutex;
+std::atomic<int> g_status{0};  // 0 running or idle, > 0 HTTP status, < 0 failed
+std::vector<uint8_t> g_body;
+std::string g_error;
+bool g_busy = false;
+
+void finish(const std::string& url, std::vector<uint8_t>& body, const std::string& error, int status) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_body.swap(body);
+    g_error = error;
+    g_status = status;
+    if (status < 0) fprintf(stderr, "[vr] fetch %s: %s\n", url.c_str(), error.c_str());
+}
+
+#ifdef _WIN32
+
+std::wstring widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 0 ? size_t(n) : 1, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    w.resize(wcslen(w.c_str()));
+    return w;
+}
+
+// WinHTTP follows redirects itself (GitHub's release assets redirect to their storage).
+void run(std::string url) {
+    std::vector<uint8_t> body;
+    std::string error;
+    int status = -1;
+    std::wstring wurl = widen(url);
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof parts;
+    wchar_t host[256] = {}, path[2048] = {};
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = 256;
+    parts.lpszUrlPath = path;
+    parts.dwUrlPathLength = 2048;
+    HINTERNET session = nullptr, connection = nullptr, request = nullptr;
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) {
+        error = "bad url";
+    } else if (!(session = WinHttpOpen(L"BesiegeVR-updater", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                                       WINHTTP_NO_PROXY_BYPASS, 0))) {
+        error = "WinHttpOpen failed";
+    } else {
+        WinHttpSetTimeouts(session, 30000, 30000, 30000, 120000);
+        connection = WinHttpConnect(session, host, parts.nPort, 0);
+        DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+        request = connection ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, flags)
+                             : nullptr;
+        if (!request || !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request, nullptr)) {
+            error = "request failed (error " + std::to_string(GetLastError()) + ")";
+        } else {
+            DWORD code = 0, size = sizeof code;
+            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                                &code, &size, WINHTTP_NO_HEADER_INDEX);
+            for (;;) {
+                DWORD available = 0;
+                if (!WinHttpQueryDataAvailable(request, &available) || available == 0) break;
+                size_t at = body.size();
+                body.resize(at + available);
+                DWORD read = 0;
+                if (!WinHttpReadData(request, body.data() + at, available, &read)) break;
+                body.resize(at + read);
+            }
+            status = code > 0 ? int(code) : -1;
+        }
+    }
+    if (request) WinHttpCloseHandle(request);
+    if (connection) WinHttpCloseHandle(connection);
+    if (session) WinHttpCloseHandle(session);
+    finish(url, body, error, status);
+}
+
+#else
 
 typedef void CURL;
 typedef CURL* (*easy_init_t)();
@@ -31,12 +117,6 @@ typedef const char* (*easy_strerror_t)(int);
 const int kOptUrl = 10002, kOptWriteFunction = 20011, kOptWriteData = 10001, kOptFollow = 52,
           kOptUserAgent = 10018, kOptTimeout = 13, kOptNoSignal = 99, kOptMaxRedirs = 68;
 const int kInfoResponseCode = 0x200000 + 2;
-
-std::mutex g_mutex;
-std::atomic<int> g_status{0};  // 0 running or idle, > 0 HTTP status, < 0 failed
-std::vector<uint8_t> g_body;
-std::string g_error;
-bool g_busy = false;
 
 size_t onData(char* data, size_t size, size_t count, void* user) {
     std::vector<uint8_t>* body = static_cast<std::vector<uint8_t>*>(user);
@@ -91,19 +171,17 @@ void run(std::string url) {
         }
         // Left open: libcurl's TLS libraries do not all survive being unloaded.
     }
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_body.swap(body);
-    g_error = error;
-    g_status = status;
-    if (status < 0) fprintf(stderr, "[vr] fetch %s: %s\n", url.c_str(), error.c_str());
+    finish(url, body, error, status);
 }
+
+#endif
 
 }  // namespace
 
 extern "C" {
 
 // Starts fetching `url` (GET, redirects followed). 0 if one is still running.
-__attribute__((visibility("default"))) int bvr_fetch(const char* url) {
+BVR_EXPORT int bvr_fetch(const char* url) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_busy && g_status == 0) return 0;
     g_busy = true;
@@ -116,14 +194,14 @@ __attribute__((visibility("default"))) int bvr_fetch(const char* url) {
 }
 
 // 0 while running; then the HTTP status, or -1 if it failed. `length`: the body's size.
-__attribute__((visibility("default"))) int bvr_fetch_status(int* length) {
+BVR_EXPORT int bvr_fetch_status(int* length) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (length) *length = int(g_body.size());
     return g_status;
 }
 
 // Copies the body out; returns how much was copied.
-__attribute__((visibility("default"))) int bvr_fetch_read(uint8_t* buffer, int capacity) {
+BVR_EXPORT int bvr_fetch_read(uint8_t* buffer, int capacity) {
     std::lock_guard<std::mutex> lock(g_mutex);
     int n = int(g_body.size()) < capacity ? int(g_body.size()) : capacity;
     if (n > 0) memcpy(buffer, g_body.data(), size_t(n));
@@ -131,7 +209,7 @@ __attribute__((visibility("default"))) int bvr_fetch_read(uint8_t* buffer, int c
 }
 
 // What went wrong, if the last fetch failed.
-__attribute__((visibility("default"))) int bvr_fetch_error(char* buffer, int capacity) {
+BVR_EXPORT int bvr_fetch_error(char* buffer, int capacity) {
     std::lock_guard<std::mutex> lock(g_mutex);
     int n = int(g_error.size()) < capacity - 1 ? int(g_error.size()) : capacity - 1;
     if (n < 0) return 0;

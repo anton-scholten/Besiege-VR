@@ -40,8 +40,11 @@ namespace BesiegeVRLoader
             try
             {
                 here = Path.GetDirectoryName(typeof(Loader).Assembly.Location);
+                KeepPrevious("loader.log");
+                KeepPrevious("vr.log");
                 string managed = FindManaged();
                 Log("Besiege VR loader, in " + here + "; game assemblies in " + managed + "; Mono " + Environment.Version);
+                LogSystem(managed);
                 if (Environment.GetEnvironmentVariable("BESIEGEVR_DISABLE") == "1")
                 {
                     Log("BESIEGEVR_DISABLE=1: the game is left alone");
@@ -431,6 +434,100 @@ namespace BesiegeVRLoader
                 log.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + s);
             }
             catch (Exception) { }
+        }
+
+        /// <summary>
+        /// A log of the run before is kept as name-previous.log: the loader, the plugin (vr.log) and
+        /// the mod (game.log) each start their file afresh, and after a crash the player restarts
+        /// the game before anyone asks for the logs. The loader runs first, so it keeps vr.log too.
+        /// </summary>
+        static void KeepPrevious(string name)
+        {
+            try
+            {
+                string dir = ConfigDir();
+                string from = Path.Combine(dir, name);
+                if (File.Exists(from))
+                    File.Copy(from, Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + "-previous.log"), true);
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// What a player's report needs before anything else: the system, how the game was
+        /// started, and which of the mod's files are where they should be, with their sizes and
+        /// hashes (which build they are). The game's folder is the one above BesiegeVR.
+        /// </summary>
+        static void LogSystem(string managed)
+        {
+            try
+            {
+                bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+                Log("system: " + Environment.OSVersion + ", " + (IntPtr.Size * 8) + "-bit process, "
+                    + Environment.ProcessorCount + " processors");
+                Log("command line: " + Environment.CommandLine);
+                System.Collections.IDictionary env = Environment.GetEnvironmentVariables();
+                System.Collections.Generic.List<string> names = new System.Collections.Generic.List<string>();
+                foreach (System.Collections.DictionaryEntry e in env)
+                {
+                    string name = e.Key as string;
+                    if (name == null) continue;
+                    if (name.StartsWith("BESIEGEVR_") || name.StartsWith("DOORSTOP_") || name.StartsWith("XR_")
+                        || name.StartsWith("PROTON_") || name == "LD_PRELOAD" || name == "GLIBC_TUNABLES"
+                        || name == "WINEDLLOVERRIDES" || name == "SteamAppId" || name == "XDG_SESSION_TYPE"
+                        || name == "WAYLAND_DISPLAY" || name == "DISPLAY" || name == "STEAM_COMPAT_TOOL_PATHS")
+                        names.Add(name + "=" + e.Value);
+                }
+                names.Sort();
+                Log("environment: " + (names.Count == 0 ? "(none of interest)" : string.Join("; ", names.ToArray())));
+
+                string game = Path.GetDirectoryName(here);
+                string data = Path.GetDirectoryName(managed);
+                LogFile(Path.Combine(here, "BesiegeVR.dll"));
+                LogFile(Path.Combine(here, "BesiegeVR.Loader.dll"));
+                if (windows)
+                {
+                    LogFile(Path.Combine(Path.Combine(data, "Plugins"), "besiegevr.dll"));
+                    LogFile(Path.Combine(game, "openxr_loader.dll"));
+                    LogFile(Path.Combine(game, "winhttp.dll"));
+                    LogFile(Path.Combine(game, "doorstop_config.ini"));
+                }
+                else
+                {
+                    LogFile(Path.Combine(Path.Combine(Path.Combine(data, "Plugins"), "x86_64"), "libbesiegevr.so"));
+                    LogFile(Path.Combine(game, "libdoorstop.so"));
+                    LogFile(Path.Combine(game, "run_besiegevr.sh"));
+                }
+                LogFile(Path.Combine(managed, "Assembly-CSharp.dll"));
+                Log("config folder: " + ConfigDir());
+            }
+            catch (Exception e)
+            {
+                Log("system details not read: " + e.Message);
+            }
+        }
+
+        static void LogFile(string path)
+        {
+            try
+            {
+                FileInfo f = new FileInfo(path);
+                if (!f.Exists)
+                {
+                    Log("file MISSING: " + path);
+                    return;
+                }
+                string hash;
+                using (FileStream s = f.OpenRead())
+                using (System.Security.Cryptography.MD5 md5 = System.Security.Cryptography.MD5.Create())
+                    hash = BitConverter.ToString(md5.ComputeHash(s)).Replace("-", "").ToLowerInvariant().Substring(0, 12);
+                Log("file " + path + ": " + f.Length + " bytes, " + f.LastWriteTime.ToString("yyyy-MM-dd HH:mm")
+                    + ", md5 " + hash);
+            }
+            catch (Exception e)
+            {
+                Log("file " + path + ": not read (" + e.Message + ")");
+            }
         }
 
         /// <summary>Same folder as the plugin's: %APPDATA%\besiege-vr, else $XDG_CONFIG_HOME or ~/.config.</summary>

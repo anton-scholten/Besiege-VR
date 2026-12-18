@@ -7,6 +7,37 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+if(WIN32)
+    # Windows: cross-built with mingw-w64 (tools/build-windows.sh, cmake/mingw-w64.cmake).
+    # besiegevr.dll beside openxr_loader.dll in Besiege_Data/Plugins/x86_64. Everything of
+    # mingw's is linked in (no libstdc++/libgcc/winpthread DLLs to ship). The OpenXR loader is
+    # Khronos' Windows build, linked straight from the DLL (OPENXR_LOADER_DLL).
+    set(OPENXR_LOADER_DLL "" CACHE FILEPATH "openxr_loader.dll for Windows")
+    if(NOT OPENXR_LOADER_DLL)
+        message(FATAL_ERROR "set OPENXR_LOADER_DLL to Khronos' openxr_loader.dll (Windows, x64)")
+    endif()
+    add_library(besiegevr SHARED
+        src/plugin.cpp
+        src/fetch.cpp
+        src/steamvr.cpp
+        src/link.cpp
+        src/xr_core.cpp
+        src/controllers.cpp
+        src/render_models.cpp
+        src/backend_unity_gl.cpp
+        src/gl_win.cpp
+        src/input_win.cpp
+    )
+    set_target_properties(besiegevr PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_definitions(besiegevr PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0601)
+    target_compile_options(besiegevr PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type)
+    target_include_directories(besiegevr BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openxr/include)
+    target_link_options(besiegevr PRIVATE -static -static-libstdc++ -static-libgcc)
+    target_link_libraries(besiegevr PRIVATE ${OPENXR_LOADER_DLL} opengl32 winhttp advapi32)
+    return()
+endif()
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DEPS REQUIRED openxr x11 gl)
 find_package(Threads REQUIRED)

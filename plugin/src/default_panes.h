@@ -8,13 +8,20 @@
 
 namespace bvr {
 
+// panes.txt records the revision of these defaults it was written with. A saved place of a menu
+// whose default changed in a later revision is dropped once, so players get the new default:
+// revision 2, the small multiplayer menu (it stood on the floor, 1.5 m below the head, small) and
+// the chat (far and small to read).
+inline constexpr int kDefaultsRevision = 2;
+inline constexpr const char* kRevisedDefaults[] = {"AlignBottomRight", "Canvas_ChatView"};
+
 inline constexpr const char* kDefaultPanes = R"(
-AlignBottomRight 0 0.57157 -0.30252 1.10000 0.62142 -1.49620 -1.17287 -0.215372 -0.399569 -0.097158 0.885731 1.0000
+AlignBottomRight 0 0.00000 0.00000 1.10000 -0.12000 -0.26000 -0.62000 -0.193157 0.093633 0.018521 0.976514 1.6000
 BlockMapper 0 0.00000 0.00000 1.00000 -0.17148 -0.04369 -1.32389 -0.102652 0.055981 0.005786 0.993124 1.8965
 BottomBar 14 0.00000 -0.26071 1.10000 0.00000 0.35672 -0.18477 -0.300706 0.000000 0.000000 0.953717 0.7280
 CLEAR_LEVEL_WARNING 0 0.00891 0.00636 1.10000 1.39330 -0.56203 0.02487 -0.062952 -0.659604 -0.055594 0.746907 1.0000
 Canvas_Achievement_UI_List 0 0.00000 -0.02254 1.10000 0.00000 -0.13786 -1.10000 -0.062299 0.000000 0.000000 0.998057 1.1112
-Canvas_ChatView 0 0.46292 -0.20126 1.10000 0.15251 -0.03579 -1.03037 -0.027199 -0.104521 -0.002860 0.994147 1.0000
+Canvas_ChatView 0 0.00000 0.00000 1.10000 -0.22000 -0.08000 -0.75000 -0.050459 0.141996 0.007248 0.988554 1.5000
 Canvas_ConsoleView 0 -0.30082 0.15781 1.10000 -0.15784 0.03882 -1.13357 -0.008335 0.081194 0.000679 0.996663 1.0000
 Canvas_GenericUIPopup 0 0.00000 0.21089 1.10000 0.38230 -0.39909 -1.11708 0.018102 -0.092147 0.001675 0.995579 1.0000
 Canvas_MultiverseMenu 0 -0.01225 -0.05491 1.10000 -0.06951 -0.31065 -1.09964 -0.114386 0.037487 0.004319 0.992719 1.0000

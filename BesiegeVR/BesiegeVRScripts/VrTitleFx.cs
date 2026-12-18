@@ -61,9 +61,9 @@ namespace BesiegeVR
             VrProf.Mark("t.stars");
             float now = Time.unscaledTime;
             // A new scene (the title to a world's islands keeps the title camera): look at once.
-            if (Application.loadedLevel != scanScene)
+            if (VrRig.SceneLoads != scanScene)
             {
-                scanScene = Application.loadedLevel;
+                scanScene = VrRig.SceneLoads;
                 nextSlowScan = 0f;
             }
             if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)) lastClick = now;
@@ -225,9 +225,9 @@ namespace BesiegeVR
 
         void FaceSun(Camera title, Vector3 head)
         {
-            if (sunScene != Application.loadedLevel)
+            if (sunScene != VrRig.SceneLoads)
             {
-                sunScene = Application.loadedLevel;
+                sunScene = VrRig.SceneLoads;
                 GameObject g = GameObject.Find("Mover/MAIN/DLCS/SPACE DLC/Sun");
                 sun = g != null ? g.transform : null;
                 sunQuads.Clear();
@@ -282,8 +282,8 @@ namespace BesiegeVR
             if (blackHole == null)
             {
                 // Looked for once a scene: a search of every script, and with no black hole every frame.
-                if (blackHoleScene == Application.loadedLevel) return;
-                blackHoleScene = Application.loadedLevel;
+                if (blackHoleScene == VrRig.SceneLoads) return;
+                blackHoleScene = VrRig.SceneLoads;
                 blackHole = FindBlackHole();
                 if (blackHole == null) return;
             }

@@ -11,6 +11,12 @@ namespace BesiegeVR
             int i = args.Length > 0 && args[0] == "vr" ? 1 : 0;
             string verb = args.Length > i ? args[i] : "status";
             string value = args.Length > i + 1 ? args[i + 1] : "";
+            if (verb == "report")
+            {
+                try { VrLog.Info("report written: " + VrDiag.WriteReport() + " (send this file)"); }
+                catch (System.Exception e) { VrLog.Warn("report not written: " + e.Message); }
+                return;
+            }
             VrRig rig = VrRig.Instance;
             if (rig == null)
             {

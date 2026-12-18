@@ -1,18 +1,65 @@
 #include "steamvr.h"
 
-#include <dirent.h>
-#include <sys/stat.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <unistd.h>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace bvr {
 
 bool steamVrRunning() { return steamVrServerPid() != 0; }
+
+#ifdef _WIN32
+
+int steamVrServerPid() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32 e;
+    e.dwSize = sizeof e;
+    int found = 0;
+    for (BOOL ok = Process32First(snap, &e); ok; ok = Process32Next(snap, &e))
+        if (_stricmp(e.szExeFile, "vrserver.exe") == 0) {
+            found = int(e.th32ProcessID);
+            break;
+        }
+    CloseHandle(snap);
+    return found;
+}
+
+// Windows has no preload and no glibc: only doorstop's own variables, which the game keeps (read
+// once at start), are taken out of what started programs inherit.
+void scrubLaunchEnvironment() {
+    std::vector<std::string> doorstop;
+    char* block = GetEnvironmentStringsA();
+    if (!block) return;
+    for (const char* e = block; *e; e += strlen(e) + 1)
+        if (_strnicmp(e, "DOORSTOP_", 9) == 0) doorstop.push_back(std::string(e, strcspn(e, "=")));
+    FreeEnvironmentStringsA(block);
+    for (const std::string& name : doorstop) {
+        SetEnvironmentVariableA(name.c_str(), nullptr);
+        _putenv((name + "=").c_str());
+    }
+}
+
+// %APPDATA%\besiege-vr, as the mod's VrPaths.
+std::string configFile(const std::string& name) {
+    const char* appData = getenv("APPDATA");
+    std::string dir = std::string(appData && *appData ? appData : ".") + "\\besiege-vr";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    return dir + "\\" + name;
+}
+
+#else
 
 int steamVrServerPid() {
     DIR* proc = opendir("/proc");
@@ -116,5 +163,7 @@ std::string configFile(const std::string& name) {
     mkdir(dir.c_str(), 0755);
     return dir + "/" + name;
 }
+
+#endif
 
 }  // namespace bvr

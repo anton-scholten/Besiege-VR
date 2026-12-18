@@ -40,7 +40,8 @@ Besiege VR (Linux, SteamVR)
        "<the Besiege folder>/run_besiegevr.sh" %command%
 3. Start Besiege from Steam. It enters VR whenever SteamVR runs and plays flat otherwise.
 
-Console (Ctrl+K): `vr` for status, `vr keys` for the keys.
+Console (Ctrl+K): `vr` for status, `vr keys` for the keys, `vr report` writes report.txt
+with every log, to attach to an issue when something goes wrong.
 Settings, keys and logs: ~/.config/besiege-vr/.
 To remove: clear the launch option, delete BesiegeVR/, run_besiegevr.sh, libdoorstop.so
 and the three .so files in Besiege_Data/Plugins/x86_64/.

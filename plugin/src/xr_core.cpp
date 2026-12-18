@@ -33,6 +33,7 @@ constexpr int kPaneBucket = 128;         // pane swapchains grow in steps, so me
 constexpr float kPi = 3.14159265f;
 constexpr float kDragRadPerPixel = 0.0015f;  // mouse drag of a view-pinned menu
 constexpr float kDragMetresPerPixel = 0.0015f;  // mouse drag of a space-pinned menu
+constexpr float kNoticeStepIn = 0.15f;  // a notice over the mods question stands this much nearer
 constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this long unseen
 // Rays fade out like SteamVR's: whole at the hand, nothing kRayFade metres out, and never drawn
 // further. Drawn to what they met (up to 30 m) they crossed the whole view; the cursor still marks
@@ -964,7 +965,8 @@ struct XrHelper::Impl {
                name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
                name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window" || name == "SKIN_PACK_WINDOW" ||
-               name == "Canvas_MultiverseMenu";
+               name == "Canvas_MultiverseMenu" || name == "Canvas_Mod_Mismatch_Screen" || name == "Multiverse_Notice" ||
+               name == "Canvas_ServerManagementMenu";
     }
 
     // A fixed window opening: on the title towards the logo but at head height, in a level
@@ -1008,6 +1010,40 @@ struct XrHelper::Impl {
             for (const auto& lv : live)
                 if (lv.first != name && modalWindow(lv.first) && frameCount - lv.second.lastSeen < 5)
                     dist = std::max(0.35f, dist - 0.15f);
+        // The multiverse screen's notices ("connecting...", "connection timed out!"): in the middle
+        // of the view, wherever the head looks, as they come and go in seconds.
+        if (name == "Multiverse_Notice") {
+            h = of(head.position);
+            yaw = std::atan2(forward.x, -forward.z);
+            pitch = std::asin(clampf(forward.y, -1.0f, 1.0f));
+            square = false;
+        }
+        // A notice over the mods question ("You will need to restart the game...", after a mod is
+        // disabled there): on the question, facing as it does, 15 cm nearer the head. In the middle
+        // of the view it stood wherever the head looked, mostly in the question's own place, and the
+        // two quads crossed each other.
+        auto question = states.find("Canvas_Mod_Mismatch_Screen");
+        auto questionLive = live.find("Canvas_Mod_Mismatch_Screen");
+        if (name == "Multiverse_Notice" && question != states.end() && questionLive != live.end() &&
+            frameCount - questionLive->second.lastSeen < 5 && question->second.hand < 0 && !question->second.view) {
+            const V3 q = of(question->second.world.position);
+            V3 toHead = sub(of(head.position), q);
+            toHead.y = 0;
+            const float flat = std::sqrt(toHead.x * toHead.x + toHead.z * toHead.z);
+            const V3 pos = flat > 0.01f ? add(q, {toHead.x * kNoticeStepIn / flat, 0, toHead.z * kNoticeStepIn / flat}) : q;
+            s.view = false;
+            s.hand = -1;
+            s.fixedScale = shrink;
+            s.important = kImportantScale;
+            s.world.position = xr(pos);
+            s.world.orientation = question->second.world.orientation;
+            s.facesFrom = question->second.facesFrom;
+            s.hasFacesFrom = question->second.hasFacesFrom;
+            auto mods = states.find("Mod_List");
+            if (mods != states.end()) s.scale = mods->second.scale;
+            fprintf(stderr, "[vr] fixed window %s placed on the mods question, %.2f m nearer\n", name.c_str(), kNoticeStepIn);
+            return;
+        }
         // The win screen's panel: in the middle of the view, at the flags' distance.
         if (name == "WinScreen" && !square) {
             pitch = 0;
@@ -1355,12 +1391,19 @@ struct XrHelper::Impl {
         FILE* f = fopen(statePath.c_str(), "r");
         if (!f) return;
         char line[512];
+        int revision = 1;
         while (fgets(line, sizeof line, f)) {
             std::string name;
             PaneState s;
+            if (sscanf(line, "revision %d", &revision) == 1) continue;
             if (parseState(line, name, s)) states[name] = s;
         }
         fclose(f);
+        if (revision < kDefaultsRevision) {
+            for (const char* revised : kRevisedDefaults)
+                if (states.erase(revised)) fprintf(stderr, "[vr] %s goes to its new default place\n", revised);
+            statesDirty = true;
+        }
         fprintf(stderr, "[vr] %zu menu places from %s\n", states.size(), statePath.c_str());
     }
     std::map<std::string, PaneState> defaultStates;
@@ -1403,6 +1446,7 @@ struct XrHelper::Impl {
     void saveStates() {
         FILE* f = fopen(statePath.c_str(), "w");
         if (!f) return;
+        fprintf(f, "revision %d\n", kDefaultsRevision);
         for (const auto& kv : states) {
             const PaneState& s = kv.second;
             int anchor = s.hand >= 0 ? 2 + s.hand + 2 * s.stack : s.view ? 1 : 0;
@@ -2313,9 +2357,9 @@ struct XrHelper::Impl {
             // with the ray (nearest along the ray) for the bars docked to a hand.
             std::vector<size_t> drawOrder;
             for (size_t i = 0; i < panes.size(); i++)
-                if (panes[i].name != "Settings") drawOrder.push_back(i);
+                if (panes[i].name != "Settings" && panes[i].name != "Multiverse_Notice") drawOrder.push_back(i);
             for (size_t i = 0; i < panes.size(); i++)
-                if (panes[i].name == "Settings") drawOrder.push_back(i);
+                if (panes[i].name == "Settings" || panes[i].name == "Multiverse_Notice") drawOrder.push_back(i);
             for (int pass = 0; pass < 2; pass++) {
                 for (size_t oi = 0; oi < drawOrder.size(); oi++) {
                     const PaneTarget& t = panes[drawOrder[oi]];

@@ -8,13 +8,19 @@
 //   the eyes          GL.IssuePluginEvent after the compositor, with the pose id they used
 //   the menus         read back from the same frame on the GPU (backend_unity_gl.cpp)
 #include "backend_unity_gl.h"
+#include "export.h"
 #include "link.h"
-#include "input_x11.h"
 #include "steamvr.h"
-#include "x11_errors.h"
 #include "xr_core.h"
-
+#ifdef _WIN32
+#include "input_win.h"
+#include <windows.h>
+#else
+#include "input_x11.h"
+#include "x11_errors.h"
+#include <sys/utsname.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -23,6 +29,9 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
 #include <mutex>
 #include <string>
 #include <thread>
@@ -46,6 +55,93 @@ std::string envOr(const char* name, const char* fallback) {
     const char* v = getenv(name);
     return v && *v ? v : fallback;
 }
+
+#ifdef _WIN32
+typedef WinInput PlatformInput;
+void setEnv(const char* name, const char* value) { _putenv_s(name, value); }
+void markXThreadOurs() {}
+void installXErrorHandler() {}
+
+// Wine and Proton run Windows programs on Linux: there SteamVR's vrserver is a Linux process,
+// not in Wine's process list, and OpenXR goes to it through Proton's wineopenxr.
+bool underWine() {
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+
+// For a player's report: which Windows, which Wine, which OpenXR runtime the loader will take.
+void logSystem() {
+    typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW*);
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    RtlGetVersionFn getVersion = ntdll ? (RtlGetVersionFn)(void*)GetProcAddress(ntdll, "RtlGetVersion") : nullptr;
+    OSVERSIONINFOW v = {};
+    v.dwOSVersionInfoSize = sizeof v;
+    if (getVersion && getVersion(&v) == 0)
+        fprintf(stderr, "[vr] Windows %lu.%lu build %lu\n", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
+    typedef const char*(__cdecl * WineVersionFn)();
+    WineVersionFn wine = ntdll ? (WineVersionFn)(void*)GetProcAddress(ntdll, "wine_get_version") : nullptr;
+    if (wine) fprintf(stderr, "[vr] Wine %s\n", wine());
+    char runtime[1024] = {};
+    DWORD size = sizeof runtime;
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime", RRF_RT_REG_SZ, nullptr,
+                     runtime, &size) == ERROR_SUCCESS)
+        fprintf(stderr, "[vr] active OpenXR runtime: %s\n", runtime);
+    else
+        fprintf(stderr, "[vr] no active OpenXR runtime in the registry (SteamVR settings -> OpenXR)\n");
+}
+#else
+typedef X11Input PlatformInput;
+void setEnv(const char* name, const char* value) { setenv(name, value, 1); }
+bool underWine() { return false; }
+
+std::string firstLineWith(const char* path, const char* key) {
+    FILE* f = fopen(path, "r");
+    if (!f) return "";
+    char line[512];
+    std::string found;
+    const size_t n = strlen(key);
+    while (fgets(line, sizeof line, f))
+        if (strncmp(line, key, n) == 0) {
+            found = line + n;
+            while (!found.empty() && (found.back() == '\n' || found.back() == '"')) found.pop_back();
+            if (!found.empty() && found[0] == '"') found.erase(0, 1);
+            break;
+        }
+    fclose(f);
+    return found;
+}
+
+std::string linkTarget(const std::string& path) {
+    char buf[1024];
+    const ssize_t n = readlink(path.c_str(), buf, sizeof buf - 1);
+    if (n <= 0) return access(path.c_str(), R_OK) == 0 ? path : "";
+    buf[n] = 0;
+    return path + " -> " + buf;
+}
+
+// For a player's report: the distribution (the host's, from inside Steam's container), the
+// kernel, the session type, and the OpenXR runtime files the loader would take.
+void logSystem() {
+    std::string os = firstLineWith("/run/host/os-release", "PRETTY_NAME=");
+    if (os.empty()) os = firstLineWith("/etc/os-release", "PRETTY_NAME=");
+    struct utsname u = {};
+    uname(&u);
+    fprintf(stderr, "[vr] %s, kernel %s %s, session %s\n", os.empty() ? "unknown distribution" : os.c_str(), u.release,
+            u.machine, envOr("XDG_SESSION_TYPE", "?").c_str());
+    const std::string home = envOr("HOME", "");
+    const std::string config = envOr("XDG_CONFIG_HOME", (home + "/.config").c_str());
+    const std::string candidates[] = {config + "/openxr/1/active_runtime.json", "/etc/xdg/openxr/1/active_runtime.json",
+                                      "/run/host/etc/xdg/openxr/1/active_runtime.json"};
+    bool any = false;
+    for (const std::string& c : candidates) {
+        const std::string t = linkTarget(c);
+        if (t.empty()) continue;
+        fprintf(stderr, "[vr] OpenXR active runtime file: %s\n", t.c_str());
+        any = true;
+    }
+    if (!any) fprintf(stderr, "[vr] no OpenXR active_runtime.json (SteamVR is found on its own)\n");
+}
+#endif
 
 bool fileExists(const std::string& path) {
     FILE* f = fopen(path.c_str(), "rb");
@@ -86,6 +182,14 @@ std::string findSteamVrRuntime() {
 // reads XR_RUNTIME_JSON, so setting it before the instance is made is all it takes.
 bool selectRuntime(const std::string& which) {
     std::string manifest = which;
+#ifdef _WIN32
+    // Windows' OpenXR loader takes the active runtime from the registry (SteamVR's own setting,
+    // "Set SteamVR as OpenXR runtime"); Monado is a Linux runtime.
+    if (which == "steamvr" || which == "monado") {
+        fprintf(stderr, "[vr] OpenXR runtime: the system's active one\n");
+        return true;
+    }
+#endif
     if (which == "steamvr") {
         manifest = findSteamVrRuntime();
         if (manifest.empty()) {
@@ -111,7 +215,7 @@ bool selectRuntime(const std::string& which) {
         fprintf(stderr, "[vr] runtime manifest %s does not exist\n", manifest.c_str());
         return false;
     }
-    setenv("XR_RUNTIME_JSON", manifest.c_str(), 1);
+    setEnv("XR_RUNTIME_JSON", manifest.c_str());
     fprintf(stderr, "[vr] OpenXR runtime manifest: %s\n", manifest.c_str());
     return true;
 }
@@ -155,7 +259,7 @@ void sleepUnlessQuit(int ms) {
 // runtime goes. The link then answers 503, so the mod switches VR off.
 void runOnce(const XrOptions& options) {
     UnityGlBackend backend(&g_quit);
-    X11Input input;
+    PlatformInput input;
     XrHelper xr(backend, &input);
     if (xr.init(options, &g_quit)) xr.run(sharedLink(), g_quit);
     sharedLink().clear();  // also drops the model source, which points into `xr`
@@ -174,7 +278,11 @@ void vrThread() {
     options.verbose = true;
     readOptions(options);
     const std::string named = envOr("BESIEGEVR_RUNTIME", "");
-    const bool explicitRuntime = !named.empty() || getenv("XR_RUNTIME_JSON") != nullptr;
+    const bool wine = underWine();
+    if (wine)
+        fprintf(stderr, "[vr] running under Wine: VR whenever the runtime has a headset; Proton's OpenXR opens no "
+                        "OpenGL session (use the Linux build there)\n");
+    const bool explicitRuntime = !named.empty() || getenv("XR_RUNTIME_JSON") != nullptr || wine;
     if (!named.empty() && !selectRuntime(named)) return;
 
     int usedPid = 0;   // the server the last session ran against
@@ -226,14 +334,17 @@ extern "C" {
 // Unity calls these on loading and unloading the plugin. Its graphics interface is not asked
 // for: GetInterface with IUnityGraphics' GUID crashed Unity 5.4. The GL context is read on
 // the render thread instead.
-__attribute__((visibility("default"))) void UnityPluginLoad(void*) {}
-__attribute__((visibility("default"))) void UnityPluginUnload() {}
+BVR_EXPORT void UnityPluginLoad(void*) {}
+BVR_EXPORT void UnityPluginUnload() {}
 
 // Starts the VR thread, once. `logPath`: our messages (and anything else written to the
 // process's stderr) go there.
-__attribute__((visibility("default"))) int bvr_start(const char* logPath) {
+BVR_EXPORT int bvr_start(const char* logPath) {
     std::lock_guard<std::mutex> lock(g_startMutex);
     if (g_thread) return 1;
+#ifdef _WIN32
+    if (logPath && *logPath && freopen(logPath, "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
+#else
     if (logPath && *logPath) {
         int fd = open(logPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd >= 0) {
@@ -242,10 +353,12 @@ __attribute__((visibility("default"))) int bvr_start(const char* logPath) {
             setvbuf(stderr, nullptr, _IONBF, 0);
         }
     }
+#endif
     char stamp[32];
     time_t now = time(nullptr);
     strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", localtime(&now));
     fprintf(stderr, "[vr] Besiege VR native plugin, %s\n", stamp);
+    logSystem();
     installXErrorHandler();
     if (!getenv("BESIEGEVR_KEEP_ENV")) scrubLaunchEnvironment();
     g_quit = false;
@@ -254,7 +367,7 @@ __attribute__((visibility("default"))) int bvr_start(const char* logPath) {
 }
 
 // Ends the headset session (the runtime is asked to, as SteamVR wants) and the thread.
-__attribute__((visibility("default"))) void bvr_shutdown() {
+BVR_EXPORT void bvr_shutdown() {
     std::lock_guard<std::mutex> lock(g_startMutex);
     if (!g_thread) return;
     g_quit = true;
@@ -262,27 +375,27 @@ __attribute__((visibility("default"))) void bvr_shutdown() {
     fprintf(stderr, "[vr] shut down\n");
 }
 
-__attribute__((visibility("default"))) void* bvr_render_event_func() { return (void*)&onRenderEvent; }
+BVR_EXPORT void* bvr_render_event_func() { return (void*)&onRenderEvent; }
 
-__attribute__((visibility("default"))) int bvr_have_context() { return unitygl::haveContext() ? 1 : 0; }
+BVR_EXPORT int bvr_have_context() { return unitygl::haveContext() ? 1 : 0; }
 
 // After the compositor drew: returns the render event to issue for this frame.
 // `eyeWidth`, `eyeHeight`: each eye's own texture, handed over by the two events after the
 // returned one (the mod makes it the render target first); 0: the eyes are in the window.
-__attribute__((visibility("default"))) int bvr_eyes_drawn(uint32_t poseId, int width, int height, int eyeWidth,
+BVR_EXPORT int bvr_eyes_drawn(uint32_t poseId, int width, int height, int eyeWidth,
                                                           int eyeHeight) {
     return unitygl::queueFrame(poseId, width, height, eyeWidth, eyeHeight, sharedLink().layout());
 }
 
 // One request of the protocol (docs/PROTOCOL.md) without the socket: returns the status
 // (200, 503, 404) and the answer's length; bvr_response copies the answer out.
-__attribute__((visibility("default"))) int bvr_request(const char* target, int* length) {
+BVR_EXPORT int bvr_request(const char* target, int* length) {
     int status = sharedLink().handle(target ? target : "/", g_answer);
     if (length) *length = int(g_answer.size());
     return status;
 }
 
-__attribute__((visibility("default"))) int bvr_response(uint8_t* buffer, int capacity) {
+BVR_EXPORT int bvr_response(uint8_t* buffer, int capacity) {
     int n = int(g_answer.size()) < capacity ? int(g_answer.size()) : capacity;
     if (n > 0) memcpy(buffer, g_answer.data(), size_t(n));
     return n;

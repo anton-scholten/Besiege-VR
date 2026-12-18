@@ -114,7 +114,17 @@ own (`XDG_CONFIG_HOME`: its `besiege-vr` folder, Unity prefs and Player.log), st
 `run_besiegevr.sh` with `BESIEGEVR_RUNTIME=/nonexistent.json BESIEGEVR_TEST_NOWORKSHOP=1
 BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer BESIEGEVR_CLICK_UI='…/tabs/direct connect;…/direct
 connect/config/Connection Methods/LAN' BESIEGEVR_TEST_JOIN=127.0.0.1:7777` (fills the join tab's
-address and joins). `BESIEGEVR_TEST_MPINPUT=1` logs every 5 s each player's machine and whether its
+address and joins). `BESIEGEVR_TEST_HOST=1` presses the create tab's Host once its LAN choice is on (with
+`BESIEGEVR_CLICK_UI=…/tabs/host`): never Steam or Playfab, which would open a server on the account. A
+host with Workshop mods (`BESIEGEVR_TEST_NOWORKSHOP=0`) and a client without them bring up the mods
+question; never press its "match mods and join" or Install, which subscribe the account to Workshop
+items (`tools/testgame.sh xclick x y` without `c` only moves the pointer: hover with that). The join with
+no host brings up the "connecting..." and "connection timed out!" notice (`Multiverse_Notice`).
+Without any server: `BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer tools/testgame.sh start title`, then the
+commands `mismatch` (the mods question, no mods listed) and `notice [text]` (Besiege's bottom notice,
+by default the restart line a disabled mod shows there).
+`BESIEGEVR_OPTIONS=test-sway` with eye dumps shows whether the multiverse's world holds still. `tools/testgame.sh start` refuses while another Besiege runs: start the VR game first, with a late
+`BESIEGEVR_CLICK_AT` for its join. `BESIEGEVR_TEST_MPINPUT=1` logs every 5 s each player's machine and whether its
 key controller is the one analogue amounts apply to. Do not press anything in the server browser:
 it lists public servers. `+parent/child` switches on an
 inactive child instead (it stays wherever it was put: the settings fold-out came up off screen
@@ -470,6 +480,35 @@ Rays and menus, traces:
   dumped with `BESIEGEVR_DUMP_PANES` (e.g. `?~Bar/PaintIcon` in a skin pack's settings).
 - `BESIEGEVR_TRACE_RECT=<menu object name>` logs every renderer counted into that menu's rectangle
   (`VrPanes.MeshRect`) every 120 frames, with its rectangle: which part makes a window too large.
+
+## The Windows build under Proton
+
+Windows Besiege, kept apart from the Linux install: Steam's console (`steam://open/console`),
+`download_depot 346010 346014`, which lands in
+`~/.local/share/Steam/steamrt64/steamapps/content/app_346010/depot_346014`. Copy
+`dist/besiege-vr-windows-x64/.` into it, add `steam_appid.txt` with `346010`, and start it in a
+prefix of its own, inside Steam's runtime as Steam would:
+
+```bash
+cd ~/.local/share/Steam/steamrt64/steamapps/content/app_346010/depot_346014
+STEAM_COMPAT_DATA_PATH=<scratch>/pfx STEAM_COMPAT_CLIENT_INSTALL_PATH=$HOME/.local/share/Steam \
+SteamAppId=346010 SteamGameId=346010 PROTON_LOG=1 PROTON_LOG_DIR=<scratch> WINEDLLOVERRIDES="winhttp=n,b" \
+<library>/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point --verb=waitforexitandrun -- \
+"<library>/steamapps/common/Proton 11.0/proton" waitforexitandrun "$PWD/Besiege.exe" \
+-force-glcore -screen-fullscreen 0 -screen-width 1600 -screen-height 900
+```
+
+Logs: `<scratch>/pfx/pfx/drive_c/users/steamuser/AppData/Roaming/besiege-vr/` (loader.log, vr.log),
+Unity's in `.../AppData/LocalLow/Spiderling Games/Besiege/output_log.txt`, Wine's in
+`<scratch>/steam-346010.log`. Workshop mods load from the Linux library's workshop folder.
+`pidof` does not see the game's process name reliably in the container; stop it by the pid `ps`
+shows for `Besiege.exe` with the depot path.
+Seen on 2026-12-18: loader, mod and plugin start, and the plugin takes the GL context. OpenXR does not:
+Proton's `wineopenxr` waits for its SteamVR setup (`initialize_vr_data`), which fails without SteamVR,
+so against Monado `xrCreateInstance` gives -51 (a Monado manifest pointing into `/run/host` changes
+nothing). With SteamVR running the instance and the headset come through, and `xrCreateSession` fails
+with -38: `wineopenxr` logs `Unhandled graphics binding type: 1000023000` (OpenGL on Win32). Proton
+cannot run the Windows build's VR; this test covers the loading chain and the GL hand-off only.
 
 ## Trying the self-update
 

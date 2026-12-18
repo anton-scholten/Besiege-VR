@@ -1,14 +1,18 @@
 #include "backend_unity_gl.h"
 
-#include "x11_errors.h"
+#include "gl_api.h"
 
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
-#include <GL/glext.h>
+#ifdef _WIN32
+// The game is started with -force-glcore on Windows, so it draws with OpenGL there too: the
+// same hand-off, with WGL in place of GLX.
+#define XR_USE_PLATFORM_WIN32
+#include <unknwn.h>  // IUnknown, which openxr_platform.h names and WIN32_LEAN_AND_MEAN leaves out
+#else
+#include "x11_errors.h"
 #include <GL/glx.h>
 #include <X11/Xlib.h>
-
 #define XR_USE_PLATFORM_XLIB
+#endif
 #define XR_USE_GRAPHICS_API_OPENGL
 #include <openxr/openxr_platform.h>
 
@@ -77,10 +81,20 @@ struct Bridge {
     std::atomic<bool> listening{false};  // a backend takes frames; otherwise nothing is copied
     std::atomic<bool> haveContext{false};
     // Unity's GL context, as seen on its render thread. Set once, before haveContext.
+#ifdef _WIN32
+    HDC dc = nullptr;
+    HGLRC context = nullptr;
+    HWND window = nullptr;
+    int pixelFormat = 0;
+    // Ours, made on the render thread sharing Unity's (made from another thread while Unity's
+    // is current there, sharing fails on some drivers), and made current on the frame thread.
+    HGLRC shared = nullptr;
+#else
     Display* display = nullptr;
     GLXContext context = nullptr;
     GLXDrawable drawable = 0;
     int fbConfigId = 0;
+#endif
     GLuint fbo = 0;  // Unity's context: framebuffer objects are not shared between contexts
     bool logged = false, loggedEye = false;
     // Render thread only: the frame whose window was copied, waiting for its eyes.
@@ -287,6 +301,40 @@ void copyEye(int eventId);
 
 void onRenderEvent(int eventId) {
     Bridge& b = bridge();
+#ifdef _WIN32
+    if (!b.haveContext) {
+        HGLRC ctx = wglGetCurrentContext();
+        HDC dc = wglGetCurrentDC();
+        if (!ctx || !dc) return;
+        if (!gl::load()) {
+            fprintf(stderr, "[vr] the game's OpenGL lacks what the plugin needs (start it with -force-glcore)\n");
+            return;
+        }
+        typedef HGLRC(WINAPI * CreateContextAttribs)(HDC, HGLRC, const int*);
+        CreateContextAttribs create = (CreateContextAttribs)(void*)wglGetProcAddress("wglCreateContextAttribsARB");
+        const int attributes[] = {0};
+        b.shared = create ? create(dc, ctx, attributes) : nullptr;
+        if (!b.shared) {
+            // Created alone, then shared; the new context has no objects yet, as sharing wants.
+            b.shared = wglCreateContext(dc);
+            if (b.shared && !wglShareLists(ctx, b.shared)) {
+                wglDeleteContext(b.shared);
+                b.shared = nullptr;
+            }
+        }
+        if (!b.shared) {
+            fprintf(stderr, "[vr] cannot make a GL context shared with the game's (error %lu)\n", GetLastError());
+            return;
+        }
+        b.dc = dc;
+        b.context = ctx;
+        b.window = WindowFromDC(dc);
+        b.pixelFormat = GetPixelFormat(dc);
+        fprintf(stderr, "[vr] the game's GL context: window %p, pixel format %d, %s, %s\n", (void*)b.window,
+                b.pixelFormat, (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
+        b.haveContext = true;
+    }
+#else
     if (!b.haveContext) {
         GLXContext ctx = glXGetCurrentContext();
         Display* dpy = glXGetCurrentDisplay();
@@ -299,6 +347,7 @@ void onRenderEvent(int eventId) {
                 b.fbConfigId, (const char*)glGetString(GL_RENDERER));
         b.haveContext = true;
     }
+#endif
     if (eventId <= 0) return;
     if ((eventId & 3) != 0) {
         copyEye(eventId);
@@ -482,11 +531,19 @@ void copyEye(int eventId) {
 
 struct UnityGlBackend::Impl {
     const std::atomic<bool>* quit = nullptr;
+#ifdef _WIN32
+    // A hidden window of the game's pixel format, for our context to be current on.
+    HWND hidden = nullptr;
+    HDC hiddenDc = nullptr;
+    HGLRC context = nullptr;
+    XrGraphicsBindingOpenGLWin32KHR bindingInfo{XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR};
+#else
     Display* display = nullptr;
     GLXFBConfig fbConfig = nullptr;
     GLXPbuffer pbuffer = 0;
     GLXContext context = nullptr;
     XrGraphicsBindingOpenGLXlibKHR bindingInfo{XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR};
+#endif
     GLuint readFbo = 0, drawFbo = 0;
     uintptr_t windowId = 0;
 
@@ -560,11 +617,20 @@ struct UnityGlBackend::Impl {
             glDeleteFramebuffers(1, &readFbo);
             glDeleteFramebuffers(1, &drawFbo);
             glFinish();
+#ifdef _WIN32
+            wglMakeCurrent(nullptr, nullptr);
+            // The context stays: it was made on the render thread for the game's context, and the
+            // next session makes it current again.
+        }
+        if (hiddenDc) ReleaseDC(hidden, hiddenDc);
+        if (hidden) DestroyWindow(hidden);
+#else
             glXMakeContextCurrent(display, None, None, nullptr);
             glXDestroyContext(display, context);
         }
         if (pbuffer) glXDestroyPbuffer(display, pbuffer);
         if (display) XCloseDisplay(display);
+#endif
     }
 
     void makeBlurGl() {
@@ -929,6 +995,39 @@ bool UnityGlBackend::createDevice(XrInstance instance, XrSystemId system) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
+#ifdef _WIN32
+    {
+        WNDCLASSA wc{};
+        wc.lpfnWndProc = DefWindowProcA;
+        wc.hInstance = GetModuleHandleA(nullptr);
+        wc.lpszClassName = "BesiegeVRContext";
+        RegisterClassA(&wc);  // fails harmlessly when already registered by an earlier session
+        m.hidden = CreateWindowA("BesiegeVRContext", "BesiegeVR", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr,
+                                 wc.hInstance, nullptr);
+        m.hiddenDc = m.hidden ? GetDC(m.hidden) : nullptr;
+        PIXELFORMATDESCRIPTOR pfd{};
+        if (!m.hiddenDc || !DescribePixelFormat(b.dc, b.pixelFormat, sizeof pfd, &pfd) ||
+            !SetPixelFormat(m.hiddenDc, b.pixelFormat, &pfd)) {
+            fprintf(stderr, "[vr] cannot give a window the game's pixel format (error %lu)\n", GetLastError());
+            return false;
+        }
+        m.context = b.shared;
+        if (!wglMakeCurrent(m.hiddenDc, m.context)) {
+            fprintf(stderr, "[vr] cannot make the shared GL context current (error %lu)\n", GetLastError());
+            m.context = nullptr;
+            return false;
+        }
+    }
+    fprintf(stderr, "[vr] OpenGL: %s, shared with the game's context\n", (const char*)glGetString(GL_RENDERER));
+    m.windowId = uintptr_t(b.window);
+    {
+        RECT r{};
+        GetClientRect(b.window, &r);
+        fprintf(stderr, "[vr] game window %p, %ldx%ld\n", (void*)b.window, r.right - r.left, r.bottom - r.top);
+    }
+    m.bindingInfo.hDC = m.hiddenDc;
+    m.bindingInfo.hGLRC = m.context;
+#else
     // Our own connection: Xlib calls from this thread never meet Unity's on its display.
     m.display = XOpenDisplay(nullptr);
     if (!m.display) {
@@ -984,6 +1083,7 @@ bool UnityGlBackend::createDevice(XrInstance instance, XrSystemId system) {
     m.bindingInfo.glxFBConfig = m.fbConfig;
     m.bindingInfo.glxDrawable = m.pbuffer;
     m.bindingInfo.glxContext = m.context;
+#endif
 
     glGenTextures(1, &m.staging[1]);
     glGenFramebuffers(1, &m.readFbo);

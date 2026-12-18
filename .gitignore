@@ -8,4 +8,5 @@ __pycache__/
 
 # Plugin build output (tools/install.sh)
 /plugin/build/
+/plugin/build-windows/
 /dist/

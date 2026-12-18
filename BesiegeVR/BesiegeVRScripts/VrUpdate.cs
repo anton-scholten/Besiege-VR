@@ -26,11 +26,37 @@ namespace BesiegeVR
     /// game keeps the files it has open or mapped (BesiegeVR.dll, libbesiegevr.so, doorstop), so
     /// this session goes on with the version it started with and the next start loads the new
     /// one. A copy over a mapped library would crash the game. Installs whose files are links
-    /// (tools/install.sh, a developer's) are not touched.
+    /// (tools/install.sh, a developer's) are not touched. Windows cannot write over a loaded DLL
+    /// either, but lets it be renamed: there each file in use is moved aside (".bvr-old"), the new
+    /// one put in its name, and the old ones deleted at the next start (CleanOld).
     /// </summary>
     public class VrUpdate : MonoBehaviour
     {
-        public const string AssetName = "besiege-vr-update.tar";
+        public static string AssetName
+        {
+            get { return Windows ? "besiege-vr-update-windows.tar" : "besiege-vr-update.tar"; }
+        }
+
+        static bool Windows { get { return Application.platform == RuntimePlatform.WindowsPlayer; } }
+
+        /// <summary>Windows: the files an update moved aside, in use then, deleted now.</summary>
+        public static void CleanOld()
+        {
+            if (!Windows) return;
+            try
+            {
+                string game = Path.GetDirectoryName(Application.dataPath);
+                foreach (string old in Directory.GetFiles(game, "*.bvr-old", SearchOption.AllDirectories))
+                {
+                    try { File.Delete(old); }
+                    catch (System.Exception) { }   // still in use (another copy running): next time
+                }
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("update: could not clear old files: " + e.Message);
+            }
+        }
 
         // The updater's state (no enums: they crash the game's compiler).
         const int Checking = 0, Idle = 1, Offer = 2, Working = 3, Done = 4, Failed = 5, Dismissed = 6;
@@ -331,9 +357,10 @@ namespace BesiegeVR
             foreach (Entry e in files) if (e.Name == "BesiegeVR/BesiegeVR.dll") hasMod = true;
             if (!hasMod) return "the archive holds no BesiegeVR/BesiegeVR.dll";
             byte[] link = new byte[1024];
-            foreach (Entry e in files)
-                if (readlink(Path.Combine(folder, e.Name), link, link.Length) >= 0)
-                    return "this install is links into a source tree (" + e.Name + "): update it with git";
+            if (!Windows)
+                foreach (Entry e in files)
+                    if (readlink(Path.Combine(folder, e.Name), link, link.Length) >= 0)
+                        return "this install is links into a source tree (" + e.Name + "): update it with git";
             foreach (Entry e in files)
             {
                 string target = Path.Combine(folder, e.Name);
@@ -343,6 +370,17 @@ namespace BesiegeVR
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     using (FileStream s = new FileStream(temp, FileMode.Create, FileAccess.Write))
                         s.Write(tar, e.Offset, e.Size);
+                    if (Windows)
+                    {
+                        if (File.Exists(target))
+                        {
+                            string old = target + ".bvr-old";
+                            if (File.Exists(old)) File.Delete(old);
+                            File.Move(target, old);   // a loaded DLL can be renamed, not written over
+                        }
+                        File.Move(temp, target);
+                        continue;
+                    }
                     chmod(temp, e.Mode != 0 ? e.Mode : 0x1A4);   // 0644 when the archive says nothing
                     if (rename(temp, target) != 0) return "could not replace " + e.Name + " (errno " + Marshal.GetLastWin32Error() + ")";
                 }

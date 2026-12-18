@@ -455,6 +455,10 @@ namespace BesiegeVR
         // How long the frame that loaded a scene took: Application.LoadLevel blocks it whole.
         string lastScene = "";
         float lastUpdateAt;
+        /// <summary>Counts scene changes. Besiege's scene numbers repeat: the title after the
+        /// multiverse has the title's number, and a lookup "once a scene" by that number found the
+        /// destroyed objects of the first title.</summary>
+        public static int SceneLoads;
 
         void TimeSceneLoads()
         {
@@ -464,6 +468,7 @@ namespace BesiegeVR
                 settledSince = now;
             if (scene != lastScene)
             {
+                SceneLoads++;
                 if (lastScene.Length > 0)
                     VrLog.Info("scene " + scene + " loaded: that frame took " + (now - lastUpdateAt).ToString("F2") + " s");
                 lastScene = scene;
@@ -1728,6 +1733,8 @@ namespace BesiegeVR
             else
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
+                // On the multiverse screen the player stands among its bridges (VrMultiverse).
+                anchorPosition += VrMultiverse.Offset(anchor);
                 FreeView(ref anchorPosition, ref anchorRotation);
                 ScaleWorld(anchorPosition, anchorRotation, ref scale);
                 ZoomCamera();
@@ -3452,6 +3459,7 @@ namespace BesiegeVR
                 savedRotation.Add(c.transform.localRotation);
                 savedRect.Add(c.rect);
             }
+            VrMultiverse.Save(Camera.main);
 
             // Pose the transform rather than overriding the view matrix, so fog,
             // image effects and LOD that read the camera's position agree with it.
@@ -3461,6 +3469,7 @@ namespace BesiegeVR
                 float extraFar = camExtraFar[i];
                 c.transform.position = camAnchorPos[i] + camAnchorRot[i] * (local * camScale[i]);
                 c.transform.rotation = camAnchorRot[i] * turn;
+                VrMultiverse.Hold();   // the multiverse's world hangs from the main camera
                 c.targetTexture = target;
                 c.rect = Whole;
                 // An orthographic camera (the title screen's) is drawn in perspective: the flag
@@ -3510,6 +3519,7 @@ namespace BesiegeVR
                 c.transform.localPosition = savedPosition[i];
                 c.transform.localRotation = savedRotation[i];
             }
+            VrMultiverse.Release();
         }
 
         // BESIEGEVR_DUMP_EYE="<seconds>[,<seconds>...]": the left eye's render written to

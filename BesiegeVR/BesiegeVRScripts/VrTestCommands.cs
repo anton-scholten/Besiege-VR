@@ -9,6 +9,7 @@ namespace BesiegeVR
     /// order, one at a time. Each ends with "cmd done <id>" (or "cmd failed <id>: why") in
     /// Player.log, which the script waits on. Restarting the game for every check cost a minute.
     ///
+    ///   mismatch          the mods question with no mods; notice [text]: Besiege's bottom notice
     ///   click <paths>     press buttons, BESIEGEVR_CLICK_UI's syntax (';'-separated, ~tail, +show)
     ///   hover <path>      hold a button hovered (its tip shows); `unhover` lets every one go
     ///   panes <text>      write every pane whose name holds text as pane-<name>-<id>.png
@@ -119,6 +120,8 @@ namespace BesiegeVR
                     case "where": Where(arg); break;
                     case "scroll": Scroll(VrSettings.Parse(arg, 1f)); break;
                     case "console": Console(arg); break;
+                    case "mismatch": Mismatch(); break;
+                    case "notice": Notice(arg); break;
                     case "quit": Done(); Application.Quit(); break;
                     default: Fail("unknown command " + verb); break;
                 }
@@ -187,6 +190,24 @@ namespace BesiegeVR
                 return;
             }
             Fail("no active " + type + (where.Length > 0 ? " under " + where : ""));
+        }
+
+        // The mods question without a server (no mods listed): Besiege's own ModMismatchUI.Show.
+        static void Mismatch()
+        {
+            InternalModding.UI.ModMismatchUI.Show(new List<InternalModding.Mods.ModList.Mod>(), false);
+            VrLog.Info("mismatch: shown");
+        }
+
+        // Besiege's bottom notice, as a mod disabled in the mods question shows it (text 3570, 10 s),
+        // or with the given text.
+        static void Notice(string text)
+        {
+            GenericUIPopup popup = SingleInstanceFindOnly<GenericUIPopup>.Instance;
+            if (popup == null) { Fail("no GenericUIPopup"); return; }
+            if (text.Length == 0) text = Localisation.LocalisationManager.GetTranslation(3570);
+            popup.Show(text, 10f, GenericUIPopup.PopupPosition.Bottom);
+            VrLog.Info("notice: " + text);
         }
 
         static bool srStarted;

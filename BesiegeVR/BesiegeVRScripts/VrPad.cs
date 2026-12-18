@@ -288,7 +288,9 @@ namespace BesiegeVR
         // BESIEGEVR_TEST_JOIN=<ip>[:port]: the multiverse's join tab, once shown, gets that address and
         // joins (a second game on this machine, hosting over LAN). BESIEGEVR_TEST_MPINPUT=1: every 5 s,
         // each player's machine and whether its keys' input controller is the loader's local one.
-        static string testJoin;
+        static string testJoin, testHost;
+        static bool hosted;
+        static float hostReadyAt;
         static bool joined;
         static float nextJoinTry, nextMpLog;
         static int testMp = -1;
@@ -312,6 +314,29 @@ namespace BesiegeVR
                     if (port != null && parts.Length > 1) port.text = parts[1];
                     VrLog.Info("test: join " + testJoin + " (port field " + (port != null ? port.text : "none") + ")");
                     typeof(MultiverseJoinTab).GetMethod("OnStartJoin", f).Invoke(tab, null);
+                }
+            }
+            // BESIEGEVR_TEST_HOST=1: the create tab's Host is pressed once its LAN choice is on (never
+            // with Steam or Playfab chosen: that would open a server on the player's account).
+            if (testHost == null) testHost = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_HOST") ?? "";
+            if (testHost == "1" && !hosted && now >= nextJoinTry)
+            {
+                nextJoinTry = now + 1f;
+                MultiverseHostTab tab = Object.FindObjectOfType<MultiverseHostTab>();
+                Transform lan = tab != null ? tab.transform.Find("config/Connection Methods/LAN") : null;
+                Transform host = tab != null ? tab.transform.Find("host") : null;
+                UnityEngine.UI.Toggle on = lan != null ? lan.GetComponent<UnityEngine.UI.Toggle>() : null;
+                UnityEngine.UI.Button press = host != null ? host.GetComponent<UnityEngine.UI.Button>() : null;
+                if (on != null && press != null && tab.isActiveAndEnabled)
+                {
+                    if (!on.isOn) on.isOn = true;
+                    else if (hostReadyAt <= 0f) hostReadyAt = now + 2f;
+                    else if (now >= hostReadyAt)
+                    {
+                        hosted = true;
+                        VrLog.Info("test: hosting over LAN");
+                        press.onClick.Invoke();
+                    }
                 }
             }
             if (testMp < 0) testMp = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_MPINPUT") == "1" ? 1 : 0;

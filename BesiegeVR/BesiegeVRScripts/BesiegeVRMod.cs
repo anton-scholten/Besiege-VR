@@ -17,8 +17,10 @@ namespace BesiegeVR
             // This runs before the title screen: nothing that fails here may reach the game.
             try
             {
+                VrDiag.Start();
                 VrSettings.Load();
                 VrKeys.Load();
+                VrUpdate.CleanOld();
                 GameObject go = new GameObject("BesiegeVR");
                 Object.DontDestroyOnLoad(go);
                 go.AddComponent<VrRig>();
@@ -44,7 +46,7 @@ namespace BesiegeVR
     /// </summary>
     public static class VrConsole
     {
-        const string Help = "Besiege VR. vr [status | on | off | recenter | scale <n> | port <n> | dump | pick"
+        const string Help = "Besiege VR. vr [status | report | on | off | recenter | scale <n> | port <n> | dump | pick"
             + " | stats | eyescale <n> | reserve <n> | uirate <n> | effects on|off | screenui on|off | keys]";
 
         static bool done;

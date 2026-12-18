@@ -153,6 +153,17 @@ namespace BesiegeVR
             if (name == FileBrowser) return 40f;
             // Its list and tabs ran to the pane's edges.
             if (name == Multiverse) return 48f;
+            // Its own dark card is its window (as the mod list's): with room round it, a second edge.
+            if (name == ModMismatch) return 0f;
+            if (name == MultiversePopup) return 32f;
+            // Measured by their panels and container only: the room holds their tips, which Besiege
+            // puts beside their buttons, past the edges.
+            if (name == ServerMenu) return 48f;
+            // The small multiplayer menu (server health and settings, invite, chat) in a level: its
+            // icons ran to its edges.
+            if (name == "AlignBottomRight") return 20f;
+            // Its invite button's tip opens under the input bar, 50 px down.
+            if (name == ChatPane) return 64f;
             if (name == SkinPackWindow || name == "SKIN_PACK_WINDOW") return 48f;
             return 0f;
         }
@@ -167,11 +178,27 @@ namespace BesiegeVR
             return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "Mod_List" || name == "Title_OptionsMenu" ||
                    name == "DestroyConfirm" || name == ClearLevel ||
                    name == FileBrowser || name == "LEVEL SETTINGS" || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" || IsAchievements(name) ||
-                   name == Multiverse;
+                   name == Multiverse || name == ModMismatch || name == MultiversePopup || name == ServerMenu;
         }
 
         /// <summary>The multiverse scene's menu (browse, host, join), a uGUI canvas.</summary>
         public const string Multiverse = "Canvas_MultiverseMenu";
+        /// <summary>"The server uses different mods!" with "match mods and join", over the multiverse
+        /// menu when a server's mods differ (ModMismatchUI).</summary>
+        public const string ModMismatch = "Canvas_Mod Mismatch Screen";
+        /// <summary>Besiege's notice that slides in at the top (GenericUIPopup), on the multiverse
+        /// screen: "connecting...", "connection timed out!". There it is an important window in the
+        /// middle of the view; in a level it stays an ordinary menu.</summary>
+        public const string MultiversePopup = "Multiverse_Notice";
+        const string GenericPopup = "Canvas_GenericUIPopup";
+        /// <summary>The host's server management (players, kick and ban, server settings, playlist),
+        /// opened from the small multiplayer menu: an important window, like the options.</summary>
+        public const string ServerMenu = "Canvas_ServerManagementMenu";
+        /// <summary>The multiplayer chat, opened by the bubble on the small multiplayer menu.</summary>
+        public const string ChatPane = "Canvas_ChatView";
+        static readonly string[] serverParts = { "title", "(panel)" };
+        static readonly string[] chatParts = { "ChatViewContainer" };
+        static bool multiverseShown, popupOnMultiverse, popupSeen;
         /// <summary>The level editor's "delete the level?" question (a HUD child).</summary>
         const string ClearLevel = "CLEAR LEVEL WARNING";
         /// <summary>Load and save, machines and levels: a HUD child made when it opens.</summary>
@@ -454,7 +481,7 @@ namespace BesiegeVR
                         if (!any) continue;
                         // The logo and the corner buttons float with nothing behind them: the
                         // black they are drawn over is see-through, softly at the text's edges.
-                        VrPane t = Add("Title_" + child.name, Pad(r, Margin(child.name)), clip, child);
+                        VrPane t = Add("Title_" + child.name, Pad(r, Margin("Title_" + child.name)), clip, child);
                         if (IsModal(child.name)) ModalOpen = true;
                         // Windows (options, the mod's own) are menus with a background like any
                         // other: see-through, their text floated over the planets unreadably.
@@ -500,6 +527,8 @@ namespace BesiegeVR
                 canvases = Object.FindObjectsOfType<Canvas>();
             }
             VrProf.Mark("d.mapper");
+            HideUnderMismatch();
+            bool multiverseNow = false, popupNow = false;
             foreach (Canvas canvas in canvases)
             {
                 if (canvas == null || !canvas.isRootCanvas || !canvas.enabled || !canvas.gameObject.activeInHierarchy) continue;
@@ -525,12 +554,40 @@ namespace BesiegeVR
                     Transform child = canvas.transform.GetChild(ci5);
                     Rect r;
                     string name = canvas.name + "_" + child.name;
-                    if (name == Multiverse && child.gameObject.activeInHierarchy) TuckBack(child);
-                    if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out r, name == Multiverse)) continue;
+                    if (name == Multiverse && child.gameObject.activeInHierarchy) { TuckBack(child); multiverseNow = true; }
+                    if (name == GenericPopup && multiverseShown && child.gameObject.activeInHierarchy)
+                        name = MultiversePopup;
+                    // Under the mods question the multiverse menu is not shown: it showed through it.
+                    if (name == Multiverse && (mismatchUp || popupOnMultiverse)) continue;
+                    if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy) continue;
+                    if (name == ServerMenu) TuckClose(child);
+                    if (name == ChatPane) TuckChat(child);
+                    // Measured by their own panels: by what they draw, Besiege's grown hovered tabs and
+                    // their tips (TooltipUIAuto, beside the button, past the window's edge) changed the
+                    // window's size, and the plugin moved it under the pointer.
+                    bool measured = name == ModMismatch ? CardRect(canvas, child, cardParts, out r)
+                        : name == ServerMenu ? CardRect(canvas, child, serverParts, out r)
+                        : name == ChatPane ? CardRect(canvas, child, chatParts, out r)
+                        : UiRect(canvas, child, clip, out r, name == Multiverse);
+                    if (!measured) continue;
+                    // The notice stays active once slid away above the screen: it counts only while
+                    // measured on it, or the multiverse menu stayed hidden for good.
+                    if (name == MultiversePopup)
+                    {
+                        float seen = Mathf.Max(0f, Mathf.Min(r.yMax, clip.yMax) - Mathf.Max(r.yMin, clip.yMin));
+                        if (seen < 0.6f * r.height) continue;
+                        popupNow = true;
+                    }
                     Add(name, Pad(r, Margin(name)), clip);
-                    if (IsModal(name)) ModalOpen = true;
+                    // The multiverse menu is its scene's own menu, as the logo is the title's: the scene
+                    // stays lit behind it.
+                    if (IsModal(name) && name != Multiverse) ModalOpen = true;
                 }
             }
+            // The multiverse menu stays seen while hidden under a question or notice (it is skipped
+            // then, not gone).
+            multiverseShown = multiverseNow || ((mismatchUp || popupOnMultiverse) && multiverseShown);
+            popupSeen = popupNow;
             return panes;
         }
 
@@ -711,6 +768,7 @@ namespace BesiegeVR
                    name == VrLinkNotice.Pane ||
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
                    IsAchievements(name) ||   // the achievements, from the title or the Home menu
+                   name == Multiverse || name == ModMismatch || name == ServerMenu || name == ChatPane ||
                    name == WinPane;   // over the fanned bars in the window: their colliders took its middle
         }
 
@@ -1000,6 +1058,25 @@ namespace BesiegeVR
                     rect = Rect.MinMaxRect(Mathf.Max(rect.xMin, pr.xMin), rect.yMin, Mathf.Min(rect.xMax, pr.xMax), Mathf.Min(rect.yMax, pr.yMax));
             }
             return true;
+        }
+
+        // The mods question's card: its title bar, its "match mods and join" row and its list, by
+        // their own rectangles. Measured by what it draws, it grew whenever Besiege grew a hovered
+        // button (ScaleOnMouseOverUIAuto).
+        static readonly string[] cardParts = { "Topbar", "AutoResolve", "Scroll View" };
+
+        static bool CardRect(Canvas canvas, Transform root, string[] parts, out Rect rect)
+        {
+            Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            Bounds2 box = new Bounds2();
+            for (int p = 0; p < parts.Length; p++)
+            {
+                RectTransform part = root.Find(parts[p]) as RectTransform;
+                if (part == null || !part.gameObject.activeInHierarchy) continue;
+                part.GetWorldCorners(corners);
+                for (int i = 0; i < 4; i++) box.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
+            }
+            return box.ToRect(out rect);
         }
 
         static bool UnderTip(Transform t, Transform root)
@@ -1821,14 +1898,172 @@ namespace BesiegeVR
             warning = null;
             if (backButton != null && backButton.anchoredPosition == backSet) backButton.anchoredPosition = backWas;
             backButton = null;
+            if (serverClose != null && serverClose.anchoredPosition == closeSet) serverClose.anchoredPosition = closeWas;
+            serverClose = null;
+            if (chatBox != null && chatBox.anchoredPosition == chatSet) chatBox.anchoredPosition = chatWas;
+            chatBox = null;
+            UntuckChatTips();
+            ShowMultiverse();
+            mismatchUp = false;
+            popupOnMultiverse = popupSeen = multiverseShown = false;
         }
 
         // The multiverse menu's BACK sits in the screen's top left corner, far from the list: measured
         // in, the menu had an empty column beside the list and a lone arrow in its corner. While VR
         // runs it stands at the list's left edge, level with the title; put back when VR stops (if
         // Besiege has not moved it since).
+        static bool mismatchUp;
+        static CanvasGroup mismatchHides;
+
+        // While the mods question (ModMismatchUI) is up, the multiverse menu under it is hidden with
+        // a CanvasGroup of the mod's own: both are uGUI, drawn by one camera, and its tabs and buttons
+        // showed through the question's translucent window. Besiege's own full-screen backdrop takes
+        // the clicks meanwhile, so nothing changes for the game.
+        static void HideUnderMismatch()
+        {
+            InternalModding.UI.ModMismatchUI ui = mismatchOf != null ? mismatchOf : null;
+            if (Time.unscaledTime >= nextMismatchLook || (ui == null && mismatchUp))
+            {
+                nextMismatchLook = Time.unscaledTime + 1f;
+                ui = null;
+                if (canvases != null)
+                    foreach (Canvas c in canvases)
+                    {
+                        if (c == null || !c.isRootCanvas) continue;
+                        for (int i = 0; i < c.transform.childCount && ui == null; i++)
+                        {
+                            Transform t = c.transform.GetChild(i);
+                            if (t.gameObject.activeInHierarchy && VrName.Of(t) == "Mod Mismatch Screen")
+                                ui = t.GetComponent<InternalModding.UI.ModMismatchUI>();
+                        }
+                        if (ui != null) break;
+                    }
+                mismatchOf = ui;
+            }
+            bool up = ui != null && ui.gameObject.activeInHierarchy;
+            bool hide = up || popupSeen;
+            mismatchUp = up;
+            popupOnMultiverse = popupSeen;
+            if (hide == (mismatchHides != null)) return;
+            if (hide)
+            {
+                GameObject menu = GameObject.Find("MultiverseMenu");
+                if (menu != null && menu.GetComponent<CanvasGroup>() == null)
+                {
+                    mismatchHides = menu.AddComponent<CanvasGroup>();
+                    // Not `interactable = false`: each Selectable keeps what its groups allowed when
+                    // they last changed, and removing the group does not tell it. After a refused
+                    // join the menu's tabs and buttons still grew under the pointer but took no
+                    // click. Taking no raycasts is enough while it is hidden.
+                    mismatchHides.alpha = 0f;
+                    mismatchHides.blocksRaycasts = false;
+                }
+            }
+            else ShowMultiverse();
+        }
+
+        static InternalModding.UI.ModMismatchUI mismatchOf;
+        static float nextMismatchLook;
+
+        static void ShowMultiverse()
+        {
+            if (mismatchHides != null)
+            {
+                // Left as Unity's defaults first, so anything that read the group sees it open.
+                mismatchHides.alpha = 1f;
+                mismatchHides.blocksRaycasts = true;
+                mismatchHides.interactable = true;
+                Object.Destroy(mismatchHides);
+            }
+            mismatchHides = null;
+        }
+
         static RectTransform backButton;
         static Vector2 backWas, backSet;
+
+        static RectTransform chatBox;
+        static Vector2 chatWas, chatSet;
+        const float ChatInset = 120f;
+
+        // The chat stands in the screen's bottom right corner: its room and its invite button's tip
+        // (under the input bar) were cut off at the screen's edges. While VR runs it stands
+        // ChatInset pixels in from that corner; put back when VR stops (if Besiege has not moved it).
+        static void TuckChat(Transform view)
+        {
+            RectTransform box = view.Find("ChatViewContainer") as RectTransform;
+            if (box == null) return;
+            if (chatBox != box || box.anchoredPosition != chatSet)
+            {
+                chatBox = box;
+                chatWas = box.anchoredPosition;
+            }
+            box.anchoredPosition = chatWas + new Vector2(-ChatInset, ChatInset);
+            chatSet = box.anchoredPosition;
+            // Its tips open downwards under the input bar, past the window's bottom and right edges
+            // ("INVITE FRIEND TO GAME" was cut off): while VR runs they open upwards, over the chat,
+            // from the middle of their button's top edge.
+            if (chatTips.Count > 0 && chatTips[0] == null) UntuckChatTips();
+            if (chatTips.Count == 0)
+                foreach (TooltipUIAuto tip in box.GetComponentsInChildren<TooltipUIAuto>(true))
+                {
+                    if (tip.Direction != TooltipUIAuto.Dir.Down || tip.TooltipParent == null) continue;
+                    RectTransform t = tip.TooltipParent;
+                    chatTips.Add(tip);
+                    chatTipWas.Add(new Vector4(t.anchorMin.x, t.anchorMin.y, t.anchorMax.x, t.anchorMax.y));
+                    chatTipAt.Add(t.anchoredPosition);
+                    t.anchorMin = t.anchorMax = new Vector2(0.5f, 1f);
+                    t.anchoredPosition = new Vector2(0f, 6f);
+                    tip.Direction = TooltipUIAuto.Dir.Up;
+                    tip.OnValidate();
+                }
+        }
+
+        static readonly List<TooltipUIAuto> chatTips = new List<TooltipUIAuto>();
+        static readonly List<Vector4> chatTipWas = new List<Vector4>();
+        static readonly List<Vector2> chatTipAt = new List<Vector2>();
+
+        static void UntuckChatTips()
+        {
+            for (int i = 0; i < chatTips.Count; i++)
+            {
+                TooltipUIAuto tip = chatTips[i];
+                if (tip == null || tip.TooltipParent == null) continue;
+                RectTransform t = tip.TooltipParent;
+                t.anchorMin = new Vector2(chatTipWas[i].x, chatTipWas[i].y);
+                t.anchorMax = new Vector2(chatTipWas[i].z, chatTipWas[i].w);
+                t.anchoredPosition = chatTipAt[i];
+                tip.Direction = TooltipUIAuto.Dir.Down;
+                tip.OnValidate();
+            }
+            chatTips.Clear();
+            chatTipWas.Clear();
+            chatTipAt.Clear();
+        }
+
+        static RectTransform serverClose;
+        static Vector2 closeWas, closeSet;
+
+        // The server management's close cross sits in the screen's top right corner, far from its
+        // panels (a column of nothing beside the playlist). While VR runs it stands at the panels'
+        // right edge, level with the title; put back when VR stops (if Besiege has not moved it).
+        static void TuckClose(Transform menu)
+        {
+            RectTransform close = menu.Find("r_closeButton") as RectTransform;
+            RectTransform panel = menu.Find("(panel)") as RectTransform;
+            RectTransform title = menu.Find("title") as RectTransform;
+            RectTransform own = menu as RectTransform;
+            if (close == null || panel == null || title == null || own == null) return;
+            if (serverClose != close || close.anchoredPosition != closeSet)
+            {
+                serverClose = close;
+                closeWas = close.anchoredPosition;
+            }
+            Vector3 right = own.InverseTransformPoint(panel.TransformPoint(new Vector3(panel.rect.xMax, 0f, 0f)));
+            Vector3 mid = own.InverseTransformPoint(title.TransformPoint(title.rect.center));
+            Vector3 at = own.InverseTransformPoint(close.TransformPoint(new Vector3(close.rect.xMax, close.rect.center.y, 0f)));
+            close.anchoredPosition += new Vector2(right.x - at.x, mid.y - at.y);
+            closeSet = close.anchoredPosition;
+        }
 
         static void TuckBack(Transform menu)
         {

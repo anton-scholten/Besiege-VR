@@ -12,6 +12,13 @@ namespace BesiegeVR
     public class VrCloseButtons
     {
         const float Factor = 2f;
+        const float ServerFactor = 1.6f;
+        static readonly System.Reflection.FieldInfo uiRest = typeof(ScaleOnMouseOverUIAuto).GetField("InitialScale",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        // uGUI crosses' hover scalers: they keep the scale they woke with and set it back on every
+        // pointer exit, which undid the growth at the first hover.
+        readonly List<ScaleOnMouseOverUIAuto> uiHovers = new List<ScaleOnMouseOverUIAuto>();
+        readonly List<float> uiFactor = new List<float>();
         static readonly string[] meshRoots = { "Mod List", "OptionsMenu", "LEVEL SETTINGS", "SKIN PACK WINDOW", "FileBrowserView" };
         // Each corner cross the same size in the headset, about 3 cm, as the title's mod list's and
         // options' (measured from pane dumps: 28 px in the 1225 px mod list shown at twice the mod
@@ -75,7 +82,12 @@ namespace BesiegeVR
                 }
             }
             foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
+            {
                 if (b.name == "Close_Button") Grow(b.transform, Factor);
+                // The server management's cross (multiplayer host): 25 px in a 1568 px window.
+                else if (b.name == "r_closeButton" && b.transform.parent != null && b.transform.parent.name == "ServerManagementMenu")
+                    Grow(b.transform, ServerFactor);
+            }
         }
 
         // The level settings' cross is a red "X" TextMesh (`Cancel`) with no collider of its own; its
@@ -142,6 +154,16 @@ namespace BesiegeVR
                     hoverFactor.Add(factor);
                 }
             }
+            foreach (ScaleOnMouseOverUIAuto u in t.GetComponents<ScaleOnMouseOverUIAuto>())
+                if (uiRest != null && (u.Target == null || u.Target == t))
+                {
+                    Vector3 start = (Vector3)uiRest.GetValue(u);
+                    if (start == Vector3.zero) continue;
+                    rest = start;
+                    uiRest.SetValue(u, start * factor);
+                    uiHovers.Add(u);
+                    uiFactor.Add(factor);
+                }
             grown.Add(t);
             before.Add(rest);
             t.localScale = rest * factor;
@@ -158,6 +180,10 @@ namespace BesiegeVR
                 if (hovers[i] != null) ScaleSizes(hovers[i], 1f / hoverFactor[i]);
             for (int i = 0; i < grown.Count; i++)
                 if (grown[i] != null) grown[i].localScale = before[i];
+            for (int i = 0; i < uiHovers.Count; i++)
+                if (uiHovers[i] != null) uiRest.SetValue(uiHovers[i], (Vector3)uiRest.GetValue(uiHovers[i]) / uiFactor[i]);
+            uiHovers.Clear();
+            uiFactor.Clear();
             hovers.Clear();
             hoverFactor.Clear();
             grown.Clear();
