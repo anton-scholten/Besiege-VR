@@ -165,3 +165,10 @@ more work, so check each on the G2 before calling it done. Tick a box only after
 - Controller rays 3 m long before they fade out (0.6 m was too short).
 - Wind specks smaller and fainter, nearer the Wind object's. Sixth report about the wind's look.
 - Sound heard from the player's head, not from Besiege's camera.
+
+## Fixes after the eleventh 2026-12-17 report
+
+- Meteors stay in the level until the simulation stops (they vanished 6 s after landing).
+- The sun beam is heard: a deep hum and a roar where it lands.
+- SteamVR's binding screen and "show bindings on controller" name what each control does now, per hand.
+- `tools/try-update.sh`: an update to try in the game, unpacked into a scratch folder.

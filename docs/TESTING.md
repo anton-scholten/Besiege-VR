@@ -463,3 +463,10 @@ Rays and menus, traces:
   dumped with `BESIEGEVR_DUMP_PANES` (e.g. `?~Bar/PaintIcon` in a skin pack's settings).
 - `BESIEGEVR_TRACE_RECT=<menu object name>` logs every renderer counted into that menu's rectangle
   (`VrPanes.MeshRect`) every 120 frames, with its rectangle: which part makes a window too large.
+
+## Trying the self-update
+
+`tools/try-update.sh` packs the current tree (`tools/package.sh`) and arms a trial; start Besiege as
+usual and the title offers "Besiege VR v9.9.9". UPDATE unpacks into `~/.cache/besiegevr-update-trial`,
+not the game. The trial is read once; `tools/try-update.sh --clean` disarms it and removes the folder.
+In a test game: click `HUD Cam/BesiegeVRWindow/Button0` (UPDATE), `Button1` (WHAT'S NEW), `Button2`.

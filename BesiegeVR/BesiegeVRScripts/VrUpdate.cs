@@ -56,11 +56,45 @@ namespace BesiegeVR
 
         static string Env(string name)
         {
-            return System.Environment.GetEnvironmentVariable(name);
+            string v = System.Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrEmpty(v)) return v;
+            string t;
+            return trial != null && trial.TryGetValue(name, out t) ? t : null;
+        }
+
+        // A trial update (tools/try-update.sh): update-trial.txt in the config folder, lines
+        // "BESIEGEVR_UPDATE_FILE=<archive>" and "BESIEGEVR_UPDATE_DIR=<scratch folder>", read once and
+        // deleted, so the next start is normal. It stands for the environment variables, which are
+        // awkward to hand a game Steam starts.
+        static Dictionary<string, string> trial;
+
+        static void ReadTrial()
+        {
+            string path = VrPaths.Config("update-trial.txt");
+            if (!File.Exists(path)) return;
+            trial = new Dictionary<string, string>();
+            try
+            {
+                foreach (string line in File.ReadAllLines(path))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0) trial[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                }
+                File.Delete(path);
+            }
+            catch (System.Exception e)
+            {
+                VrLog.Warn("update: could not read " + path + ": " + e.Message);
+            }
+            // Never into the game itself: a trial without a scratch folder is no trial.
+            string dir;
+            if (!trial.TryGetValue("BESIEGEVR_UPDATE_DIR", out dir) || string.IsNullOrEmpty(dir)) trial = null;
+            else VrLog.Info("update: trial from " + path + ", installing into " + dir);
         }
 
         void Start()
         {
+            ReadTrial();
             if (!VrSettings.CheckUpdates && string.IsNullOrEmpty(Env("BESIEGEVR_UPDATE_FILE")))
             {
                 phase = Idle;

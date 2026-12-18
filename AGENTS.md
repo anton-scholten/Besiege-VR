@@ -992,7 +992,10 @@ release archive (an uncompressed tar laid out as the game folder: the game's Mon
 offered in a title window in Besiege's style. Update writes each file beside its target and renames
 it over (rename(2)), so the running game keeps the files it has mapped and goes on with the version
 it started with; the next start loads the new one. A copy over a mapped library would crash the game.
-Installs whose files are links (tools/install.sh) are not touched. The request goes through the plugin's libcurl (`fetch.cpp`): Unity 5.4's TLS
+Installs whose files are links (tools/install.sh) are not touched. `tools/try-update.sh` packs the tree
+and writes `update-trial.txt` in the config folder (`BESIEGEVR_UPDATE_FILE`, `BESIEGEVR_UPDATE_DIR`
+lines, read once and deleted): the next start offers it as v9.9.9 and installs into a scratch folder,
+so a player-style update is seen in the real game without touching it. The request goes through the plugin's libcurl (`fetch.cpp`): Unity 5.4's TLS
 cannot reach GitHub, and the game exports `Curl_*` symbols of its own, so libcurl is opened with
 `RTLD_DEEPBIND`. Its thread is detached: a joinable `std::thread` left in a global calls
 `std::terminate` when the process exits, and the game aborted on every quit after an update check.
@@ -1150,14 +1153,20 @@ at a small time scale Besiege steps physics a few times a real second and the ro
 dashed line shows only ahead of it (`VrMeteorPath.TrimTo`: dashes passed fold away, the one it is in
 starts at the rock, by its level travel over its level speed); whole, it ran on up through the smoke.
 A meteor comes with every pull of the trigger, as fast as the player pulls (a quarter second apart was
-too slow). Its emitters stop at the landing. Sun: while the trigger
+too slow). Its emitters stop at the landing; 6 s later it cools to a plain rock (light, trail, emitters and
+veins removed: `VrMeteor.Cool`) and stays in the level until the simulation stops (gone after 6 s, the
+rocks vanished from under the machine). Sun: while the trigger
 is held, a beam (two see-through tubes, `Sprites/Default`, and a light) comes straight down from
 2500 units, as if from space (from one point in space it leant as it was aimed about, which players
 did not want), fading upwards by vertex alpha (`BeamMesh`: rings spaced wider going up,
 half at 20 units, nothing at the top; Unity's cylinder has vertices only at its ends) onto the point, onto the first thing under it, and ten times a second sets on fire what it
 falls on (`FireTag.Ignite(1f)` on the hit body, as Krolmar's desert mirror beam does, `DesertMirror1`)
 and sends `LaserHit` up the hit objects (the laser orb levels' melting enemies, `LaserHitAI`). That
-mirror and the laser orbs are scene objects of their own levels, not usable elsewhere.
+mirror and the laser orbs are scene objects of their own levels, not usable elsewhere. The beam is
+heard where it lands (`SunSound`): no laser is among Besiege's loaded clips (`vr tree audio` lists them),
+so it is the starting block's `SourceCubeStatue_Hum` at 0.55 pitch, a deep power hum, under the
+flamethrower's `Flamethrower_loop` at 0.8, started with its `Flamethrower_Ignite`, fading in and out over
+0.2 s, through the flamethrower's mixer group (Besiege's "Blocks", so its volume options apply).
 While the level simulates and the pointing ray is in the world, the meteor's and the sun's target is
 marked (`Mark`): a ring with a cross in it, the size of what the tool sets on fire, orange or yellow,
 pulsing, each of its vertices dropped onto the first surface straight below (a ray from above), so
@@ -1319,6 +1328,12 @@ instance, forgotten every 4 s and in each new scene). Loop over a transform's ch
 `GetComponentsInChildren(bool, List)`; build log strings only once they will be logged. The block
 bar's search field and skin picker are kept once found (`VrFanUi.FindKept`), not looked up by
 name through every block twice a frame. `BESIEGEVR_PROFILE=alloc` shows each section's kilobytes.
+
+**The actions' labels say what each control does** (`makeAction`'s `localizedActionName`): SteamVR's
+binding screen and its "show bindings on controller" write them by each input, so they name both hands'
+jobs ("Grip: right click on menus, delete in the world (pointing hand); time scale knob (other hand)").
+The action names (`click`, `right_click`, `move`, `arrange`...) never change: saved bindings find them by
+name. The WMR controller's trackpad click is simulate (it has no face buttons).
 
 **Controllers bind through every common profile.** `controllers.cpp` suggests the same actions for
 Index, Touch, Vive, WMR, the simple controller and, behind their extensions when the runtime offers

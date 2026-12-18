@@ -745,6 +745,17 @@ namespace BesiegeVR
                 }
                 continue;
             }
+            if (root == "audio")
+            {
+                // Every sound source loaded (prefabs in memory too) and every clip: sounds to borrow.
+                foreach (AudioSource a in Resources.FindObjectsOfTypeAll<AudioSource>())
+                    VrLog.Info("dump: audio " + VrCommands.PathOf(a.transform) + " scene=" + a.gameObject.scene.IsValid()
+                               + " clip " + (a.clip != null ? a.clip.name + " " + a.clip.length.ToString("F2") + " s" : "none")
+                               + " loop " + a.loop + " volume " + a.volume + " pitch " + a.pitch + " blend " + a.spatialBlend);
+                foreach (AudioClip c in Resources.FindObjectsOfTypeAll<AudioClip>())
+                    VrLog.Info("dump: clip " + c.name + " " + c.length.ToString("F2") + " s");
+                continue;
+            }
             if (root.StartsWith("meshes:"))
             {
                 // Loaded meshes whose name holds that text (any case), with their size: what

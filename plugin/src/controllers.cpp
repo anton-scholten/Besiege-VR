@@ -438,21 +438,25 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.hand[kLeft] = m.path("/user/hand/left");
     m.hand[kRight] = m.path("/user/hand/right");
 
-    m.aim = m.makeAction("aim", "Point", XR_ACTION_TYPE_POSE_INPUT);
-    m.gripPose = m.makeAction("grip", "Hold", XR_ACTION_TYPE_POSE_INPUT);
-    m.trigger = m.makeAction("click", "Left click / grab menu", XR_ACTION_TYPE_FLOAT_INPUT);
-    m.squeeze = m.makeAction("right_click", "Right click", XR_ACTION_TYPE_FLOAT_INPUT);
-    m.stick = m.makeAction("move", "Move camera", XR_ACTION_TYPE_VECTOR2F_INPUT);
+    // The labels are what SteamVR's binding screen and its "show bindings on controller" write by
+    // each input, so they say what the control does now, for the pointing hand and for the other
+    // (the right hand points; left-handed mode swaps them). The action names stay as they were, or
+    // bindings players saved in SteamVR would lose them.
+    m.aim = m.makeAction("aim", "Pointer (ray)", XR_ACTION_TYPE_POSE_INPUT);
+    m.gripPose = m.makeAction("grip", "Hand pose (swords, controller model)", XR_ACTION_TYPE_POSE_INPUT);
+    m.trigger = m.makeAction("click", "Trigger: click, drag, box select, god tool (pointing hand); carry menus by their handles", XR_ACTION_TYPE_FLOAT_INPUT);
+    m.squeeze = m.makeAction("right_click", "Grip: right click on menus, delete in the world (pointing hand); time scale knob (other hand)", XR_ACTION_TYPE_FLOAT_INPUT);
+    m.stick = m.makeAction("move", "Stick: turn and rise (pointing hand); walk (other hand)", XR_ACTION_TYPE_VECTOR2F_INPUT);
     // Simulate and close are actions of their own, so SteamVR's binding screen can put them
     // anywhere. Simulate is bound to both hands' bottom face button (A, X) and read from the
     // pointing hand's only (left-handed mode swaps the hands); close from either hand.
-    m.simulate = m.makeAction("simulate", "Start / stop the simulation (Space)", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    m.rotateAction = m.makeAction("rotate", "Rotate the block or object to place (Besiege's rotate key, R)", XR_ACTION_TYPE_BOOLEAN_INPUT);
-    m.close = m.makeAction("close", "Close / back (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.simulate = m.makeAction("simulate", "Start / stop the simulation (Space, pointing hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.rotateAction = m.makeAction("rotate", "Rotate the block to place, R (pointing hand); hold: stick sizes world and zooms (other hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.close = m.makeAction("close", "Close / back, pause menu (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
     // Stick clicks. Walking hand: Besiege's camera reset; pointing hand: a middle click (centre the
     // camera on what it points at), held 2 s the camera reset. The action keeps its old name,
     // "arrange", so bindings players saved in SteamVR still find it.
-    m.stickClick = m.makeAction("arrange", "Stick click (pointing hand: centre camera, hold: reset camera)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    m.stickClick = m.makeAction("arrange", "Stick click: follow what you point at; hold 1.5 s: recenter, stop following (pointing hand)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
@@ -524,6 +528,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
+               {m.simulate, "input/trackpad/click", "input/trackpad/click"},   // no face buttons
                {m.close, "input/menu/click", "input/menu/click"},
                {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
 

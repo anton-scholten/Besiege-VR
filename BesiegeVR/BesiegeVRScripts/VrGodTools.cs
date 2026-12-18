@@ -83,6 +83,7 @@ namespace BesiegeVR
             Vector3 sunAt;
             bool shining = sim && tool == "sun" && firing && Aim(aimOrigin, aimDir, out sunAt) && Sun(sunAt);
             if (!shining && beam != null && beam.activeSelf) beam.SetActive(false);
+            SunSound(shining);
             if (!sim) DestroyMeteors();
             if (meteors.Count > 0) PulseVeins();
             // Where the meteor or the sun would come down, before the trigger is pulled.
@@ -679,13 +680,14 @@ namespace BesiegeVR
             if (trail != null) trail.autodestruct = false;
             Light light = meteor.GetComponent<Light>();
             if (light != null) light.intensity = 1f;
-            // Flames and smoke stop coming; what is out dies away before the rock goes.
+            // Flames and smoke stop coming; what is out dies away, and the rock cools (VrMeteor.Cool).
+            // The rock stays in the level until the simulation stops (DestroyMeteors): gone after
+            // 6 s, the craters' rocks vanished from under the machine.
             foreach (ParticleSystem ps in meteor.GetComponentsInChildren<ParticleSystem>())
             {
                 ParticleSystem.EmissionModule em = ps.emission;
                 em.enabled = false;
             }
-            Object.Destroy(meteor, 6f);
         }
 
         /// <summary>Sets on fire every body with a FireTag near a point, as the desert mirror's beam does.</summary>
@@ -715,6 +717,84 @@ namespace BesiegeVR
         // The beam is drawn from far higher, as if from space, fading out upwards: whole at the ground,
         // gone a few hundred units up (BeamMesh). 200 units up it showed its end against the sky.
         const float BeamHeight = 2500f;
+
+        // ---- the sun's sound ----------------------------------------------------------------------
+        // No laser in Besiege's loaded sounds (Krolmar's mirror beam is in its own level only): a deep
+        // power hum (the starting block's SourceCubeStatue_Hum, pitched down) and a roar (the
+        // flamethrower's Flamethrower_loop), started with the flamethrower's ignite, at where the
+        // beam lands, fading in and out over a fifth of a second. Clips found by name once a scene.
+        GameObject sunSound;
+        AudioSource sunHum, sunRoar, sunIgnite;
+        bool sunSoundLooked, wasShining;
+        float sunLevel;
+        const float SunSoundFade = 0.2f;   // seconds to full and to nothing
+
+        void SunSound(bool shining)
+        {
+            if (shining && !sunSoundLooked) MakeSunSound();
+            if (sunSound == null) return;
+            sunLevel = Mathf.MoveTowards(sunLevel, shining ? 1f : 0f, Time.unscaledDeltaTime / SunSoundFade);
+            if (shining) sunSound.transform.position = beamLight.transform.position;
+            if (shining && !wasShining && sunIgnite != null) sunIgnite.Play();
+            wasShining = shining;
+            bool on = sunLevel > 0f;
+            if (sunHum != null)
+            {
+                sunHum.volume = 0.7f * sunLevel;
+                if (on && !sunHum.isPlaying) sunHum.Play();
+                else if (!on && sunHum.isPlaying) sunHum.Stop();
+            }
+            if (sunRoar != null)
+            {
+                sunRoar.volume = 0.45f * sunLevel;
+                if (on && !sunRoar.isPlaying) sunRoar.Play();
+                else if (!on && sunRoar.isPlaying) sunRoar.Stop();
+            }
+        }
+
+        void MakeSunSound()
+        {
+            sunSoundLooked = true;
+            AudioClip hum = null, roar = null, ignite = null;
+            UnityEngine.Audio.AudioMixerGroup group = null;
+            foreach (AudioClip c in Resources.FindObjectsOfTypeAll<AudioClip>())
+            {
+                if (c == null) continue;
+                string n = c.name;
+                if (hum == null && n == "SourceCubeStatue_Hum") hum = c;
+                else if (roar == null && n == "Flamethrower_loop") roar = c;
+                else if (ignite == null && n == "Flamethrower_Ignite") ignite = c;
+            }
+            // The flamethrower's mixer group, so Besiege's sound options reach the beam's sound too.
+            foreach (AudioSource a in Resources.FindObjectsOfTypeAll<AudioSource>())
+                if (a != null && a.clip == roar && a.outputAudioMixerGroup != null) { group = a.outputAudioMixerGroup; break; }
+            VrLog.Info("god tool: sun sound " + (hum != null ? "hum" : "-") + " " + (roar != null ? "roar" : "-") + " " + (ignite != null ? "ignite" : "-")
+                       + (group != null ? ", group " + group.name : ""));
+            if (hum == null && roar == null) return;
+            sunSound = new GameObject("BesiegeVR_SunSound");
+            sunHum = SunSource(hum, true, 0.55f, group);
+            sunRoar = SunSource(roar, true, 0.8f, group);
+            sunIgnite = SunSource(ignite, false, 0.9f, group);
+            if (sunIgnite != null) sunIgnite.volume = 0.8f;
+        }
+
+        AudioSource SunSource(AudioClip clip, bool loop, float pitch, UnityEngine.Audio.AudioMixerGroup group)
+        {
+            if (clip == null) return null;
+            AudioSource a = sunSound.AddComponent<AudioSource>();
+            a.clip = clip;
+            a.loop = loop;
+            a.pitch = pitch;
+            a.playOnAwake = false;
+            a.volume = 0f;
+            a.spatialBlend = 1f;
+            a.rolloffMode = AudioRolloffMode.Logarithmic;
+            a.minDistance = 12f;   // a powerful thing: loud from well off
+            a.maxDistance = 600f;
+            a.dopplerLevel = 0f;
+            if (group != null) a.outputAudioMixerGroup = group;
+            return a;
+        }
 
         /// <summary>The beam onto the point; false when nothing is under it.</summary>
         bool Sun(Vector3 at)
@@ -1385,6 +1465,11 @@ namespace BesiegeVR
             pushed.Clear();
             if (beam != null) Object.Destroy(beam);
             beam = null;
+            if (sunSound != null) Object.Destroy(sunSound);
+            sunSound = null;
+            sunHum = sunRoar = sunIgnite = null;
+            sunSoundLooked = wasShining = false;
+            sunLevel = 0f;
             foreach (Mesh m in beamMeshes) if (m != null) Object.Destroy(m);
             beamMeshes.Clear();
             if (marker != null) Object.Destroy(marker);
@@ -1490,9 +1575,13 @@ namespace BesiegeVR
             if (!landed && body != null) body.AddForce(Vector3.down * Fall, ForceMode.Acceleration);
         }
 
+        float landedAt;
+        bool cooled;
+
         void Update()
         {
             if (!landed && Time.time - born > 15f) Destroy(gameObject);
+            if (landed && !cooled && Time.time - landedAt > 6f) Cool();
             if (!landed && Path != null)
             {
                 VrMeteorPath trim = Path.GetComponent<VrMeteorPath>();
@@ -1503,6 +1592,21 @@ namespace BesiegeVR
         void OnDestroy()
         {
             DropPath();
+        }
+
+        /// <summary>Six seconds after landing: a plain rock. Its light, trail, emitters and glowing
+        /// veins go, so a level full of fallen meteors costs no more than rocks.</summary>
+        void Cool()
+        {
+            cooled = true;
+            Light l = GetComponent<Light>();
+            if (l != null) Destroy(l);
+            TrailRenderer t = GetComponent<TrailRenderer>();
+            if (t != null) Destroy(t);
+            foreach (ParticleSystem ps in GetComponentsInChildren<ParticleSystem>()) Destroy(ps.gameObject);
+            Transform veins = transform.Find("Look/Veins");
+            if (veins == null) veins = transform.Find("Veins");
+            if (veins != null) Destroy(veins.gameObject);
         }
 
         void DropPath()
@@ -1518,6 +1622,7 @@ namespace BesiegeVR
         {
             if (landed || Tools == null) return;
             landed = true;
+            landedAt = Time.time;
             DropPath();
             if (body != null) body.useGravity = true;
             Vector3 at = c.contacts.Length > 0 ? c.contacts[0].point : transform.position;
