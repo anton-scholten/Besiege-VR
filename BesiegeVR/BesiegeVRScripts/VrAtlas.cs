@@ -29,7 +29,8 @@ namespace BesiegeVR
         const float SmallTile = 128f;
         const float Grow = 1.15f;      // try a larger shrink factor only if this much larger fits
 
-        static readonly Dictionary<string, Rect> kept = new Dictionary<string, Rect>();     // last tiles
+        static Dictionary<string, Rect> kept = new Dictionary<string, Rect>();     // last tiles
+        static Dictionary<string, Rect> spare = new Dictionary<string, Rect>();    // kept, while a fresh pack is tried
         static readonly Dictionary<string, Rect> placed = new Dictionary<string, Rect>();   // this pass
 
         static readonly List<VrPane> order = new List<VrPane>();
@@ -75,11 +76,11 @@ namespace BesiegeVR
             if (Place(last, false))
             {
                 if (last >= NoCap) next = last;
-                else if (Place(NoCap, false)) next = NoCap;
-                else if (Place(last * Grow, false)) next = last * Grow;
+                else if (PlaceAfresh(NoCap)) next = NoCap;
+                else if (PlaceAfresh(last * Grow)) next = last * Grow;
                 else next = last;
             }
-            else if (Place(NoCap, false))
+            else if (PlaceAfresh(NoCap))
                 next = NoCap;
             else
             {
@@ -106,13 +107,33 @@ namespace BesiegeVR
             }
         }
 
+        // A larger size that does not fit around last frame's tiles may fit packed afresh: an important
+        // window opening found the bindings panels' tiles where it needed room, and stayed shrunk to 0.8
+        // (blurred) for as long as it was open. Packed afresh, the kept tiles are dropped.
+        static bool PlaceAfresh(float side)
+        {
+            if (Place(side, false)) return true;
+            if (kept.Count == 0) return false;
+            Dictionary<string, Rect> t = spare;
+            spare = kept;
+            kept = t;
+            kept.Clear();
+            if (Place(side, false)) return true;
+            t = kept;
+            kept = spare;
+            spare = t;
+            return false;
+        }
+
         /// <summary>The plugin's modalWindow(), by pane name.</summary>
         public static bool ModalPane(string name)
         {
             return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                    name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                    name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
-                   name == "LEVEL_SETTINGS" || name == "SKIN_PACK_WINDOW" || name == "Title_TB_Announce_Window";
+                   name == "LEVEL_SETTINGS" || name == "SKIN_PACK_WINDOW" || name == "Title_TB_Announce_Window" ||
+                   name == "Canvas_MultiverseMenu" || name == "Canvas_Mod_Mismatch_Screen" || name == "Multiverse_Notice" ||
+                   name == "Canvas_ServerManagementMenu";
         }
 
         static int TallerFirst(VrPane a, VrPane b)

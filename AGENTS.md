@@ -815,15 +815,23 @@ default is now 0.62 m out, low and left of the view (the level editor's window s
 1.6 times, with 20 px of room round its icons. The chat (`Canvas_ChatView`) defaults 0.75 m out, left, at
 1.5 times. `kDefaultsRevision` in `default_panes.h`: panes.txt starts with `revision N`, and a file of an
 older revision drops its saved places of the menus in `kRevisedDefaults`, once, so players get a changed
-default. The chat is measured as its container (`CardRect`), with 64 px of room, and moved 120 px in
+default. The chat is measured as its container (`CardRect`), no room round it, and moved 120 px in
 from the screen's corner while VR runs (`TuckChat`); its tips opened downwards, under the input bar and
-off the screen, and open upwards over the chat (`TooltipUIAuto.Direction`, `OnValidate()`), all put back
-at stop. The host's server management (`Canvas_ServerManagementMenu`) is an important fixed window
+off the screen (opened upwards, centred, the invite's still ran past the right edge), and open to the
+left of their button over the input bar, inside the container (`TooltipUIAuto.Direction`,
+`OnValidate()`), all put back at stop. Besiege draws its panel 0.09 grey at 51 % over a blur; keyed at the
+menu opacity, the bright sky through it left Besiege's grey lines ("GLOBAL", server lines) hard to read,
+so its floor is at least `kChatOpacity` (0.93, `backend_unity_gl.cpp`). The host's server management (`Canvas_ServerManagementMenu`) is an important fixed window
 measured by `title` and `(panel)`, with 48 px of room: by what it drew, hovered tabs and their tips
 changed its size. Its cross, in the screen's corner far from the panels, stands at the panels' right edge
 level with the title while VR runs (`TuckClose`) and is grown 1.6 times (`VrCloseButtons.ServerFactor`);
 uGUI crosses' `ScaleOnMouseOverUIAuto` rest scale (`InitialScale`) is grown with them, or the first hover
 put them back. Tested as LAN host in the level editor; not yet as a client.
+The packer keeps each menu in last frame's tile, and tried a larger size only around those: the server
+window opened shrunk to 0.8 (the bindings panels' tiles stood where it needed room) and stayed blurred
+while open. A larger size that fails around the kept tiles is tried packed afresh (`VrAtlas.PlaceAfresh`).
+`VrAtlas.ModalPane` must list what the plugin's `modalWindow` does: the server window and the multiverse
+ones were missing, and were packed beside every other menu at under half size.
 
 **Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
 too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round

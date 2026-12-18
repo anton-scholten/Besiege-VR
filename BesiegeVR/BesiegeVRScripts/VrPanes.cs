@@ -162,8 +162,6 @@ namespace BesiegeVR
             // The small multiplayer menu (server health and settings, invite, chat) in a level: its
             // icons ran to its edges.
             if (name == "AlignBottomRight") return 20f;
-            // Its invite button's tip opens under the input bar, 50 px down.
-            if (name == ChatPane) return 64f;
             if (name == SkinPackWindow || name == "SKIN_PACK_WINDOW") return 48f;
             return 0f;
         }
@@ -2000,8 +1998,9 @@ namespace BesiegeVR
             box.anchoredPosition = chatWas + new Vector2(-ChatInset, ChatInset);
             chatSet = box.anchoredPosition;
             // Its tips open downwards under the input bar, past the window's bottom and right edges
-            // ("INVITE FRIEND TO GAME" was cut off): while VR runs they open upwards, over the chat,
-            // from the middle of their button's top edge.
+            // ("INVITE FRIEND TO GAME" was cut off; opened upwards, centred on the button, it still
+            // ran past the right edge): while VR runs they open to the left of their button, over
+            // the input bar, inside the chat's own box, which is all the pane holds.
             if (chatTips.Count > 0 && chatTips[0] == null) UntuckChatTips();
             if (chatTips.Count == 0)
                 foreach (TooltipUIAuto tip in box.GetComponentsInChildren<TooltipUIAuto>(true))
@@ -2011,9 +2010,9 @@ namespace BesiegeVR
                     chatTips.Add(tip);
                     chatTipWas.Add(new Vector4(t.anchorMin.x, t.anchorMin.y, t.anchorMax.x, t.anchorMax.y));
                     chatTipAt.Add(t.anchoredPosition);
-                    t.anchorMin = t.anchorMax = new Vector2(0.5f, 1f);
-                    t.anchoredPosition = new Vector2(0f, 6f);
-                    tip.Direction = TooltipUIAuto.Dir.Up;
+                    t.anchorMin = t.anchorMax = new Vector2(0f, 0.5f);
+                    t.anchoredPosition = new Vector2(-6f, 0f);
+                    tip.Direction = TooltipUIAuto.Dir.Left;
                     tip.OnValidate();
                 }
         }

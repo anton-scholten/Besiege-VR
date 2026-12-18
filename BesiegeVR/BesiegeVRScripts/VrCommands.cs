@@ -164,7 +164,7 @@ namespace BesiegeVR
             RectTransform rt = t as RectTransform;
             if (rt != null) what += " rect=" + rt.rect.ToString("F0") + " anchors=" + rt.anchorMin.ToString("F2") + rt.anchorMax.ToString("F2");
             UnityEngine.UI.Graphic gr = t.GetComponent<UnityEngine.UI.Graphic>();
-            if (gr != null) what += " graphic=" + (gr.enabled ? "on" : "off") + " a=" + gr.color.a.ToString("F2");
+            if (gr != null) what += " graphic=" + (gr.enabled ? "on" : "off") + " a=" + gr.color.a.ToString("F2") + " rgb=" + gr.color.r.ToString("F2") + "," + gr.color.g.ToString("F2") + "," + gr.color.b.ToString("F2");
             VrLog.Info("tree " + indent + t.name + (t.gameObject.activeSelf ? "" : " (off)") + what);
             foreach (Transform c in t) DumpTree(c, indent + "  ");
         }

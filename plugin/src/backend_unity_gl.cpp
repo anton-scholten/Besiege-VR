@@ -139,6 +139,9 @@ void main() {
     gl_Position = vec4(p, 0.0, 1.0);
 }
 )";
+// The chat's background never lets more of the world through than this leaves.
+constexpr float kChatOpacity = 0.93f;
+
 const char* kFragmentShader = R"(#version 130
 uniform sampler2D src;
 uniform ivec2 offset;
@@ -869,7 +872,12 @@ struct UnityGlBackend::Impl {
             glUniform4i(areaAt, r.x - a.x, r.y - a.y, r.w, r.h);
             glUniform1i(keyAt, p.linearKey ? 8 : p.solid ? 9 : (p.softKey || p.keyed) && islandText(p) ? 7 : p.softKey ? 2 : p.eyeOnly ? 4 : (p.keyed && (p.lift == 3 || p.lift == 2)) ? 5 : p.keyed || p.name == "VRTimeKnob" ? 1
                                    : translucentMenu(p) ? (p.name == "Snap_left" ? 6 : 3) : 0);
+            // The multiplayer chat's lines are Besiege's greys (server lines, "GLOBAL" at 60 %): over
+            // its panel at the menu opacity, the bright sky blurred through it left them hard to read.
+            const bool darker = p.lift == 0 && p.name == "Canvas_ChatView";
+            if (darker) glUniform1f(floorAt, std::max(layout.menuOpacity, kChatOpacity));
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            if (darker) glUniform1f(floorAt, layout.menuOpacity);
         }
         glUseProgram(0);
         glBindTexture(GL_TEXTURE_2D, 0);
