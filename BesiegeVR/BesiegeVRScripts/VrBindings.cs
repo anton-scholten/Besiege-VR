@@ -166,7 +166,7 @@ namespace BesiegeVR
         static string testBound;
         static byte[] testPreset;
 
-        byte Kind(int h, int row, int k)
+        static byte Kind(int h, int row, int k)
         {
             if (testBound == null)
             {
@@ -440,6 +440,53 @@ namespace BesiegeVR
             for (int i = 0; i < Inputs; i++) p.Jobs[i] = Label(p.Root.transform, font, "Job" + i, Color.white, TextPixels);
             SetLayer(p.Root, layer);
             return p;
+        }
+
+        // VrPad's inputs (trigger, grip, bottom, top, stick click, menu, stick up, down, left, right)
+        // as rows of the panel, and the picture's variant for each.
+        static readonly int[] PadRow = { 0, 1, 2, 3, 6, 7, StickUpDown, StickUpDown, StickSides, StickSides };
+        static readonly int[] PadVariant = { VrBindingIcons.Plain, VrBindingIcons.Plain, VrBindingIcons.Plain, VrBindingIcons.Plain,
+                                             VrBindingIcons.Pressed, VrBindingIcons.Plain, VrBindingIcons.Up, VrBindingIcons.Down,
+                                             VrBindingIcons.Left, VrBindingIcons.Right };
+
+        /// <summary>The picture of a controller input's key (VrPad), as the runtime has it bound now:
+        /// false for any other key, or an input bound to nothing.</summary>
+        public static bool PadIcon(KeyCode key, out int kind, out int variant, out int hand)
+        {
+            int input;
+            kind = variant = 0;
+            if (!VrPad.InputOf(key, out hand, out input)) return false;
+            kind = Kind(hand, PadRow[input], 0);
+            variant = PadVariant[input];
+            return kind != 0;
+        }
+
+        /// <summary>An input's picture with its letter, `pixels` across in its parent's units, on
+        /// `layer`: the machine keys menu's caps (VrKeyMenu).</summary>
+        public static GameObject MakeIcon(Transform parent, Font font, int kind, int variant, int hand, float pixels, int layer)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Object.Destroy(go.GetComponent<Collider>());
+            go.name = "VR icon";
+            go.transform.SetParent(parent, false);
+            go.transform.localScale = new Vector3(pixels, pixels, 1f);
+            Material m = new Material(Shader.Find("Sprites/Default"));
+            m.mainTexture = VrBindingIcons.Get(kind, variant);
+            Renderer r = go.GetComponent<Renderer>();
+            r.sharedMaterial = m;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (font != null)
+            {
+                TextMesh letter = Label(go.transform, font, "Letter", VrBindingIcons.DarkLetter(kind, variant) ? Color.black : Color.white, 0.52f);
+                letter.anchor = TextAnchor.MiddleCenter;
+                letter.alignment = TextAlignment.Center;
+                letter.text = VrBindingIcons.Letter(kind, hand);
+                float size = VrBindingIcons.LetterSize(kind, variant) / 6.4f;
+                letter.transform.localScale = new Vector3(size, size, 1f);
+                letter.transform.localPosition = new Vector3(0f, VrBindingIcons.LetterDrop(kind), -0.25f);
+            }
+            SetLayer(go, layer);
+            return go;
         }
 
         static TextMesh Label(Transform parent, Font font, string name, Color color, float pixels)

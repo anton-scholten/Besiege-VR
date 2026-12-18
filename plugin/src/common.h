@@ -110,6 +110,7 @@ struct Layout {
     Rect left, right, panel;
     std::vector<Pane> panes;  // in drawing order, last on top
     bool leftHanded = false;  // the mod's left-handed setting: the hands' roles swapped
+    bool keyListen = false;   // Besiege's key mapper waits for a key (kl=1): the stick sends no wheel
     int pointerX = -1, pointerY = -1;  // where the mouse goes to point into the world (-1: mod can't)
     float focus = 0;                   // metres to what the eyes mostly show (0: not sent)
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)

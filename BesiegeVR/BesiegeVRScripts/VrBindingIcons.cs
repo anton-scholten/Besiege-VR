@@ -15,9 +15,10 @@ namespace BesiegeVR
         const int Size = 128;
         const int Count = 18;
         /// <summary>A stick's or pad's variants: as it is, pressed (its click: the middle filled),
-        /// pushed up and down (arrows above and below), pushed sideways (arrows left and right).</summary>
-        public const int Plain = 0, Pressed = 1, UpDown = 2, Sides = 3;
-        const int Variants = 4;
+        /// pushed up and down (arrows above and below), pushed sideways (arrows left and right), and
+        /// pushed one way (one arrow: a machine key's cap stands for one direction).</summary>
+        public const int Plain = 0, Pressed = 1, UpDown = 2, Sides = 3, Up = 4, Down = 5, Left = 6, Right = 7;
+        const int Variants = 8;
         // [variant * Count + kind]
         static readonly Texture2D[] made = new Texture2D[Variants * Count];
 
@@ -72,7 +73,7 @@ namespace BesiegeVR
         public static float LetterSize(int kind, int variant)
         {
             int v = Variant(kind, variant);
-            if (v == UpDown || v == Sides) return kind == Stick ? 0.4f : 0.28f;
+            if (v >= UpDown) return kind == Stick ? 0.4f : 0.28f;
             switch (kind)
             {
                 case Stick: return 0.4f;
@@ -109,7 +110,7 @@ namespace BesiegeVR
         static float Alpha(int kind, int variant, Vector2 p, float pixel)
         {
             bool pressed = variant == Pressed;
-            bool arrows = variant == UpDown || variant == Sides;
+            bool arrows = variant >= UpDown;
             switch (kind)
             {
                 case Trigger:
@@ -119,12 +120,12 @@ namespace BesiegeVR
                     return Outline(RoundBox(p, new Vector2(0.92f, 0.6f), 0.4f, 0.16f), pixel);
                 case Stick:
                     if (arrows)
-                        return Mathf.Max(Outline(Circle(p, 0.64f), pixel), Arrows(p, variant == UpDown, 0.84f, pixel));
+                        return Mathf.Max(Outline(Circle(p, 0.64f), pixel), Arrows(p, variant, 0.84f, pixel));
                     return Mathf.Max(Outline(Circle(p, 0.92f), pixel, 0.09f),
                                      pressed ? Fill(Circle(p, 0.64f), pixel) : Outline(Circle(p, 0.64f), pixel));
                 case Pad:
                 {
-                    if (arrows) return Mathf.Max(Outline(Circle(p, 0.84f), pixel), Arrows(p, variant == UpDown, 0.52f, pixel));
+                    if (arrows) return Mathf.Max(Outline(Circle(p, 0.84f), pixel), Arrows(p, variant, 0.52f, pixel));
                     float a = Outline(Circle(p, 0.84f), pixel);
                     for (int i = 0; i < 4; i++)
                     {
@@ -163,9 +164,19 @@ namespace BesiegeVR
         }
 
         // Two small filled triangles pointing out, `at` from the middle: up and down, or left and right.
-        static float Arrows(Vector2 p, bool upDown, float at, float pixel)
+        static float Arrows(Vector2 p, int variant, float at, float pixel)
         {
-            Vector2 q = upDown ? new Vector2(p.x, Mathf.Abs(p.y)) : new Vector2(p.y, Mathf.Abs(p.x));
+            // Turned so the arrow's way is +y (the triangle is the same either side of its axis).
+            Vector2 q;
+            switch (variant)
+            {
+                case UpDown: q = new Vector2(p.x, Mathf.Abs(p.y)); break;
+                case Sides: q = new Vector2(p.y, Mathf.Abs(p.x)); break;
+                case Up: q = p; break;
+                case Down: q = new Vector2(p.x, -p.y); break;
+                case Left: q = new Vector2(p.y, -p.x); break;
+                default: q = new Vector2(p.y, p.x); break;
+            }
             return Fill(Triangle(q - new Vector2(0f, at), 0.25f, 0.21f), pixel);
         }
 

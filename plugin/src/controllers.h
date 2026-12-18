@@ -106,6 +106,10 @@ public:
     bool init(XrInstance instance, XrSession session, Input* input, const std::vector<std::string>& enabled);
     void shutdown();
 
+    // Besiege's key mapper waits for a key (the mod's kl=1): the stick's up and down go to it as
+    // machine keys and send no mouse wheel, which the mapper took instead ("mouse scroll").
+    bool keyListen = false;
+
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.
     // `pointerX/Y`: the window pixel the mod aims its picking cameras through; -1 when it can't.
     void update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,

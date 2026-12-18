@@ -414,7 +414,7 @@ behind it.
 **The button under the mouse rises in every Besiege mesh menu**, not only on the fanned bars:
 the level editor's window, options, the block mapper, the title's corners. The smallest menu
 under the mouse is searched for its buttons (`VrFanUi.FindMenuHover`, rescanned twice a
-second; a collider over a quarter of the menu is a click-catcher, not a button) and the one
+second; a collider over a quarter of the menu and most of it both ways is a click-catcher, not a button: by area alone the title's wide ACHIEVEMENTS in its one-row menu was taken for one) and the one
 under the mouse becomes a raised part (`,1,Menu`), drawn alone with its menu's own root hidden
 round it. Their tips (anything named `Tooltip`) are no part of the menu's rectangle
 (`VrPanes.MeshRect`) and rise as tips of their own (`,3,Menu`), on the raised icon's plane: the
@@ -1081,7 +1081,10 @@ key looks like a bar's button: the cap's own red (its texture, "Icon Sprite", dr
 `BG` material, `VrFanUi.RoundedRect`) stands behind the key's symbol, swapped for Besiege's red
 (`Sprites/Default`) while the key is held, from the menu or the keyboard (`Input.GetKey`). Nothing grows
 on hover or press: a cap scaled up changed the menu's measured rectangle, and the menu moved and
-changed size under the pointer. `BESIEGEVR_TEST_KEYMENU=Keypad4,UpArrow,...` shows those keys instead.
+changed size under the pointer. A controller input's key (`VrPad`) shows that input's picture
+instead of its text, as bound now (`VrBindings.PadIcon`, `MakeIcon`; a stick's direction with one arrow),
+the letter in Besiege's font from a HUD text (the caps draw through DynamicText, no TextMesh).
+`BESIEGEVR_TEST_KEYMENU=Keypad4,UpArrow,...` shows those keys instead.
 
 **Besiege's intersection warning is held in the view where the time dial shows** (`INTERSECT_WARNING`,
 `viewFixed` in the plugin: VIEW space, 15° below the line of sight, 0.6 m; no handles, no clicks).
@@ -1459,7 +1462,11 @@ a press `VrPad` calls the private static `InputManager.AddKey(KeyCode)` itself, 
 (`KeyboardKeyPressed` not null), but never for the pointing hand's trigger and grip: they click. The
 caps' text (`KeySelectorExtender.text`, a DynamicText in an assembly the mod does not reference, set
 by reflection) is relabelled `LT`, `RU` and so on at end of frame, only when it differs; the caps are
-found when a window opens or closes, and the machine keys menu's copies are added as made.
+found when a window opens or closes, and the machine keys menu's copies are added as made, and for
+three frames after a key is handed to the mapper (`recheck`): Besiege shows it on a cap made for it,
+which read "Joystick719" until a window opened. While a cap is hovered (`VrPad.Listening`, the mapper
+subscribed to `KeyboardKeyPressed`) the mod sends `kl=1` and the right stick's up and down send no
+mouse wheel: the mapper took the wheel ("mouse scroll") before the stick's key.
 
 **Value boxes drag** (`VrValueDrag`). A trigger press on a Besiege `Selectors.ValueHolder` that travels
 12 px becomes a drag: 70 px a mark along a ruler of values for that box (rotation, position or scale

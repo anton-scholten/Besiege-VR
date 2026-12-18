@@ -3740,12 +3740,16 @@ namespace BesiegeVR
                 AllButtons(scannedMenu, hoverButtons);
             }
             Transform hover = null;
-            float best = float.MaxValue, most = Area(hoverMenuRects[menu]) * 0.25f;
+            Rect mr = hoverMenuRects[menu];
+            float best = float.MaxValue;
             foreach (Transform b in hoverButtons)
             {
                 Rect br;
-                // A collider over most of the menu is a click-catcher, not a button.
-                if (b == null || !b.gameObject.activeInHierarchy || !VrPanes.ColliderRect(b, out br) || !br.Contains(mouse) || Area(br) > most || Area(br) >= best) continue;
+                // A collider over most of the menu both ways is a click-catcher, not a button. By area
+                // alone (a quarter of the menu), the title's ACHIEVEMENTS, a wide word in a one-row
+                // menu, was taken for one and never rose on its card.
+                if (b == null || !b.gameObject.activeInHierarchy || !VrPanes.ColliderRect(b, out br) || !br.Contains(mouse) || Area(br) >= best) continue;
+                if (br.width > mr.width * 0.6f && br.height > mr.height * 0.6f && Area(br) > Area(mr) * 0.25f) continue;
                 best = Area(br);
                 hover = b;
             }

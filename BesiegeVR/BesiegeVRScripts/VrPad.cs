@@ -32,6 +32,9 @@ namespace BesiegeVR
         static readonly List<KeySelectorExtender> caps = new List<KeySelectorExtender>();
         static readonly object[] one = new object[1], two = new object[2];
         static MethodInfo getText, setText;
+        // Frames left to look for the key caps again: a key handed to the mapper is shown on a cap
+        // Besiege makes for it, which no window opening found, and it read "Joystick719" until one did.
+        static int recheck;
 
         static void Init()
         {
@@ -99,7 +102,7 @@ namespace BesiegeVR
                 if (now && !isClick && addKey != null && pressedEvent != null && pressedEvent.GetValue(null) != null)
                 {
                     one[0] = codes[i];
-                    try { addKey.Invoke(null, one); }
+                    try { addKey.Invoke(null, one); recheck = 3; }
                     catch (System.Exception e) { VrLog.Warn("pad: AddKey failed: " + e.Message); addKey = null; }
                 }
             }
@@ -113,6 +116,33 @@ namespace BesiegeVR
                 for (int i = 0; i < codes.Length; i++)
                     if (Down(was, i)) VrGameKeys.Set(codes[i], false, false);
             was = 0;
+        }
+
+        /// <summary>Besiege's key mapper waits for a key: a key cap is hovered (it subscribes to
+        /// InputManager.KeyboardKeyPressed on cursor enter, and leaves on exit).</summary>
+        public static bool Listening
+        {
+            get
+            {
+                Init();
+                return pressedEvent != null && pressedEvent.GetValue(null) != null;
+            }
+        }
+
+        /// <summary>Which input a key stands for (hand 0 left, 1 right; input as in Code), false
+        /// for any other key.</summary>
+        public static bool InputOf(KeyCode key, out int hand, out int input)
+        {
+            Init();
+            for (int i = 0; i < codes.Length; i++)
+                if (codes[i] == key)
+                {
+                    hand = i / PerHand;
+                    input = i % PerHand;
+                    return true;
+                }
+            hand = input = -1;
+            return false;
         }
 
         /// <summary>The label of a controller input's key, or null for any other key.</summary>
@@ -142,6 +172,11 @@ namespace BesiegeVR
         /// own updates.</summary>
         public static void Relabel()
         {
+            if (recheck > 0)
+            {
+                recheck--;
+                FindCaps();
+            }
             if (caps.Count == 0) return;
             Init();
             if (capText == null) return;

@@ -1217,6 +1217,9 @@ namespace BesiegeVR
                       ? "&ra=" + handHits[0].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ","
                         + handHits[1].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
                    + (VrSettings.LeftHanded ? "&lh=1" : "")
+                   // The mapper listens: the stick's up and down are machine keys, not the wheel,
+                   // which the mapper took as "mouse scroll".
+                   + (VrPad.Listening ? "&kl=1" : "")
                    + (resetPanes ? "&z=1" : "");
             resetPanes = false;
             return q;

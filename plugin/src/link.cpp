@@ -95,6 +95,8 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
             parsePanes(v, l.panes);
         } else if (k == "lh") {
             l.leftHanded = v == "1";
+        } else if (k == "kl") {
+            l.keyListen = v == "1";
         } else if (k == "m") {
             if (sscanf(v.c_str(), "%d,%d", &l.pointerX, &l.pointerY) != 2) l.pointerX = l.pointerY = -1;
         } else if (k == "b") {

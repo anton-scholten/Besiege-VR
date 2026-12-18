@@ -254,6 +254,7 @@ namespace BesiegeVR
                 Vector3 lossy = transform.lossyScale;
                 t.transform.localScale = new Vector3(perPixel / Mathf.Max(1e-6f, Mathf.Abs(lossy.x)), perPixel / Mathf.Max(1e-6f, Mathf.Abs(lossy.y)), 1f);
             }
+            ShowPadIcon(bounds, any);
             Light(false);
             BoxCollider box = gameObject.AddComponent<BoxCollider>();
             if (any)
@@ -263,6 +264,32 @@ namespace BesiegeVR
                 box.size = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Max(Mathf.Abs(size.z), 0.01f));
             }
         }
+
+        // A controller input's key shows that input's picture, as the bindings panels do (the trigger,
+        // the stick pushed up...), in place of the cap's text ("RU") or Besiege's gamepad face icon.
+        void ShowPadIcon(Bounds bounds, bool any)
+        {
+            int kind, variant, hand;
+            if (!any || Cam == null || back == null || !VrBindings.PadIcon(Key, out kind, out variant, out hand)) return;
+            // Besiege's font, from a text of the HUD (the caps draw theirs through DynamicText).
+            if (font == null)
+                foreach (TextMesh m in transform.root.GetComponentsInChildren<TextMesh>(true))
+                    if (m != null && m.font != null) { font = m.font; break; }
+            foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
+                if (r != back) r.enabled = false;
+            Transform tile = back.transform;
+            GameObject icon = VrBindings.MakeIcon(transform, font, kind, variant, hand, 1f, gameObject.layer);
+            // On the tile, a little nearer the camera, its size a share of the tile's.
+            icon.transform.position = tile.position - Cam.transform.forward * 0.1f;
+            icon.transform.rotation = tile.rotation;
+            Vector3 lossy = transform.lossyScale;
+            float perPixel = VrFanUi.PerPixel(Cam, tile.position);
+            float wide = Pixels * IconShare * perPixel;
+            icon.transform.localScale = new Vector3(wide / Mathf.Max(1e-6f, Mathf.Abs(lossy.x)), wide / Mathf.Max(1e-6f, Mathf.Abs(lossy.y)), 1f);
+        }
+
+        const float IconShare = 0.62f;
+        static Font font;
 
         void Light(bool on)
         {

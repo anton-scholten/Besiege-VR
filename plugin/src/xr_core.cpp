@@ -2544,6 +2544,7 @@ struct XrHelper::Impl {
             modalLogged = modalUp;
             fprintf(stderr, "[vr] modal window %s\n", modalUp ? "open: the rest dimmed, input to it only" : "closed");
         }
+        controllers.keyListen = latest.keyListen;
         if (haveControllers)
             controllers.update(frame.predictedDisplayTime, local, modalUp ? modal : panes, head, backend.window(),
                                focused && !stalled(), latest.leftHanded, modalUp ? -1 : latest.pointerX, latest.pointerY, result);

@@ -36,6 +36,7 @@ Optional parameters, all about Besiege's menus:
 | `f` | metres | How far away what the eyes mostly show is (title planets, table, orbit target). With `eyes-at-focus` the plugin places the eye images at that depth; otherwise 50 m. |
 | `b` | `1` | The game is loading a scene (Besiege loads the level editor asynchronously, frames still coming): the plugin shows its spinner and passes the controllers no input, as for a stalled game. |
 | `lh` | `1` | Left-handed: the controllers' roles swapped (the left hand points). |
+| `kl` | `1` | Besiege's key mapper waits for a key (a key cap hovered): the stick's up and down send no mouse wheel, so they map as machine keys. |
 | `z` | `1` | Put every menu back in its default place (the options tab's "Menu window positions"), once. |
 | `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
 | `rh` | metres | How far along the world pointer's ray (play space) the first collider the game would pick lies; the plugin ends that hand's drawn ray there. Absent: nothing hit, full length. |

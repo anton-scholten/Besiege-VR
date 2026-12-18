@@ -1006,7 +1006,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
     m.rightStickWas = rightStick;
     m.middleTap.step(m.input);
-    if (std::fabs(right.y) > kStickAt && onMenu >= 0) {
+    if (std::fabs(right.y) > kStickAt && onMenu >= 0 && !keyListen) {
         if (m.input && m.wheelHold % 6 == 0) m.input->wheel(right.y > 0 ? 1 : -1);
         m.wheelHold++;
     } else {
