@@ -37,7 +37,7 @@ constexpr int kForgetFrames = 600;       // a menu's swapchain goes after this l
 // Rays fade out like SteamVR's: whole at the hand, nothing kRayFade metres out, and never drawn
 // further. Drawn to what they met (up to 30 m) they crossed the whole view; the cursor still marks
 // the menu or thing the ray is on.
-constexpr float kRayFade = 0.6f;
+constexpr float kRayFade = 3.0f;   // 0.6 m was too short for players
 constexpr int kRayTexW = 4, kRayTexH = 256;   // tall and thin, as the ray is, so mips keep the fade
 // Image row 0 is the quad's +Y edge, the ray's far end (measured on Monado: painted the other way, the
 // ray was faint at the hand and whole at its end), so the hand is the last row.

@@ -53,6 +53,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
     VrGizmos.cs               move/rotate/scale handles sized from the headset's eye, not Camera.main
+    VrHearing.cs              sound heard from the head: the game's AudioListener off, the mod's at the head
     VrOutline.cs              the hovered block's or level object's outline drawn from each eye
     VrTitleFx.cs              title: click effects hidden, DynamicText stand-in camera, credit, orbit,
                               expansions statue nearer, the star field round the player (VrStars),
@@ -557,8 +558,8 @@ The cursor and the handles' colour now share one (`solids`, a 64 × 16 picture, 
 and two come and go. The rays keep one swapchain each (`rayColor`), one colour all over: SteamVR
 mipmaps quad layers, and a ray 3 mm wide and up to 30 m long drew from the atlas's smallest mips,
 where its square ran together with the cursor's black; on the G2 the rays showed only on menus
-(short), never into the world. Monado showed them either way. The rays fade out like SteamVR's (`kRayFade`, 0.6 m, never drawn
-further; the cursor still marks what they are on): each its own tall thin swapchain (4 x 256, so mips
+(short), never into the world. Monado showed them either way. The rays fade out like SteamVR's (`kRayFade`, 3 m, never drawn
+further; 0.6 m was too short; the cursor still marks what they are on): each its own tall thin swapchain (4 x 256, so mips
 keep the fade along it), cropped to the ray's length, with source alpha; image row 0 is the quad's far end
 (measured on Monado). Drawn to what they met, up to 30 m, they crossed the whole view. A refusal logs the count alive and the menus holding one (`the runtime refused`
 in vr.log), and the stats line shows the count: SteamVR's real limit is not known. Group places live in
@@ -1006,8 +1007,14 @@ level settles the player stands where the camera stood then and follows nothing,
 included; the right stick sideways turns the player about the head (`TurnInPlace`, stick left turns
 left: with nothing to orbit). A middle click ties the view to Besiege's camera again, which then
 follows what was clicked, and the stick orbits as below; the recentre hold (`F1`) frees it again at
-the start view. Tied always, the player was carried along by every machine. Sound is still heard
-from Besiege's camera.
+the start view. Tied always, the player was carried along by every machine.
+
+**Sound is heard from the head** (`VrHearing`). Besiege's `AudioListener` is on the main camera, with an
+`AudioReverbZone` (a "User" preset); with the view free, or walked off the camera, the level sounded from
+wherever the camera was. In a level the game's listener is switched off and the mod's own, on
+`BesiegeVR_Ear` kept at the head every frame, hears, with every value of the camera's reverb zone copied
+(on as the game's is). On the title and when VR stops the game's listener is back. Another mod's filter
+that follows the active listener (MusicMod's `BandLimiter`) follows the ear.
 
 **The right stick orbits the camera (while the view is tied to it); its click is a middle click.** Right stick sideways (flag 32,
 offset 204) turns `MouseOrbit.x` 90° a second, the stick's way round (pushed left, the view turns left: `orbit.x -=`; the other sign felt backwards). Up and down (offset 208) moves the player
@@ -1106,7 +1113,8 @@ whole wind the moment it started; stopped, its specks fly on in world space wher
 next) blows from 0.4 m ahead of the hand along the
 ray at 18 m/s (`WindSpeed`) to where the wind ends, in a cone widening to the wind's width, its own
 velocity and force over life off and its tint brightened (Besiege's grey at alpha 0.29 was lost against
-the sky), its specks 0.35 of the object's size (at 0.8 they were blobs before the eye), 22 a second
+the sky), its specks 0.2 of the object's size and its tint grey at 0.32 (at 0.8 they were blobs before the eye, at
+0.35 and 0.55 still heavier than the object's), 22 a second
 (`WindDustRate`; 140 was a stream, the object's are sparse), each fading in over its first 30 % and out
 over its last 40 % (`colorOverLifetime`). The wind ends at the first thing the ray
 meets within its reach (`WindEnd`, a raycast each frame), and each new speck's lifetime is set so it dies

@@ -1239,13 +1239,13 @@ namespace BesiegeVR
                 float speed = WindSpeed * scale, reach = WindReach * scale;
                 windDust.startSpeed = speed;
                 windDust.startLifetime = reach / speed;
-                windDust.startSize = src.startSize * 0.35f * scale;   // at 0.8 the specks were blobs before the eye
+                windDust.startSize = src.startSize * 0.2f * scale;   // at 0.8 blobs before the eye, at 0.35 still too big beside the object's
                 // Besiege's tint is a faint grey (alpha 0.29), lost against a bright sky in the headset.
                 Renderer dr = g.GetComponent<Renderer>();
                 if (dr != null && dr.sharedMaterial != null)
                 {
                     windMaterial = new Material(dr.sharedMaterial);
-                    if (windMaterial.HasProperty("_TintColor")) windMaterial.SetColor("_TintColor", new Color(0.75f, 0.75f, 0.72f, 0.55f));
+                    if (windMaterial.HasProperty("_TintColor")) windMaterial.SetColor("_TintColor", new Color(0.7f, 0.7f, 0.68f, 0.32f));   // 0.55 was too solid
                     dr.sharedMaterial = windMaterial;
                 }
                 windDust.simulationSpace = ParticleSystemSimulationSpace.World;

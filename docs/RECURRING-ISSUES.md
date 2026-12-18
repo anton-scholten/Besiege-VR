@@ -159,3 +159,9 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   report about the wind's look.
 - The view is free of Besiege's camera by default (no following the machine); a middle click ties it,
   the recentre hold frees it; the right stick turns in place while free.
+
+## Fixes after the tenth 2026-12-17 report
+
+- Controller rays 3 m long before they fade out (0.6 m was too short).
+- Wind specks smaller and fainter, nearer the Wind object's. Sixth report about the wind's look.
+- Sound heard from the player's head, not from Besiege's camera.

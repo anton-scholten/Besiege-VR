@@ -1611,6 +1611,7 @@ namespace BesiegeVR
             sliderLines.Restore();
             subButtons.Restore();
             godTools.Restore();
+            hearing.Restore();
             boxSelect.Restore();
             valueDrag.Restore();
             godButtons.Restore();
@@ -1638,6 +1639,7 @@ namespace BesiegeVR
         }
 
         readonly VrGizmos gizmos = new VrGizmos();
+        readonly VrHearing hearing = new VrHearing();
         readonly VrGameKeys gameKeys = new VrGameKeys();
         readonly VrOutline outline = new VrOutline();
 
@@ -1726,9 +1728,12 @@ namespace BesiegeVR
                 // A won level: confetti round the player (VrConfetti); the win screen itself is
                 // held in front of the eyes by the plugin.
                 confetti.Update(VrPanes.WinShowing, anchorPosition + anchorRotation * (head * scale), scale);
+                // Sound heard from the head (VrHearing), not from Besiege's camera.
+                hearing.Follow(anchorPosition + anchorRotation * (head * scale), anchorRotation * (unturn * Link.EyeRot[0]));
             }
             else
             {
+                hearing.Release();
                 Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
                 titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
             }
