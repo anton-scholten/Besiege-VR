@@ -1002,6 +1002,12 @@ cannot reach GitHub, and the game exports `Curl_*` symbols of its own, so libcur
 `RTLD_DEEPBIND`. Its thread is detached: a joinable `std::thread` left in a global calls
 `std::terminate` when the process exits, and the game aborted on every quit after an update check.
 
+**VR starts facing the play space's forward.** The world's anchor (`Recenter(true)`, the first one)
+takes the play space's yaw, not the head's: the plugin places the title's logo straight ahead of the
+play space, and from the head's heading at start the planet stood to the left or right of it until
+SteamVR was recentred (which resets the play space to the head, and the mod recentres with it). Later
+recentres (`F1`, SteamVR's) still take the head's heading.
+
 **The mod's options are a tab of Besiege's options window** (`VrOptionsTab`). `MainOptionsMenu`
 builds its pages from data, so a copy of the CONTROLS tab button and a fifth entry in its private
 `tabData` give the mod's settings Besiege's own sliders and arrows (`mod` options show their plain
@@ -1413,11 +1419,13 @@ when the suggested bindings change.
 controllers" in the VR MOD tab, on by default). Two HUD children, `VRBindings_L` and `VRBindings_R`
 (`Title_` before them on the title, under `HUD Cam`), rows over black: the input as a small picture
 (`VrBindingIcons`, drawn once from signed distances, white on clear: a ring with A, B, X or Y; a stick,
-a trackpad, a trigger (tall tab) or a grip (wide tab) with L or R; its click with the middle filled and
-the letter dark; menu, system, view and the d-pad's arms), then its job in Besiege's font, both Besiege's
+a trackpad, a trigger (a tall tab) or a grip (a wide tab) with L or R; a stick's or pad's push as two
+rows, up and down and sideways (a stick: one ring, the pressed disc's size, with arrows outside it); its click with the middle filled and the letter dark; menu, system, view and the d-pad's arms), then its job in Besiege's font, both Besiege's
 red while it is held (`Link.Pad`). The pictures are what the runtime has bound each action to on that
 hand (`Controllers::bindings`, `xrEnumerateBoundSourcesForAction` every 2 s, bytes 288-315 of the pose
-answer), so they follow any controller and any rebinding in SteamVR; a row bound to nothing is not
+answer), so they follow any controller and any rebinding in SteamVR (which names the G2's grip
+`/input/grip`, not OpenXR's `squeeze`: unknown, it showed as "?"; the paths are logged, `bound input
+paths`); a row bound to nothing is not
 listed (Index has no rotate button, Touch no right menu). Before the runtime has bound a profile
 (Monado's simulated headset) the Touch layout stands in; `BESIEGEVR_TEST_BOUND=touch|hp|index|vive|wmr|frame|simple`
 shows a profile's suggested layout instead. Only buttons with a job are
@@ -1429,7 +1437,10 @@ simulating machine (`VrKeyMenu.Keys` against `VrPad.Code`) adds "MACHINE KEY", o
 alone. Texts are set and the panel laid out again only when a row changes. The plugin (`handLabels`)
 stands each 6 cm out from its controller's aim pose on the outer side (`handLabelPose`), at 0.3 mm a
 pixel, facing the head, upright; rounded like the level title (`roundedMenu`), no handles, no hits,
-never in panes.txt. SteamVR's own callouts are one still picture per binding and cannot follow any of
+never in panes.txt. Layers are submitted from a menu's saved state (`localPose(s)`), not its target's
+pose: the panels must be read from the target (`handLabels` in the layer loop), or they stood still
+in space where their state was; nor do they take a back side or push the settings fold-out from that
+state. They stay over a modal window (the mod's packing and the plugin's staging let them through). SteamVR's own callouts are one still picture per binding and cannot follow any of
 this.
 
 **Controller inputs are machine keys** (`VrPad`). The plugin sends every hand's trigger, grip, face

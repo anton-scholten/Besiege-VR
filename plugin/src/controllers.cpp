@@ -631,7 +631,7 @@ static uint8_t boundKind(const std::string& path) {
     std::string c = path.substr(at + 7);
     c = c.substr(0, c.find('/'));
     if (c == "trigger") return kBoundTrigger;
-    if (c == "squeeze") return kBoundGrip;
+    if (c == "squeeze" || c == "grip") return kBoundGrip;   // SteamVR names the G2's grip "grip"
     if (c == "a") return kBoundA;
     if (c == "b") return kBoundB;
     if (c == "x") return kBoundX;
@@ -662,6 +662,7 @@ bool Controllers::bindings(uint8_t out[28]) {
     const char* prefix[2] = {"/user/hand/left/", "/user/hand/right/"};
     uint8_t got[28] = {};
     bool any = false;
+    std::string pathLog;   // every bound input's path, logged with a change
     for (int h = 0; h < 2; h++)
         for (int r = 0; r < 7; r++) {
             XrAction a = m.forHand(rows[r], h);
@@ -678,6 +679,7 @@ bool Controllers::bindings(uint8_t out[28]) {
                 if (XR_FAILED(xrPathToString(m.instance, paths[i], sizeof name, &len, name))) continue;
                 std::string p = name;
                 if (p.compare(0, strlen(prefix[h]), prefix[h]) != 0) continue;
+                pathLog += " " + std::to_string(h) + ":" + std::to_string(r) + "=" + p.substr(strlen(prefix[h]));
                 const uint8_t kind = boundKind(p);
                 if (k == 1 && got[h * 14 + r * 2] == kind) continue;  // click and touch of one button
                 got[h * 14 + r * 2 + k++] = kind;
@@ -688,6 +690,7 @@ bool Controllers::bindings(uint8_t out[28]) {
         std::string line;
         for (int i = 0; i < 28; i++) line += std::to_string(got[i]) + (i % 2 ? (i % 14 == 13 ? " | " : " ") : ",");
         fprintf(stderr, "[vr] bound inputs (trigger grip bottom top stick click menu; left | right): %s\n", line.c_str());
+        fprintf(stderr, "[vr] bound input paths (hand:row):%s\n", pathLog.c_str());
     }
     if (any) {
         memcpy(m.bound, got, 28);

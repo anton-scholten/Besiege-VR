@@ -16,12 +16,16 @@ namespace BesiegeVR
     public class VrBindings
     {
         public const string Prefix = "VRBindings_";
-        const int Inputs = 7;                 // trigger, grip, bottom, top, stick, stick click, menu
+        // Rows: trigger, grip, bottom, top, stick up/down, stick left/right, stick click, menu.
+        const int Inputs = 8;
+        const int PluginRows = 7;             // the plugin's rows: the stick is one
+        const int StickUpDown = 4, StickSides = 5;
+        static readonly int[] PluginRow = { 0, 1, 2, 3, 4, 4, 5, 6 };
         const int PerRow = 2;                 // inputs shown a row at most
         const float RowPixels = 58f, IconPixels = 50f, IconGap = 6f, TextPixels = 28f, Pad = 18f, Gap = 20f;
         static readonly Color Red = new Color(0.86f, 0.16f, 0.27f, 1f);
         // VrPad's inputs for each row (the stick row: its four directions, 6-9).
-        static readonly int[] PadInput = { 0, 1, 2, 3, -1, 4, 5 };
+        static readonly int[] PadInput = { 0, 1, 2, 3, -1, -1, 4, 5 };
         // What each row is bound to when the plugin has not said (a runtime with no controllers),
         // per hand: Touch-style. BESIEGEVR_TEST_BOUND=<profile> shows another (Presets).
         static readonly byte[] Fallback = Preset("touch");
@@ -32,7 +36,7 @@ namespace BesiegeVR
             public Material Mat;
             public TextMesh Letter;
             public int Kind = -1;
-            public bool Pressed;
+            public int Variant = -1;
         }
 
         class Panel
@@ -137,21 +141,24 @@ namespace BesiegeVR
                 jobs[1] = onMenu ? "RIGHT CLICK" : level ? "DELETE" : null;
                 if (level) jobs[2] = sim ? "STOP" : "SIMULATE";
                 if (level && !sim) jobs[3] = "ROTATE BLOCK";
-                jobs[4] = title ? "TURN THE PLANET"
-                        : islands ? "TURN, ZOOM"
-                        : sizeHeld ? "SIDEWAYS: WORLD SIZE, UP/DOWN: ZOOM"
-                        : onMenu ? "UP/DOWN: SCROLL"
-                        : freeView ? "TURN, UP AND DOWN" : "ORBIT, UP AND DOWN";
-                if (level) jobs[5] = "FOLLOW, HOLD: RECENTER";
+                jobs[StickUpDown] = title ? "TILT THE PLANET"
+                        : islands || sizeHeld ? "ZOOM"
+                        : onMenu ? "SCROLL, UP AND DOWN" : "UP AND DOWN";
+                jobs[StickSides] = title ? "TURN THE PLANET"
+                        : islands ? "TURN"
+                        : sizeHeld ? "WORLD SIZE"
+                        : freeView ? "TURN" : "ORBIT";
+                if (level) jobs[6] = "FOLLOW, HOLD: RECENTER";
             }
             else
             {
                 jobs[0] = "CARRY MENUS BY THEIR BARS";
                 if (level) jobs[1] = "TIME SCALE: TURN THE WRIST";
                 if (level) jobs[3] = sizeHeld ? "STICK: WORLD SIZE AND ZOOM" : "HOLD: WORLD SIZE AND ZOOM";
-                if (!title) jobs[4] = "WALK";
+                if (!title) jobs[StickUpDown] = "WALK FORWARD AND BACK";
+                if (!title) jobs[StickSides] = "WALK SIDEWAYS";
             }
-            jobs[6] = level ? "PAUSE, BACK" : "BACK";
+            jobs[7] = level ? "PAUSE, BACK" : "BACK";
         }
 
         // The inputs a row is bound to on hand `h`, from the plugin, a test preset or the fallback.
@@ -165,7 +172,7 @@ namespace BesiegeVR
                 testBound = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_BOUND") ?? "";
                 if (testBound.Length > 0) testPreset = Preset(testBound);
             }
-            int i = h * 14 + row * 2 + k;
+            int i = h * 14 + PluginRow[row] * 2 + k;
             if (testPreset != null) return testPreset[i];
             VrLink link = VrRig.Instance != null ? VrRig.Instance.Link : null;
             if (link != null && link.BoundKnown) return link.Bound[i];
@@ -211,7 +218,7 @@ namespace BesiegeVR
                     break;
             }
             byte[] o = new byte[28];
-            for (int row = 0; row < Inputs; row++)
+            for (int row = 0; row < PluginRows; row++)
             {
                 o[row * 2] = l[row];
                 o[14 + row * 2] = r[row];
@@ -271,7 +278,7 @@ namespace BesiegeVR
         {
             Color tint = lit ? Red : Color.white;
             c.Mat.color = tint;
-            c.Letter.color = VrBindingIcons.DarkLetter(c.Kind, c.Pressed) ? Color.black : tint;
+            c.Letter.color = VrBindingIcons.DarkLetter(c.Kind, c.Variant) ? Color.black : tint;
         }
 
         static bool Mapped(List<KeyCode> keys, int h, int row)
@@ -279,7 +286,8 @@ namespace BesiegeVR
             if (keys.Count == 0) return false;
             int input = PadInput[row];
             if (input >= 0) return keys.Contains(VrPad.Code(h, input));
-            for (int d = 6; d <= 9; d++)
+            int d0 = row == StickUpDown ? 6 : 8;   // up, down; left, right
+            for (int d = d0; d <= d0 + 1; d++)
                 if (keys.Contains(VrPad.Code(h, d))) return true;
             return false;
         }
@@ -288,7 +296,8 @@ namespace BesiegeVR
         {
             int input = PadInput[row];
             if (input >= 0) return VrPad.Held(pad, h, input);
-            for (int d = 6; d <= 9; d++)
+            int d0 = row == StickUpDown ? 6 : 8;
+            for (int d = d0; d <= d0 + 1; d++)
                 if (VrPad.Held(pad, h, d)) return true;
             return false;
         }
@@ -313,13 +322,16 @@ namespace BesiegeVR
                     c.Go.SetActive(shown);
                     if (!shown) continue;
                     icons = Mathf.Max(icons, k + 1);
-                    // A stick's or pad's click (any row but the stick's own): its middle filled.
-                    bool pressed = i != 4;
-                    if (c.Kind != kind || c.Pressed != pressed)
+                    // A stick's or pad's movement: arrows up and down or left and right; its click
+                    // (any other row): its middle filled.
+                    int variant = i == StickUpDown ? VrBindingIcons.UpDown : i == StickSides ? VrBindingIcons.Sides : VrBindingIcons.Pressed;
+                    if (c.Kind != kind || c.Variant != variant)
                     {
                         c.Kind = kind;
-                        c.Pressed = pressed;
-                        c.Mat.mainTexture = VrBindingIcons.Get(kind, pressed);
+                        c.Variant = variant;
+                        c.Mat.mainTexture = VrBindingIcons.Get(kind, variant);
+                        float size = VrBindingIcons.LetterSize(kind, variant) / 6.4f;
+                        c.Letter.transform.localScale = new Vector3(size, size, 1f);
                         c.Letter.text = VrBindingIcons.Letter(kind, h);
                         Tint(c, p.Lit[i]);
                     }
@@ -345,8 +357,6 @@ namespace BesiegeVR
                     if (!c.Go.activeSelf) continue;
                     c.Go.transform.localPosition = new Vector3(x, y, 0.5f);
                     c.Letter.transform.localPosition = new Vector3(0f, VrBindingIcons.LetterDrop(c.Kind), -0.25f);
-                    float size = VrBindingIcons.LetterSize(c.Kind) / 6.4f;
-                    c.Letter.transform.localScale = new Vector3(size, size, 1f);
                     x += IconPixels + IconGap;
                 }
                 p.Jobs[i].transform.localPosition = new Vector3(Pad + iconsWidth + Gap, y, 0f);

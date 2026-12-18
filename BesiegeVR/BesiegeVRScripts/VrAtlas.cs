@@ -62,7 +62,8 @@ namespace BesiegeVR
             foreach (VrPane p in panes)
             {
                 p.Atlas = new Rect();
-                if (modal && !ModalPane(p.Name) && !(p.Lift > 0 && ModalPane(p.Parent))) continue;
+                // The controllers' bindings stay beside them while a modal window is open.
+                if (modal && !ModalPane(p.Name) && !(p.Lift > 0 && ModalPane(p.Parent)) && p.Name.IndexOf(VrBindings.Prefix, System.StringComparison.Ordinal) < 0) continue;
                 order.Add(p);
             }
             order.Sort(TallerFirst);

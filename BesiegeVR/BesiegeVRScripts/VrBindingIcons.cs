@@ -14,16 +14,25 @@ namespace BesiegeVR
                          DpadRight = 16, View = 17;
         const int Size = 128;
         const int Count = 18;
-        // [kind], and for a stick or pad pressed (its click) a filled middle: [Count + kind].
-        static readonly Texture2D[] made = new Texture2D[2 * Count];
+        /// <summary>A stick's or pad's variants: as it is, pressed (its click: the middle filled),
+        /// pushed up and down (arrows above and below), pushed sideways (arrows left and right).</summary>
+        public const int Plain = 0, Pressed = 1, UpDown = 2, Sides = 3;
+        const int Variants = 4;
+        // [variant * Count + kind]
+        static readonly Texture2D[] made = new Texture2D[Variants * Count];
 
-        /// <summary>The picture of an input; `pressed`: a stick's or pad's click.</summary>
-        public static Texture2D Get(int kind, bool pressed)
+        static int Variant(int kind, int variant)
+        {
+            return kind == Stick || kind == Pad ? variant : Plain;
+        }
+
+        /// <summary>The picture of an input in a variant (only sticks and pads have any).</summary>
+        public static Texture2D Get(int kind, int variant)
         {
             if (kind <= 0 || kind >= Count) kind = Other;
-            if (kind != Stick && kind != Pad) pressed = false;
-            int i = pressed ? Count + kind : kind;
-            if (made[i] == null) made[i] = Draw(kind, pressed);
+            variant = Variant(kind, variant);
+            int i = variant * Count + kind;
+            if (made[i] == null) made[i] = Draw(kind, variant);
             return made[i];
         }
 
@@ -48,9 +57,9 @@ namespace BesiegeVR
         }
 
         /// <summary>The letter is drawn dark on a filled middle.</summary>
-        public static bool DarkLetter(int kind, bool pressed)
+        public static bool DarkLetter(int kind, int variant)
         {
-            return pressed && (kind == Stick || kind == Pad);
+            return Variant(kind, variant) == Pressed;
         }
 
         /// <summary>Where the letter sits, in the icon's height from its middle (the trigger's is low).</summary>
@@ -60,8 +69,10 @@ namespace BesiegeVR
         }
 
         /// <summary>The letter's height, a share of the icon's.</summary>
-        public static float LetterSize(int kind)
+        public static float LetterSize(int kind, int variant)
         {
+            int v = Variant(kind, variant);
+            if (v == UpDown || v == Sides) return kind == Stick ? 0.4f : 0.28f;
             switch (kind)
             {
                 case Stick: return 0.4f;
@@ -74,7 +85,7 @@ namespace BesiegeVR
             }
         }
 
-        static Texture2D Draw(int kind, bool pressed)
+        static Texture2D Draw(int kind, int variant)
         {
             Texture2D t = new Texture2D(Size, Size, TextureFormat.ARGB32, false);
             t.wrapMode = TextureWrapMode.Clamp;
@@ -85,7 +96,7 @@ namespace BesiegeVR
                 for (int x = 0; x < Size; x++)
                 {
                     Vector2 p = new Vector2((x + 0.5f) * pixel - 1f, (y + 0.5f) * pixel - 1f);
-                    float a = Alpha(kind, pressed, p, pixel);
+                    float a = Alpha(kind, variant, p, pixel);
                     px[y * Size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(Mathf.Clamp01(a) * 255f));
                 }
             t.SetPixels32(px);
@@ -95,20 +106,25 @@ namespace BesiegeVR
 
         const float Line = 0.13f;   // outline width, of the icon's half size
 
-        static float Alpha(int kind, bool pressed, Vector2 p, float pixel)
+        static float Alpha(int kind, int variant, Vector2 p, float pixel)
         {
+            bool pressed = variant == Pressed;
+            bool arrows = variant == UpDown || variant == Sides;
             switch (kind)
             {
                 case Trigger:
                 case Select:
-                    return Outline(RoundBox(p, new Vector2(0.62f, 0.9f), 0.62f, 0.16f), pixel);
+                    return Outline(TriggerShape(p), pixel);
                 case Grip:
                     return Outline(RoundBox(p, new Vector2(0.92f, 0.6f), 0.4f, 0.16f), pixel);
                 case Stick:
+                    if (arrows)
+                        return Mathf.Max(Outline(Circle(p, 0.64f), pixel), Arrows(p, variant == UpDown, 0.84f, pixel));
                     return Mathf.Max(Outline(Circle(p, 0.92f), pixel, 0.09f),
                                      pressed ? Fill(Circle(p, 0.64f), pixel) : Outline(Circle(p, 0.64f), pixel));
                 case Pad:
                 {
+                    if (arrows) return Mathf.Max(Outline(Circle(p, 0.84f), pixel), Arrows(p, variant == UpDown, 0.52f, pixel));
                     float a = Outline(Circle(p, 0.84f), pixel);
                     for (int i = 0; i < 4; i++)
                     {
@@ -144,6 +160,32 @@ namespace BesiegeVR
                 default:   // face buttons, anything else: a ring
                     return Outline(Circle(p, 0.84f), pixel);
             }
+        }
+
+        // Two small filled triangles pointing out, `at` from the middle: up and down, or left and right.
+        static float Arrows(Vector2 p, bool upDown, float at, float pixel)
+        {
+            Vector2 q = upDown ? new Vector2(p.x, Mathf.Abs(p.y)) : new Vector2(p.y, Mathf.Abs(p.x));
+            return Fill(Triangle(q - new Vector2(0f, at), 0.25f, 0.21f), pixel);
+        }
+
+        // A triangle pointing up (+y), `half` wide each side at its base (y = -h/2), `h` high.
+        static float Triangle(Vector2 p, float half, float h)
+        {
+            Vector2 a = new Vector2(-half, -h * 0.5f), b = new Vector2(half, -h * 0.5f), c = new Vector2(0f, h * 0.5f);
+            float d = Mathf.Min(Segment(p, a, b), Mathf.Min(Segment(p, b, c), Segment(p, c, a)));
+            bool inside = Cross(b - a, p - a) >= 0f && Cross(c - b, p - b) >= 0f && Cross(a - c, p - c) >= 0f;
+            return inside ? -d : d;
+        }
+
+        static float Cross(Vector2 a, Vector2 b)
+        {
+            return a.x * b.y - a.y * b.x;
+        }
+
+        static float TriggerShape(Vector2 p)
+        {
+            return RoundBox(p, new Vector2(0.62f, 0.9f), 0.62f, 0.16f);
         }
 
         static float Circle(Vector2 p, float r)

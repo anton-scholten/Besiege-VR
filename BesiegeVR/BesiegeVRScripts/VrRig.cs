@@ -895,7 +895,7 @@ namespace BesiegeVR
             fanUi.Windows.Clear();   // only while VR shows them; on the monitor the bars are on top
             if (active)
             {
-                if (!haveOrigin) Recenter();
+                if (!haveOrigin) Recenter(true);
                 timer.Reset();
                 timer.Start();
                 linkNotice.Update();
@@ -1454,10 +1454,19 @@ namespace BesiegeVR
 
         public void Recenter()
         {
+            Recenter(false);
+        }
+
+        /// <summary>The world's anchor at the head. `playSpaceForward` (when VR starts): facing the
+        /// play space's forward, not the head's, as the plugin's menus are placed (the title's logo
+        /// straight ahead of the play space): from the head's heading at start the planet stood off
+        /// to the side of the logo until SteamVR was recentred.</summary>
+        void Recenter(bool playSpaceForward)
+        {
             walked = Vector3.zero;
             if (!Link.TrackingValid) return;
             originPosition = (Link.EyePos[0] + Link.EyePos[1]) * 0.5f;
-            originYaw = VrMath.Yaw(Link.EyeRot[0]);
+            originYaw = playSpaceForward ? 0f : VrMath.Yaw(Link.EyeRot[0]);
             haveOrigin = true;
             VrLog.Info("recentred");
         }

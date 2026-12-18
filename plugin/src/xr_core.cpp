@@ -1560,7 +1560,7 @@ struct XrHelper::Impl {
                 tw = p.rect.w * mpp;
                 th = p.rect.h * mpp;
             }
-            const bool back = darkBack(p) && st != states.end() && !st->second.view &&
+            const bool back = darkBack(p) && !handLabels(p.name) && st != states.end() && !st->second.view &&
                               (st->second.hand < 0 || handValid[st->second.hand]) && seenFromBehind(localPose(st->second));
             const bool same = pane.ready && p.lift == 0 && panelLayout.uiSerial != 0 &&
                               pane.copiedSerial == panelLayout.uiSerial && pane.atlas == p.atlas && pane.rect == p.rect &&
@@ -1904,7 +1904,7 @@ struct XrHelper::Impl {
         float hw = std::atan2(ownW / 2, d), hh = std::atan2(ownH / 2, d);
         float want = d;
         for (const Pane& p : shownPanes) {
-            if (p.name == name || p.lift > 0) continue;
+            if (p.name == name || p.lift > 0 || handLabels(p.name)) continue;
             auto st = states.find(p.name);
             auto l = live.find(p.name);
             if (st == states.end() || l == live.end() || !l->second.ready || st->second.view || st->second.hand >= 0) continue;
@@ -2319,7 +2319,8 @@ struct XrHelper::Impl {
                 for (size_t oi = 0; oi < drawOrder.size(); oi++) {
                     const PaneTarget& t = panes[drawOrder[oi]];
                     if (t.handle) continue;
-                    if (modalUp && t.modal != (stage == 1)) continue;
+                    // The controllers' bindings stay beside them over a modal window too.
+                    if (modalUp && t.modal != (stage == 1) && !handLabels(t.name)) continue;
                     if (t.raised) {  // over its parent, after both passes
                         if (pass == 0) continue;
                         const PaneLive& pane = live.at(t.name);
@@ -2357,7 +2358,8 @@ struct XrHelper::Impl {
                         }
                         continue;
                     }
-                    const PaneState s = viewFixed(t.name) ? viewFixedState(t.name, states.at(t.name)) : states.at(t.name);
+                    PaneState s = viewFixed(t.name) ? viewFixedState(t.name, states.at(t.name)) : states.at(t.name);
+                    if (handLabels(t.name)) s.view = false;   // beside a controller: placed by targets()
                     if (s.view != (pass == 1)) continue;
                     const PaneLive& pane = live.at(t.name);
                     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -2369,7 +2371,7 @@ struct XrHelper::Impl {
                     // View-pinned menus are submitted in VIEW space, so the runtime keeps
                     // them locked to the head without a frame of lag.
                     q.space = s.view ? view : local;
-                    q.pose = s.view ? viewPose(s) : (t.back || t.name == "Settings") ? t.pose : localPose(s);
+                    q.pose = s.view ? viewPose(s) : (t.back || t.name == "Settings" || handLabels(t.name)) ? t.pose : localPose(s);
                     q.size = {t.width, t.height};
                     if (t.seeThrough) q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     if (pane.framed) {
