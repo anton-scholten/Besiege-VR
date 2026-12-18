@@ -154,6 +154,7 @@ namespace BesiegeVR
             {
                 jobs[0] = "CARRY MENUS BY THEIR BARS";
                 if (level) jobs[1] = "TIME SCALE: TURN THE WRIST";
+                if (level && !sim) jobs[2] = "FLIP OR REVERSE BLOCK";
                 if (level) jobs[3] = sizeHeld ? "STICK: WORLD SIZE AND ZOOM" : "HOLD: WORLD SIZE AND ZOOM";
                 if (!title) jobs[StickUpDown] = "WALK FORWARD AND BACK";
                 if (!title) jobs[StickSides] = "WALK SIDEWAYS";

@@ -223,6 +223,7 @@ struct Controllers::Impl {
     HeldKeys simulateKey;       // the simulate action (right A): Space
     HeldKeys closeKey;          // the close action (menu button): Escape
     HeldKeys rotateKey;         // the rotate action (right B): Besiege's rotate key
+    HeldKeys flipKey;           // the other hand's bottom button (left X): Besiege's reverse key (F)
     HeldKeys deleteKeys;        // right grip pointing into the world: Besiege's delete
     Grab grab[2];
 
@@ -346,6 +347,7 @@ struct Controllers::Impl {
         simulateKey.set(input, false);
         closeKey.set(input, false);
         rotateKey.set(input, false);
+        flipKey.set(input, false);
         shiftKey.set(input, false);
         recenterDone = true;
         deleteKeys.set(input, false);
@@ -509,7 +511,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     // The other hand's A/X and stick click have no job of their own: named as what they are for, a
     // machine key (VrPad), so players see them free to map.
     m.simulate = m.makePair("simulation", "Start / stop the simulation (Space)",
-                            "machine-key-x", "Free: a machine key (X)", XR_ACTION_TYPE_BOOLEAN_INPUT);
+                            "machine-key-x", "Flip the block under the pointer (F), or a machine key (X)", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.rotateAction = m.makePair("rotate-object", "Rotate the block to place (R)",
                                 "hold-size-zoom", "Hold: the other stick sizes the world and zooms", XR_ACTION_TYPE_BOOLEAN_INPUT);
     m.close = m.makeAction("menu", "Close / back, pause menu (Escape)", XR_ACTION_TYPE_BOOLEAN_INPUT);
@@ -616,10 +618,11 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.simulateKey.bit = kKeySimulate;
     m.closeKey.bit = kKeyEscape;
     m.rotateKey.bit = kKeyRotate;
+    m.flipKey.bit = kKeyFlip;
     m.deleteKeys.bit = kKeyDelete;
     m.resetTap.bit = kKeyResetCamera;
     m.middleTap.button = 2;
-    m.shiftKey.keys = m.simulateKey.keys = m.closeKey.keys = m.rotateKey.keys = m.deleteKeys.keys = m.resetTap.keys = &m.keys;
+    m.shiftKey.keys = m.simulateKey.keys = m.closeKey.keys = m.rotateKey.keys = m.flipKey.keys = m.deleteKeys.keys = m.resetTap.keys = &m.keys;
 
     m.ready = true;
     return true;
@@ -1013,6 +1016,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     m.simulateKey.set(m.input, m.getBool(m.simulate, kRight));
     m.closeKey.set(m.input, m.getBool(m.close, -1));
     m.rotateKey.set(m.input, m.getBool(m.rotateAction, kRight));
+    m.flipKey.set(m.input, m.getBool(m.simulate, kLeft));
     // The walking hand's stick click does nothing: holding the pointing hand's stick resets the camera.
     m.resetTap.step(m.input);
     out.keys = m.keys | (m.testKeys() & ~kTestRightStick);

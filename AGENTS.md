@@ -635,7 +635,11 @@ against Monado's `bindings.json` and Valve's Steam Frame docs (`valve/frame_cont
 `XR_VALVE_frame_controller_interaction`). Rotate (`rotate`, B, or Y left-handed; the Frame's d-pad up on
 the left; none on Index, whose B is close) presses whatever Besiege's own Rotate control is bound to
 (Controls, Building, `R` by default: `OptionsMaster.CustomControls.Building[2]`, key bit 64), which
-turns the block or level object about to be placed and spins a build surface under the pointer.
+turns the block or level object about to be placed and spins a build surface under the pointer. The other
+hand's X (A left-handed, the `machine-key-x` action, name kept so saved SteamVR bindings keep it)
+presses Besiege's Flip control the same way (`Building[1]`, F by default, "flip or reverse hovered
+block": a wheel's or motor's direction, a piston's side; key bit 128), only while building: simulating,
+F may be one of the machine's keys and X is a machine key itself (`VrPad`).
 The other hand's Y (B left-handed), held, turns the right stick into the world's size and Besiege's
 zoom, and the stick neither turns nor rises meanwhile (`VrRig.sizeHeld`, read from the raw inputs at
 offset 280). Sideways sizes the world about the head (`ScaleWorld`, right bigger, 1.8 times a second

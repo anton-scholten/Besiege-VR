@@ -36,6 +36,7 @@ inline constexpr uint32_t kKeyResetCamera = 8;  // F1
 // 16 was the arrange-mode toggle (arrange mode is gone); not to be reused.
 inline constexpr uint32_t kKeyShift = 32;       // Left Shift: add to a selection
 inline constexpr uint32_t kKeyRotate = 64;      // Besiege's rotate key (R): the block or object to place
+inline constexpr uint32_t kKeyFlip = 128;       // Besiege's reverse key (F): flips the block under the pointer
 
 // Every controller input as it is, at offset 280: the left hand in bits 0-15, the right in 16-31
 // (the hands as held, not swapped by left-handed mode). The mod maps them onto machine keys and

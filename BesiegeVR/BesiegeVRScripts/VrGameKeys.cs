@@ -13,7 +13,7 @@ namespace BesiegeVR
     /// </summary>
     public class VrGameKeys
     {
-        public const uint Simulate = 1u, Escape = 2u, Delete = 4u, ResetCamera = 8u, Shift = 32u, Rotate = 64u;   // 16 was arrange mode
+        public const uint Simulate = 1u, Escape = 2u, Delete = 4u, ResetCamera = 8u, Shift = 32u, Rotate = 64u, Flip = 128u;   // 16 was arrange mode
 
         static readonly uint[] Bits = { Simulate, Escape, Delete, ResetCamera, Shift };
         static readonly KeyCode[] Codes = { KeyCode.Space, KeyCode.Escape, KeyCode.Delete, KeyCode.F1, KeyCode.LeftShift };
@@ -26,40 +26,48 @@ namespace BesiegeVR
         /// <summary>Presses and lets go of keys as `keys` says, from the next frame on.</summary>
         public void Apply(uint keys)
         {
+            // Flip only while building: simulating, F may be one of the machine's keys, and the
+            // same button (X) is a machine key of its own then (VrPad).
+            if (StatMaster.levelSimulating) keys &= ~Flip;
             for (int i = 0; i < Bits.Length; i++)
             {
                 bool now = (keys & Bits[i]) != 0;
                 if (now != ((held & Bits[i]) != 0)) Set(Codes[i], now);
             }
-            // Rotate: whatever Besiege's own rotate control is bound to (Controls, Building, R by
-            // default), every key of its first combination, looked up at the press.
-            bool rotate = (keys & Rotate) != 0;
-            if (rotate != ((held & Rotate) != 0))
-            {
-                if (rotate) rotateKeys = RotateBinding();
-                if (rotateKeys != null)
-                    for (int k = 0; k < rotateKeys.Length; k++) Set(rotateKeys[k], rotate);
-                if (!rotate) rotateKeys = null;
-            }
+            // Rotate and Flip: whatever Besiege's own controls are bound to (Controls, Building:
+            // Rotate, R by default; Flip, "flip or reverse hovered block", F), every key of the
+            // first combination, looked up at the press.
+            rotateKeys = Press(keys, Rotate, 2, KeyCode.R, rotateKeys);
+            flipKeys = Press(keys, Flip, 1, KeyCode.F, flipKeys);
             held = keys;
         }
 
-        KeyCode[] rotateKeys;
+        KeyCode[] rotateKeys, flipKeys;
 
-        static KeyCode[] RotateBinding()
+        KeyCode[] Press(uint keys, uint bit, int control, KeyCode fallback, KeyCode[] pressed)
+        {
+            bool down = (keys & bit) != 0;
+            if (down == ((held & bit) != 0)) return pressed;
+            if (down) pressed = Binding(control, fallback);
+            if (pressed != null)
+                for (int k = 0; k < pressed.Length; k++) Set(pressed[k], down);
+            return down ? pressed : null;
+        }
+
+        static KeyCode[] Binding(int control, KeyCode fallback)
         {
             try
             {
                 ControlScheme scheme = OptionsMaster.CustomControls;
-                if (scheme != null && scheme.Building != null && scheme.Building.Length > 2)
-                    foreach (ControlScheme.ControlOption o in scheme.Building[2].Options)
+                if (scheme != null && scheme.Building != null && scheme.Building.Length > control)
+                    foreach (ControlScheme.ControlOption o in scheme.Building[control].Options)
                         if (o != null && o.Keys != null && o.Keys.Length > 0 && o.Keys[0] != KeyCode.None) return (KeyCode[])o.Keys.Clone();
             }
             catch (System.Exception e)
             {
-                VrLog.Warn("rotate key: " + e.Message);
+                VrLog.Warn("building control " + control + ": " + e.Message);
             }
-            return new KeyCode[] { KeyCode.R };
+            return new KeyCode[] { fallback };
         }
 
         /// <summary>Lets every key go (VR stopping).</summary>
@@ -69,7 +77,9 @@ namespace BesiegeVR
                 if ((held & Bits[i]) != 0) Set(Codes[i], false);
             if (rotateKeys != null)
                 for (int k = 0; k < rotateKeys.Length; k++) Set(rotateKeys[k], false);
-            rotateKeys = null;
+            if (flipKeys != null)
+                for (int k = 0; k < flipKeys.Length; k++) Set(flipKeys[k], false);
+            rotateKeys = flipKeys = null;
             held = 0;
         }
 
