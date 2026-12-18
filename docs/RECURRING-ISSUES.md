@@ -113,3 +113,17 @@ more work, so check each on the G2 before calling it done. Tick a box only after
 - Level object sliders showed no line: the line's tint is lightened while VR runs.
 - Block skin list covered its block's icon in the headset; it now stands wholly above the block.
   Second report of the skin list and its block.
+
+## Fixes after the fifth 2026-12-17 report
+
+- Modify window of a level object scrolled into empty space above its rows: only a list that fits its
+  window (the hut's, range -2), dragged by `VrDragScroll`, which did not ask Besiege's own question
+  (`UIScrollbar.Update` scrolls only while `contentSize` is at least the mask's height). A list that fits
+  no longer drags; a long one (a sword knight's, range 3.9) scrolls as before.
+- Level objects' rotation boxes (`Rotate/RotX/Y/ZHolder`) had no ruler line and fell back to round
+  numbers over -1000..1000: they now have marks every 45 degrees from -360 to 360 (`* /` lines in
+  `Rulers/level-objects.txt`).
+- Important windows' corner crosses against the title's (mod list, options, about 3 cm): level
+  settings' (a red "X" TextMesh, no collider) and the file browser's were half that, the skin pack
+  window's four fifths; each is grown to match. The store announcement's matched already.
+

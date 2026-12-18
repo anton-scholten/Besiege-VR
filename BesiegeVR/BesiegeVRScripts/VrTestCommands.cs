@@ -22,6 +22,7 @@ namespace BesiegeVR
     ///   srdebug [open|close|find]  SRDebugger's settings logged; its panel opened or closed
     ///   set <NAME> <val>  set an environment variable (for switches read when used)
     ///   wait <seconds>    done after that long
+    ///   scroll <0..1>     every open UIScrollbar list to that place (0 top, 1 bottom)
     ///   quit              quit the game
     /// </summary>
     public static class VrTestCommands
@@ -116,6 +117,7 @@ namespace BesiegeVR
                     case "srdebug": SrDebug(arg); break;
                     case "call": Call(arg); break;
                     case "where": Where(arg); break;
+                    case "scroll": Scroll(VrSettings.Parse(arg, 1f)); break;
                     case "console": Console(arg); break;
                     case "quit": Done(); Application.Quit(); break;
                     default: Fail("unknown command " + verb); break;
@@ -135,6 +137,18 @@ namespace BesiegeVR
         // `where ~Parent/child`: each active match's collider in game pixels (top-left origin), for
         // `testgame.sh xclick`: a real click goes through Unity's mouse events and the mod's
         // collider placing, which `click` (a direct OnClick) skips.
+        static void Scroll(float pct)
+        {
+            int n = 0;
+            foreach (UIScrollbar u in Object.FindObjectsOfType<UIScrollbar>())
+            {
+                u.SetPct(Mathf.Clamp01(pct));
+                n++;
+                VrLog.Info("scroll: " + VrCommands.PathOf(u.transform) + " to " + pct + ", range " + VrDragScroll.Range(u) + (VrDragScroll.Range(u) <= 0f ? " (fits: the mod never drag-scrolls it)" : ""));
+            }
+            if (n == 0) VrLog.Info("scroll: no open list");
+        }
+
         static void Where(string arg)
         {
             string tail = "/" + arg.TrimStart('~');

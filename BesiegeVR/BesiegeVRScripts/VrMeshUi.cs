@@ -301,6 +301,11 @@ namespace BesiegeVR
             {
                 held = Under(mouse);
                 if (held != null) gliding = null;   // a press stops a glide
+                // A list that fits its window does not scroll, as Besiege's own wheel does not
+                // (UIScrollbar.Update returns while contentSize is under the mask's height):
+                // dragged, the level editor's modify window for a hut slid down and left an empty
+                // band above its rows.
+                if (held != null && Range(held) <= 0f) held = null;
                 pressedAt = mouse;
                 dragging = false;
                 if (held != null)
@@ -403,7 +408,7 @@ namespace BesiegeVR
             return u != null ? u.contentParent : ((Scrollbar)b).contentParent;
         }
 
-        static float Range(Behaviour b)
+        internal static float Range(Behaviour b)
         {
             UIScrollbar u = b as UIScrollbar;
             if (u != null) return (float)sizeField.GetValue(u) - u.contentMask.lossyScale.y;

@@ -830,7 +830,21 @@ passing 12 px before its sideways travel did. A `Scrollbar` moves its list only 
 end and the list could not be dragged. The mod maps the mouse through the camera that draws the
 list (`VrPanes.CameraFor`), and a press on the bar itself drags the handle, its place set again in
 `Camera.onPreCull` over Besiege's own drag (switched off instead, the `Scrollbar` sent the list back
-to its top when switched on again).
+to its top when switched on again). A `UIScrollbar` list that fits its window (`VrDragScroll.Range` at or
+under 0) is never dragged, as Besiege's own wheel never scrolls it (`UIScrollbar.Update` returns while
+`contentSize` is under the mask's height): dragged, the level editor's modify window for a hut slid
+down and showed an empty band above its rows.
+
+**Important windows' corner crosses are one size** (`VrCloseButtons`), the title's mod list's and
+options' (about 3 cm in the headset). The plugin shows important windows at twice the mod list's scale
+but no wider than about 70 degrees, so a cross's size depends on its window's width: each window's
+cross is grown by a factor of its own (`meshFactors`), measured from pane dumps as the cross's share of
+its window's width. Level settings' visible cross is a red "X" TextMesh (`Cancel`) with no collider (its
+`QUIT WINDOW ICON` stays off; a click there reaches the window's backdrop), grown as text; the file
+browser's `X` text sits inside its `Close Button`, which is grown, so text inside a collider is not grown
+again. A cross measured while the pointer is on it is Besiege's hover size, 1.4 times: the store
+announcement's looked half again too large that way and was right at rest. Grown when a window opens
+or closes (`menusChanged`), put back when VR stops.
 
 **Each tip of a holder of tips rises alone, on a card of its own background's size.** The skin pack
 window's tips (apply, set active, delete) are children of one `Tooltips`; raised as one tip, a new
@@ -1358,7 +1372,9 @@ with the same ruler; only its marks and range differ, from three files in `Besie
 scene). A field is the mapper's `Selectors.Selector` holding the box, by its `MapperType`'s
 `DisplayName` or `Key`: a slider's box is no child of its selector (`Container<MSlider> #1/ValueHolder`),
 so the mapper's selectors are searched for the private field that holds it (`SliderSelector.valueHolder`,
-found by type, when a drag starts). The box is found under the pointer on every layer an interface
+found by type, when a drag starts); a box with no selector (the modify window's transform boxes) by
+its parent and name, `Rotate/RotYHolder`: a level object's rotation runs -360 to 360 in 45-degree marks
+(a `*` line: past a turn the object is back where it was). The box is found under the pointer on every layer an interface
 camera draws (the mapper's are on 19, `HUD Cam (Late)`; trying only the tools' 13, 23 and 5 found
 none), by every hit along the ray (the mapper's backing is hit first); a `*` object line serves every object, the object's own line wins; a file of
 the same name in the config folder is read first. Without a line, a field with a range gets ten even

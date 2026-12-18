@@ -3072,6 +3072,30 @@ namespace BesiegeVR
         float testBatLog;
         float testEntityAt = -2f;
         int testEntityId = 1002;
+        string testEntityName;
+
+        // A level object's id by its prefab's name (BESIEGEVR_TEST_ENTITY=<name>@<seconds>); every
+        // name is logged when none matches.
+        static int EntityId(string name)
+        {
+            string all = "";
+            foreach (object pair in (System.Collections.IEnumerable)PrefabMaster.LevelPrefabs)
+            {
+                object inner = pair.GetType().GetProperty("Value").GetValue(pair, null);
+                System.Reflection.PropertyInfo values = inner != null ? inner.GetType().GetProperty("Values") : null;
+                System.Collections.IEnumerable list = values != null ? values.GetValue(inner, null) as System.Collections.IEnumerable : null;
+                if (list == null) continue;
+                foreach (object o in list)
+                {
+                    LevelPrefab lp = o as LevelPrefab;
+                    if (lp == null) continue;
+                    if (string.Equals(lp.name, name, System.StringComparison.OrdinalIgnoreCase)) return lp.ID;
+                    all += " " + lp.name + "=" + lp.ID;
+                }
+            }
+            VrLog.Info("entity test: no level object " + name + "; there are:" + all);
+            return -1;
+        }
 
         void GodTools(Quaternion unturn, Vector3 anchorPosition, Quaternion anchorRotation, float scale)
         {
@@ -3146,14 +3170,20 @@ namespace BesiegeVR
                     VrLog.Info("intersect test: warning shown, its text at " + path + " \"" + w.text.text + "\"");
                 }
             }
-            // BESIEGEVR_TEST_ENTITY=<id>@<seconds>: in the level editor, that level object added by the
+            // BESIEGEVR_TEST_ENTITY=<id or name>@<seconds>: in the level editor, that level object added by the
             // machine and opened in the level's modify tool (its mapper), as a click with that tool does.
             if (testEntityAt == -2f)
             {
                 string e = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_ENTITY") ?? "";
                 int at = e.IndexOf('@');
                 testEntityAt = at > 0 ? VrSettings.Parse(e.Substring(at + 1), -1f) : -1f;
-                if (at > 0) int.TryParse(e.Substring(0, at), out testEntityId);
+                if (at > 0 && !int.TryParse(e.Substring(0, at), out testEntityId)) testEntityName = e.Substring(0, at);
+            }
+            if (testEntityName != null && testEntityAt >= 0f && StatMaster.isMP && LevelEditor.Instance != null)
+            {
+                testEntityId = EntityId(testEntityName);
+                testEntityName = null;
+                if (testEntityId < 0) testEntityAt = -1f;
             }
             if (testEntityAt >= 0f && Time.realtimeSinceStartup > testEntityAt && StatMaster.isMP && LevelEditor.Instance != null && Machine.Active() != null)
             {

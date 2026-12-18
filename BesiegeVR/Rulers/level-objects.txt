@@ -12,6 +12,12 @@
 # Without a line, a field with a range gets ten even steps over it, one without gets round numbers.
 # A file of the same name in the config folder (~/.config/besiege-vr) is read first and wins.
 
+# The modify window's rotation boxes (Rotate/RotXHolder, ...: no mapper field, so named by their
+# place): 45 degree steps, one turn either way. Past 360 the object is back where it started.
+* / Rotate/RotXHolder: -360, -315, -270, -225, -180, -135, -90, -45, 0, 45, 90, 135, 180, 225, 270, 315, 360 | -360 360
+* / Rotate/RotYHolder: -360, -315, -270, -225, -180, -135, -90, -45, 0, 45, 90, 135, 180, 225, 270, 315, 360 | -360 360
+* / Rotate/RotZHolder: -360, -315, -270, -225, -180, -135, -90, -45, 0, 45, 90, 135, 180, 225, 270, 315, 360 | -360 360
+
 # Generated from Besiege's own fields (BESIEGEVR_DUMP_FIELDS, 2026-12-12): one line per field
 # for every object (by its key), over the widest range any object gives it, in round steps;
 # marks outside a field's own range are left out for it. Add "<object> / <field>" lines above

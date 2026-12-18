@@ -12,14 +12,17 @@ namespace BesiegeVR
     public class VrCloseButtons
     {
         const float Factor = 2f;
-        static readonly string[] meshRoots = { "Mod List", "OptionsMenu" };
-        // Each cross the same size in the headset as the achievements' (42 px grown, in a 1600 px
-        // window). The plugin shows important windows twice the mod list's scale but no wider than
-        // about 70 degrees: the achievements (1600 px) and options (2245 px) are held to that, so
-        // their crosses come out about 4 cm at 2; the mod list (1305 px) is not, and at 2 its cross
-        // was half again as large.
-        static readonly float[] meshFactors = { 1.3f, 2f };
-        static readonly string[] meshNames = { "Close", "QUIT WINDOW ICON" };
+        static readonly string[] meshRoots = { "Mod List", "OptionsMenu", "LEVEL SETTINGS", "SKIN PACK WINDOW", "FileBrowserView" };
+        // Each corner cross the same size in the headset, about 3 cm, as the title's mod list's and
+        // options' (measured from pane dumps: 28 px in the 1225 px mod list shown at twice the mod
+        // list's scale, 0.031 m; options 0.029 m). The plugin shows important windows twice the mod
+        // list's scale but no wider than about 70 degrees: the options (2245 px), level settings
+        // (2334 px), skin pack window (2271 px) and file browser are held to that, the mod list
+        // (1225 px) is not. Before: level settings' and the file browser's crosses were half the
+        // options', the skin pack window's four fifths. The store announcement's, at rest, is the
+        // mod list's already (measured hovered, Besiege's 1.4, it looked half again as large).
+        static readonly float[] meshFactors = { 1.3f, 2f, 2f, 1.27f, 2.1f };
+        static readonly string[] meshNames = { "Close", "QUIT WINDOW ICON", "Close Button" };
         static readonly System.Reflection.FieldInfo restScale = ScalerField("startScale");
         // Awake works the hovered, pressed and normal sizes out from startScale and keeps them; with
         // absoluteScale the scaler eases back to them every frame, so all four are grown, or the
@@ -65,10 +68,20 @@ namespace BesiegeVR
                 GameObject g = GameObject.Find(meshRoots[i]);
                 if (g == null) continue;
                 foreach (Transform t in g.GetComponentsInChildren<Transform>(false))
-                    if (System.Array.IndexOf(meshNames, t.name) >= 0 && t.GetComponent<Collider>() != null) Grow(t, meshFactors[i]);
+                    if ((System.Array.IndexOf(meshNames, t.name) >= 0 && t.GetComponent<Collider>() != null) || TextCross(t)) Grow(t, meshFactors[i]);
             }
             foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
                 if (b.name == "Close_Button") Grow(b.transform, Factor);
+        }
+
+        // The level settings' cross is a red "X" TextMesh (`Cancel`) with no collider of its own; its
+        // QUIT WINDOW ICON stays off, and a click there reaches the window's own backdrop.
+        static bool TextCross(Transform t)
+        {
+            // The file browser's "X" is the text inside its Close Button, which grows already.
+            if (t.GetComponent<Collider>() != null || (t.parent != null && t.parent.GetComponent<Collider>() != null)) return false;
+            TextMesh m = t.GetComponent<TextMesh>();
+            return m != null && m.text == "X";
         }
 
         void Grow(Transform t, float factor)
