@@ -732,6 +732,19 @@ namespace BesiegeVR
                 }
                 continue;
             }
+            if (root == "particles")
+            {
+                // Every particle system loaded, prefabs in memory too: effects to borrow.
+                foreach (ParticleSystem ps in Resources.FindObjectsOfTypeAll<ParticleSystem>())
+                {
+                    Renderer r = ps.GetComponent<Renderer>();
+                    Material m = r != null ? r.sharedMaterial : null;
+                    VrLog.Info("dump: particles " + VrCommands.PathOf(ps.transform) + " scene=" + ps.gameObject.scene.IsValid()
+                               + " mat " + (m != null ? m.name + " / " + (m.shader != null ? m.shader.name : "?") + " / " + (m.mainTexture != null ? m.mainTexture.name : "-") : "none")
+                               + " life " + ps.startLifetime + " size " + ps.startSize + " speed " + ps.startSpeed + " rate " + ps.emission.rate.constantMax);
+                }
+                continue;
+            }
             if (root.StartsWith("meshes:"))
             {
                 // Loaded meshes whose name holds that text (any case), with their size: what

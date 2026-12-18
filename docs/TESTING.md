@@ -60,6 +60,8 @@ machine `1st_level_test` and start it, which wins the level.
 keys when the simulation starts (press Play with `BESIEGEVR_TEST_KEYS="1@70~0.2"`).
 `BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that god tool at the machine from 10 m while it simulates
 (a meteor every 3 s); the log counts the wind's bodies every 2 s and names each meteor's target.
+`BESIEGEVR_TEST_METEOR_NEAR=0.08` brings meteors in from close by, so the fire, smoke and veins can be
+seen in `cmd eye` pictures (twelve in a row catch one falling); the log gives the meteor's mass.
 `BESIEGEVR_DUMP_PREFABS=1` (with `BESIEGEVR_DUMP_AT`) logs every level object Besiege keeps, with its
 category, ID, DLC and its fire, explosion and physics parts.
 `BESIEGEVR_TEST_RESET=<seconds>` clicks the VR MOD tab's "Menu window positions" that long after it

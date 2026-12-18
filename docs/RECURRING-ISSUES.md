@@ -137,3 +137,16 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   about the wind's look.
 - README cut to the size of the other Besiege mods' READMEs.
 
+## Fixes after the seventh 2026-12-17 report
+
+- Sun god tool: the beam comes down from 2500 units and fades out upwards, so it seems to come from
+  space and has no visible top end.
+- Meteor god tool: it burns on the way down (flames, smoke trail, embers from Besiege's own particle
+  materials), glowing magma veins on the rock, a white-hot to red trail. First report about the meteor's look.
+
+## Fixes after the eighth 2026-12-17 report
+
+- Meteor: mass back to 400, a little bounce, smooth at a small time scale (interpolated), its dashed
+  line only ahead of it, and a meteor for every pull of the trigger. Second report about the meteor.
+- Wind dust fades in and out over each speck's flight. Fourth report about the wind's look.
+- Sun beam from one point in space.

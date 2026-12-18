@@ -1093,7 +1093,8 @@ a copy of its dust (`Obj/Particle System`, windparticle) blows from 0.4 m ahead 
 ray at 18 m/s (`WindSpeed`) to where the wind ends, in a cone widening to the wind's width, its own
 velocity and force over life off and its tint brightened (Besiege's grey at alpha 0.29 was lost against
 the sky), its specks 0.35 of the object's size (at 0.8 they were blobs before the eye), 22 a second
-(`WindDustRate`; 140 was a stream, the object's are sparse). The wind ends at the first thing the ray
+(`WindDustRate`; 140 was a stream, the object's are sparse), each fading in over its first 30 % and out
+over its last 40 % (`colorOverLifetime`). The wind ends at the first thing the ray
 meets within its reach (`WindEnd`, a raycast each frame), and each new speck's lifetime is set so it dies
 there. One copy of the object's group of three twirls (`HideOnPlay/Upright/Wind`, `WindTwirl` meshes,
 `Particles/Additive + Fog`, scrolled by Besiege's `TextureScroll`; the group is 1.71 of its units long
@@ -1113,9 +1114,24 @@ copied (the Space DLC's `Asteroid`, without the DLC `BoulderBall`; instantiating
 scripts that expect a level's setup), and lands with Besiege's own god explosion
 (`GodExplodeOnClick.Explodey`: force, effect, multiplayer message; the component sits inactive until
 Besiege's explode-on-click is switched on, so `FindObjectOfType` finds none and
-`Resources.FindObjectsOfTypeAll` is used, once a scene), setting fire round it. Sun: while the trigger
-is held, a beam (two see-through cylinders, `Sprites/Default`, and a light) comes straight down from
-200 units onto the point, onto the first thing under it, and ten times a second sets on fire what it
+`Resources.FindObjectsOfTypeAll` is used, once a scene), setting fire round it. It burns on the way
+down (`MeteorFire`): particle systems of the mod's own in world space with Besiege's particle materials,
+found by name once a scene (`RocketFlame`, the rocket's alpha-blended flame: the Beacon's additive
+`FireParticle` washed out white against the bright sky; `RocketTrail` smoke, faint at the rock and
+thickening behind, or it hid the flames; `Spark 3001` embers), glowing veins (its mesh again at 1.01, UVs
+remapped round it, a ridged-noise texture on `Particles/Additive`, throbbing through `_TintColor`) and a
+`TrailRenderer` whose texture runs white-yellow, orange, red to nothing (Unity 5.4's trail has no colour
+gradient; `Particles/Alpha Blended`). Its mass is 400: worked out as a solid iron ball against Besiege's
+wooden blocks it came to 27, and players wanted the old, harder hit. It bounces a little (a
+`PhysicMaterial`, bounciness 0.4, `Maximum`): it slid on after landing. Its Rigidbody is interpolated:
+at a small time scale Besiege steps physics a few times a real second and the rock jumped along. Its
+dashed line shows only ahead of it (`VrMeteorPath.TrimTo`: dashes passed fold away, the one it is in
+starts at the rock, by its level travel over its level speed); whole, it ran on up through the smoke.
+A meteor comes with every pull of the trigger, as fast as the player pulls (a quarter second apart was
+too slow). Its emitters stop at the landing. Sun: while the trigger
+is held, a beam (two see-through tubes, `Sprites/Default`, and a light) comes from a point 2500 units
+above the world's origin (`SunSource`), as if from space, fading upwards by vertex alpha (`BeamMesh`: rings spaced wider going up,
+half at 20 units, nothing at the top; Unity's cylinder has vertices only at its ends) onto the point, onto the first thing under it, and ten times a second sets on fire what it
 falls on (`FireTag.Ignite(1f)` on the hit body, as Krolmar's desert mirror beam does, `DesertMirror1`)
 and sends `LaserHit` up the hit objects (the laser orb levels' melting enemies, `LaserHitAI`). That
 mirror and the laser orbs are scene objects of their own levels, not usable elsewhere.
@@ -1125,7 +1141,8 @@ pulsing, each of its vertices dropped onto the first surface straight below (a r
 it lies on hills, blocks and buildings; a piece whose ends differ much in height is left out, or it
 stood up as a wall from the ground to a block. The meteors are on Ignore Raycast, or the marker's
 rays and the next meteor's aim stopped on a rock still falling.
-`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s, the
+`BESIEGEVR_TEST_METEOR_NEAR=<k>` brings test meteors in from k times as near and high, so one crosses
+an eye picture. `BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s, the
 wind 5 s of every 8 so its fronts are seen);
 `=bats` switches the swords on once the level simulates and logs the machine's first body's speed.
 

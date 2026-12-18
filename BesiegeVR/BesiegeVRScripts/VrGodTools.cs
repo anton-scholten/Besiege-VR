@@ -46,7 +46,7 @@ namespace BesiegeVR
         Mesh rockMesh;
         Material[] rockMaterials;
         bool rockLooked, explodeLooked, wasFiring;
-        float nextMeteor, nextBurn;
+        float nextBurn;
         Object explode;
         GameObject beam;
         Light beamLight;
@@ -73,9 +73,9 @@ namespace BesiegeVR
             bool sim = level && StatMaster.levelSimulating;
             if (sim && tool == "wind" && firing) Wind(aimOrigin, aimDir, scale);
             WindLook(sim && tool == "wind" && firing, aimOrigin, aimDir, scale);
-            if (sim && tool == "meteor" && firing && !wasFiring && Time.unscaledTime >= nextMeteor)
+            // A meteor for every pull, as fast as the player pulls (a quarter second apart was too slow).
+            if (sim && tool == "meteor" && firing && !wasFiring)
             {
-                nextMeteor = Time.unscaledTime + 0.25f;
                 Vector3 at;
                 if (Aim(aimOrigin, aimDir, out at)) Meteor(at, aimOrigin);
             }
@@ -84,6 +84,7 @@ namespace BesiegeVR
             bool shining = sim && tool == "sun" && firing && Aim(aimOrigin, aimDir, out sunAt) && Sun(sunAt);
             if (!shining && beam != null && beam.activeSelf) beam.SetActive(false);
             if (!sim) DestroyMeteors();
+            if (meteors.Count > 0) PulseVeins();
             // Where the meteor or the sun would come down, before the trigger is pulled.
             Vector3 target;
             bool marked = sim && aiming && (tool == "meteor" || tool == "sun") && Aim(aimOrigin, aimDir, out target)
@@ -235,6 +236,8 @@ namespace BesiegeVR
         const float MeteorClimbMin = -8f, MeteorClimbMax = 2f;        // upwards speed at the start
         const float PathDash = 4f, PathGap = 3f, PathWidth = 0.35f;    // its trajectory's dashes, world units
 
+        static readonly float testNear = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_METEOR_NEAR") ?? "", 1f);
+
         void Meteor(Vector3 at, Vector3 from)
         {
             if (!rockLooked) FindRock();
@@ -245,10 +248,13 @@ namespace BesiegeVR
             // view on its way in, never comes straight at the head or from straight behind it.
             float side = Random.Range(25f, 155f) * (Random.value < 0.5f ? -1f : 1f);
             Vector3 dir = Quaternion.AngleAxis(side, Vector3.up) * back;
-            float height = Random.Range(MeteorHeightMin, MeteorHeightMax);
+            // BESIEGEVR_TEST_METEOR_NEAR=<k>: heights, reaches and climbs times k, so a test meteor
+            // crosses the view near the target and its look can be seen in a picture.
+            float near = testNear;
+            float height = Random.Range(MeteorHeightMin, MeteorHeightMax) * near;
             float t = Random.Range(MeteorTimeMin, MeteorTimeMax);
-            float climb = Random.Range(MeteorClimbMin, MeteorClimbMax);
-            Vector3 start = at + Vector3.up * height + dir * Random.Range(MeteorReachMin, MeteorReachMax);
+            float climb = Random.Range(MeteorClimbMin, MeteorClimbMax) * near;
+            Vector3 start = at + Vector3.up * height + dir * Random.Range(MeteorReachMin, MeteorReachMax) * near;
             // at = start + v t + a t^2 / 2, with v's upward part the climb: a straight down.
             float fall = 2f * (height + climb * t) / (t * t);
             Vector3 velocity = (at - start) / t;
@@ -256,9 +262,10 @@ namespace BesiegeVR
             GameObject g = new GameObject("BesiegeVR_Meteor");
             g.transform.position = start;
             g.transform.rotation = Random.rotation;
+            GameObject look;
             if (rockMesh != null)
             {
-                GameObject look = new GameObject("Look");
+                look = new GameObject("Look");
                 look.transform.SetParent(g.transform, false);
                 look.AddComponent<MeshFilter>().sharedMesh = rockMesh;
                 look.AddComponent<MeshRenderer>().sharedMaterials = rockMaterials;
@@ -270,7 +277,7 @@ namespace BesiegeVR
             }
             else
             {
-                GameObject look = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                look = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 Object.DestroyImmediate(look.GetComponent<Collider>());
                 look.transform.SetParent(g.transform, false);
                 look.transform.localScale = Vector3.one * MeteorSize;
@@ -283,22 +290,30 @@ namespace BesiegeVR
             SphereCollider col = g.AddComponent<SphereCollider>();
             col.radius = MeteorSize * 0.45f;
             Rigidbody body = g.AddComponent<Rigidbody>();
-            body.mass = 400f;
+            body.mass = MeteorMass;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            // Drawn between physics steps: at a small time scale Besiege steps physics a few times a
+            // second of real time, and the rock jumped along its way at that rate.
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            col.sharedMaterial = MeteorBounce();
             body.useGravity = false;
             body.velocity = velocity;
             body.angularVelocity = Random.insideUnitSphere * 2f;
 
+            // A hot trail: white-yellow at the rock, through orange and deep red to nothing.
             TrailRenderer trail = g.AddComponent<TrailRenderer>();
-            trail.material = Glow();
-            trail.time = 2.5f;
-            trail.startWidth = MeteorSize * 1.1f;
-            trail.endWidth = MeteorSize * 0.2f;
+            trail.material = TrailMaterial();
+            trail.time = 1.6f;
+            trail.startWidth = MeteorSize * 0.95f;
+            trail.endWidth = MeteorSize * 0.15f;
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trail.receiveShadows = false;
             Light light = g.AddComponent<Light>();
             light.type = LightType.Point;
-            light.color = new Color(1f, 0.55f, 0.2f);
-            light.range = MeteorSize * 8f;
-            light.intensity = 3f;
+            light.color = new Color(1f, 0.5f, 0.15f);
+            light.range = MeteorSize * 10f;
+            light.intensity = 4f;
+            MeteorFire(g, look);
 
             VrMeteor m = g.AddComponent<VrMeteor>();
             m.Tools = this;
@@ -314,6 +329,7 @@ namespace BesiegeVR
         {
             pathVerts.Clear();
             pathTris.Clear();
+            dashEnds.Clear();
             const int steps = 240;
             Vector3 prev = start, dashFrom = start;
             float along = 0f;           // into the current dash or gap
@@ -327,6 +343,7 @@ namespace BesiegeVR
                 if (inDash && (along >= PathDash || i == steps))
                 {
                     Dash(dashFrom, p);
+                    dashEnds.Add(u);
                     inDash = false;
                     along = 0f;
                 }
@@ -354,13 +371,38 @@ namespace BesiegeVR
             g.AddComponent<MeshFilter>().sharedMesh = mesh;
             MeshRenderer r = g.AddComponent<MeshRenderer>();
             r.sharedMaterial = pathMaterial;
+            // What the meteor trims as it goes (VrMeteor.TrimPath): each dash's eight vertices, its
+            // ends' times along the way.
+            VrMeteorPath trim = g.AddComponent<VrMeteorPath>();
+            trim.Mesh = mesh;
+            trim.Verts = pathVerts.ToArray();
+            trim.Ends = dashEnds.ToArray();
+            trim.Start = start;
+            trim.Velocity = velocity;
+            trim.Fall = fall;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
             return g;
         }
 
+        // A little bounce: it hopped up off the ground instead of sliding on.
+        static PhysicMaterial meteorBounce;
+        static PhysicMaterial MeteorBounce()
+        {
+            if (meteorBounce == null)
+            {
+                meteorBounce = new PhysicMaterial("BesiegeVR_MeteorBounce");
+                meteorBounce.bounciness = 0.4f;
+                meteorBounce.bounceCombine = PhysicMaterialCombine.Maximum;
+                meteorBounce.dynamicFriction = 0.6f;
+                meteorBounce.staticFriction = 0.7f;
+            }
+            return meteorBounce;
+        }
+
         static readonly List<Vector3> pathVerts = new List<Vector3>();
         static readonly List<int> pathTris = new List<int>();
+        static readonly List<float> dashEnds = new List<float>();
         Material pathMaterial;
 
         static void Dash(Vector3 a, Vector3 b)
@@ -410,6 +452,206 @@ namespace BesiegeVR
             }
         }
 
+        // ---- the meteor's look: fire, smoke, embers, magma veins ----------------------------------
+        // Built from Besiege's own particle materials (found by name once a scene: the rocket's flame,
+        // the Rocket's smoke trail, the rockets' sparks) on particle systems of the mod's own, in world
+        // space so they stream out behind the rock. Without a material the part is left out.
+        Material flameMat, smokeMat, sparkMat;
+        bool fireLooked;
+        static Texture2D veinTexture, trailTexture;
+        static Material veinMaterial, trailMaterial;
+        Mesh veinMesh;
+
+        // Players wanted the old weight back: 400. Measured as a solid iron ball against Besiege's
+        // wooden blocks (0.5 for a double block, iron 13 times wood) it came to 27 and hit weakly.
+        const float MeteorMass = 400f;
+
+        void FindFire()
+        {
+            fireLooked = true;
+            foreach (Material m in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (m == null) continue;
+                string n = m.name;
+                // Rocket/Explosion/Flame: alpha blended. The Beacon's additive flame washed out to white
+                // against a bright sky.
+                if (flameMat == null && n == "RocketFlame") flameMat = m;
+                else if (smokeMat == null && n == "RocketTrail") smokeMat = m;      // Rocket/Trail/SmokeTrail
+                else if (sparkMat == null && n == "Spark 3001") sparkMat = m;       // Rocket/Trail/SparksHemi
+            }
+            VrLog.Info("god tool: meteor fire " + (flameMat != null ? "flame" : "-") + " " + (smokeMat != null ? "smoke" : "-") + " " + (sparkMat != null ? "sparks" : "-"));
+        }
+
+        void MeteorFire(GameObject g, GameObject look)
+        {
+            if (!fireLooked) FindFire();
+            float r = MeteorSize * 0.5f;
+            // Flames licking off the rock: short-lived, white-yellow to red, shrinking.
+            if (flameMat != null)
+                Emitter(g, "Flames", flameMat, 170f, 0.6f, 0.9f, MeteorSize * 0.9f, MeteorSize * 1.4f, 2f, r * 0.8f, 0f, 320,
+                        new Color[] { new Color(1f, 0.95f, 0.75f), new Color(1f, 0.55f, 0.12f), new Color(0.55f, 0.08f, 0.02f) },
+                        new float[] { 1f, 0.9f, 0f }, 0.35f);
+            // Smoke and hot gases left behind, growing and fading: the trail's body. It starts faint (at
+            // full strength from the rock it hid the flames seen from the side).
+            if (smokeMat != null)
+                Emitter(g, "Smoke", smokeMat, 60f, 2.5f, 4f, MeteorSize * 0.8f, MeteorSize * 1.4f, 1f, r * 0.6f, 0f, 300,
+                        new Color[] { new Color(0.45f, 0.32f, 0.25f), new Color(0.3f, 0.28f, 0.27f), new Color(0.25f, 0.25f, 0.25f) },
+                        new float[] { 0.08f, 0.5f, 0f }, 3.5f);   // faint at the rock: there the fire shows
+            // Embers thrown off, falling a little.
+            if (sparkMat != null)
+                Emitter(g, "Embers", sparkMat, 70f, 0.8f, 1.6f, 0.25f, 0.5f, 6f, r, 0.4f, 160,
+                        new Color[] { new Color(1f, 0.9f, 0.5f), new Color(1f, 0.45f, 0.1f), new Color(0.6f, 0.1f, 0.02f) },
+                        new float[] { 1f, 1f, 0f }, 0.6f);
+            // Magma veins glowing through the rock: its mesh again, a little larger, additive.
+            MeshFilter lf = look.GetComponent<MeshFilter>();
+            if (lf != null && lf.sharedMesh != null)
+            {
+                if (veinMesh == null) veinMesh = SphereMapped(lf.sharedMesh);
+                GameObject v = new GameObject("Veins");
+                v.transform.SetParent(look.transform, false);
+                v.transform.localScale = Vector3.one * 1.01f;
+                v.AddComponent<MeshFilter>().sharedMesh = veinMesh;
+                MeshRenderer vr = v.AddComponent<MeshRenderer>();
+                vr.sharedMaterial = VeinMaterial();
+                vr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                vr.receiveShadows = false;
+            }
+        }
+
+        /// <param name="sizeGrow">size at the end of its life over its start</param>
+        static void Emitter(GameObject parent, string name, Material mat, float rate, float lifeMin, float lifeMax,
+                            float sizeMin, float sizeMax, float speed, float radius, float gravity, int max,
+                            Color[] colours, float[] alphas, float sizeGrow)
+        {
+            GameObject e = new GameObject(name);
+            e.transform.SetParent(parent.transform, false);
+            ParticleSystem ps = e.AddComponent<ParticleSystem>();
+            ps.Stop();
+            ps.simulationSpace = ParticleSystemSimulationSpace.World;
+            ps.startLifetime = Random.Range(lifeMin, lifeMax);
+            ps.startSpeed = speed;
+            ps.startSize = Random.Range(sizeMin, sizeMax);
+            ps.startRotation = Random.Range(0f, Mathf.PI * 2f);
+            ps.gravityModifier = gravity;
+            ps.maxParticles = max;
+            ParticleSystem.EmissionModule em = ps.emission;
+            em.enabled = true;
+            em.rate = new ParticleSystem.MinMaxCurve(rate);
+            ParticleSystem.ShapeModule sh = ps.shape;
+            sh.enabled = true;
+            sh.shapeType = ParticleSystemShapeType.Sphere;
+            sh.radius = radius;
+            ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
+            col.enabled = true;
+            Gradient grad = new Gradient();
+            grad.SetKeys(
+                new GradientColorKey[] { new GradientColorKey(colours[0], 0f), new GradientColorKey(colours[1], 0.35f), new GradientColorKey(colours[2], 1f) },
+                new GradientAlphaKey[] { new GradientAlphaKey(alphas[0], 0f), new GradientAlphaKey(alphas[1], 0.4f), new GradientAlphaKey(alphas[2], 1f) });
+            col.color = new ParticleSystem.MinMaxGradient(grad);
+            ParticleSystem.SizeOverLifetimeModule size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, sizeGrow));
+            ParticleSystemRenderer pr = e.GetComponent<ParticleSystemRenderer>();
+            if (pr != null)
+            {
+                pr.sharedMaterial = mat;
+                pr.renderMode = ParticleSystemRenderMode.Billboard;
+                pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                pr.receiveShadows = false;
+            }
+            ps.Play();
+        }
+
+        // The rock's mesh with UVs round it (longitude, latitude), so the veins wrap it whatever UVs
+        // the level object's mesh has.
+        static Mesh SphereMapped(Mesh source)
+        {
+            Mesh m = Object.Instantiate(source);
+            Vector3[] v = m.vertices;
+            Vector2[] uv = new Vector2[v.Length];
+            Vector3 c = source.bounds.center;
+            for (int i = 0; i < v.Length; i++)
+            {
+                Vector3 d = (v[i] - c).normalized;
+                uv[i] = new Vector2(Mathf.Atan2(d.z, d.x) / (2f * Mathf.PI) + 0.5f, Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) / Mathf.PI + 0.5f);
+            }
+            m.uv = uv;
+            m.name = "BesiegeVR_MeteorVeins";
+            return m;
+        }
+
+        // Thin bright cracks (ridged noise: where two noise fields cross their middle), orange-yellow on
+        // black; additive, so the black adds nothing and the rock shows through.
+        static Material VeinMaterial()
+        {
+            if (veinMaterial != null) return veinMaterial;
+            const int N = 256;
+            veinTexture = new Texture2D(N, N, TextureFormat.RGB24, true);
+            veinTexture.wrapMode = TextureWrapMode.Repeat;
+            Color32[] px = new Color32[N * N];
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    float u = x / (float)N, w = y / (float)N;
+                    // Tiling noise: sampled on a circle in each direction.
+                    float a = u * Mathf.PI * 2f, b = w * Mathf.PI * 2f;
+                    float n1 = Mathf.PerlinNoise(3f + Mathf.Cos(a) * 1.6f + Mathf.Cos(b) * 0.7f, 5f + Mathf.Sin(a) * 1.6f + Mathf.Sin(b) * 1.9f);
+                    float n2 = Mathf.PerlinNoise(11f + Mathf.Cos(a) * 3.1f + Mathf.Sin(b) * 2.3f, 7f + Mathf.Sin(a) * 3.1f + Mathf.Cos(b) * 2.6f);
+                    // Bold enough to read on a rock a few dozen pixels across.
+                    float ridge = Mathf.Max(1f - Mathf.Abs(n1 - 0.5f) * 6f, 0.8f * (1f - Mathf.Abs(n2 - 0.5f) * 8f));
+                    float k = Mathf.Clamp01(ridge);
+                    k = k * k;
+                    px[y * N + x] = new Color(1f * k, 0.42f * k * k + 0.12f * k, 0.03f * k);
+                }
+            veinTexture.SetPixels32(px);
+            veinTexture.Apply(true);
+            Shader sh = Shader.Find("Particles/Additive");
+            veinMaterial = new Material(sh != null ? sh : Shader.Find("Sprites/Default"));
+            veinMaterial.mainTexture = veinTexture;
+            if (veinMaterial.HasProperty("_TintColor")) veinMaterial.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            return veinMaterial;
+        }
+
+        /// <summary>The veins throb like heat (Update, while meteors fly).</summary>
+        static void PulseVeins()
+        {
+            if (veinMaterial == null || !veinMaterial.HasProperty("_TintColor")) return;
+            float k = 0.75f + 0.18f * Mathf.Sin(Time.time * 7f) + 0.07f * Mathf.Sin(Time.time * 17.3f);
+            veinMaterial.SetColor("_TintColor", new Color(k, k, k, 1f));
+        }
+
+        // Along the trail (u, from the rock): white-yellow, orange, deep red, nothing; soft across.
+        // Alpha blended: additive, it washed out to white against a bright sky.
+        static Material TrailMaterial()
+        {
+            if (trailMaterial != null) return trailMaterial;
+            const int W = 128, H = 16;
+            trailTexture = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            trailTexture.wrapMode = TextureWrapMode.Clamp;
+            Gradient g = new Gradient();
+            g.SetKeys(new GradientColorKey[] { new GradientColorKey(new Color(1f, 0.97f, 0.8f), 0f), new GradientColorKey(new Color(1f, 0.62f, 0.15f), 0.18f),
+                                               new GradientColorKey(new Color(0.85f, 0.22f, 0.04f), 0.5f), new GradientColorKey(new Color(0.3f, 0.05f, 0.02f), 1f) },
+                      new GradientAlphaKey[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.85f, 0.3f), new GradientAlphaKey(0f, 1f) });
+            Color[] px = new Color[W * H];
+            for (int y = 0; y < H; y++)
+            {
+                float across = 1f - Mathf.Pow(Mathf.Abs((y + 0.5f) / H * 2f - 1f), 2f);
+                for (int x = 0; x < W; x++)
+                {
+                    Color c = g.Evaluate(x / (float)(W - 1));
+                    float a = c.a * across;
+                    px[y * W + x] = new Color(c.r, c.g, c.b, a);
+                }
+            }
+            trailTexture.SetPixels(px);
+            trailTexture.Apply();
+            Shader sh = Shader.Find("Particles/Alpha Blended");
+            trailMaterial = new Material(sh != null ? sh : Shader.Find("Sprites/Default"));
+            trailMaterial.mainTexture = trailTexture;
+            if (trailMaterial.HasProperty("_TintColor")) trailMaterial.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            return trailMaterial;
+        }
+
         /// <summary>A meteor hit something: Besiege's god explosion there, and fire round it.</summary>
         internal void Landed(GameObject meteor, Vector3 at)
         {
@@ -437,6 +679,12 @@ namespace BesiegeVR
             if (trail != null) trail.autodestruct = false;
             Light light = meteor.GetComponent<Light>();
             if (light != null) light.intensity = 1f;
+            // Flames and smoke stop coming; what is out dies away before the rock goes.
+            foreach (ParticleSystem ps in meteor.GetComponentsInChildren<ParticleSystem>())
+            {
+                ParticleSystem.EmissionModule em = ps.emission;
+                em.enabled = false;
+            }
             Object.Destroy(meteor, 6f);
         }
 
@@ -464,22 +712,37 @@ namespace BesiegeVR
 
         const float SunHeight = 200f;   // world units above the ground the beam starts
         const float SunRadius = 0.9f;   // the beam's, world units
+        // The beam is drawn from far higher, as if from space, fading out upwards: whole at the ground,
+        // gone a few hundred units up (BeamMesh). 200 units up it showed its end against the sky.
+        const float BeamHeight = 2500f;
+
+        // The beam's source: BeamHeight above the level's middle (the world's origin, where the machine
+        // starts). Drawn straight up from the aimed point, its far end moved across the sky with the
+        // ray; from one point the beam pivots about it like light from a star.
+        static Vector3 SunSource()
+        {
+            return Vector3.up * BeamHeight;
+        }
 
         /// <summary>The beam onto the point; false when nothing is under it.</summary>
         bool Sun(Vector3 at)
         {
-            // Straight down from the sky: what it falls on first, which may be above the point.
-            Vector3 top = at + Vector3.up * SunHeight;
+            // From one point in space, the same wherever the beam is aimed (SunSource): what it falls
+            // on first along the line from there, which may be before the point.
+            Vector3 source = SunSource();
+            Vector3 down = (at - source).normalized;
+            Vector3 top = at - down * SunHeight;
             RaycastHit hit;
-            if (Physics.Raycast(top, Vector3.down, out hit, SunHeight * 1.5f, AimMask, QueryTriggerInteraction.Ignore))
+            if (Physics.Raycast(top, down, out hit, SunHeight * 1.5f, AimMask, QueryTriggerInteraction.Ignore))
                 at = hit.point;
             if (beam == null) MakeBeam();
             if (!beam.activeSelf) beam.SetActive(true);
-            float length = top.y - at.y;
-            beam.transform.position = (top + at) * 0.5f;
-            beam.transform.rotation = Quaternion.identity;
+            Vector3 up = source - at;
+            float length = up.magnitude;
+            beam.transform.position = (source + at) * 0.5f;
+            beam.transform.rotation = Quaternion.FromToRotation(Vector3.up, up);
             beam.transform.localScale = new Vector3(1f, length * 0.5f, 1f);
-            beamLight.transform.position = at + Vector3.up * 0.6f;
+            beamLight.transform.position = at - down * 0.6f;
             // Pulse the light a little, like heat.
             beamLight.intensity = 5f + Mathf.Sin(Time.time * 23f) * 0.6f;
             if (Time.time >= nextBurn)
@@ -507,6 +770,9 @@ namespace BesiegeVR
                 c.name = i == 0 ? "Shaft" : "Core";
                 c.transform.SetParent(beam.transform, false);
                 c.transform.localScale = new Vector3(radii[i], 1f, radii[i]);
+                MeshFilter mf = c.GetComponent<MeshFilter>();
+                mf.sharedMesh = BeamMesh();
+                beamMeshes.Add(mf.sharedMesh);
                 Renderer r = c.GetComponent<Renderer>();
                 r.sharedMaterial = new Material(glow);
                 r.sharedMaterial.color = colours[i];
@@ -520,6 +786,57 @@ namespace BesiegeVR
             beamLight.color = new Color(1f, 0.85f, 0.5f);
             beamLight.range = 12f;
             beamLight.intensity = 5f;
+        }
+
+        readonly List<Mesh> beamMeshes = new List<Mesh>();
+
+        // The beam's mesh: an open tube of radius 0.5, y from -1 (the ground) to 1 (BeamHeight up), as
+        // Unity's cylinder is, but with rings spaced further apart going up and a vertex alpha per ring:
+        // whole at the ground, half at 20 units, a quarter at 40, a fourteenth at 100, nothing at the top
+        // (a long tail, so from afar it reaches up out of sight). Whole up to 15 units and then an
+        // exponential fade, it looked solid from the machine to the top of the view. Unity's cylinder has vertices only at its ends, and its alpha ran in a straight line
+        // over the 2500 units: no fade in view at all. Sprites/Default multiplies by vertex colour.
+        static Mesh BeamMesh()
+        {
+            const int Sides = 20;
+            List<float> heights = new List<float>();
+            for (float h = 0f; h < BeamHeight; h = h < 10f ? h + 5f : h * 1.35f) heights.Add(h);
+            heights.Add(BeamHeight);
+            int rings = heights.Count;
+            Vector3[] v = new Vector3[rings * (Sides + 1)];
+            Color[] c = new Color[v.Length];
+            Vector2[] uv = new Vector2[v.Length];
+            for (int r = 0; r < rings; r++)
+            {
+                float h = heights[r];
+                float a = r == rings - 1 ? 0f : 1f / (1f + Mathf.Pow(h / 20f, 1.6f));
+                for (int k = 0; k <= Sides; k++)
+                {
+                    float ang = k * Mathf.PI * 2f / Sides;
+                    int i = r * (Sides + 1) + k;
+                    v[i] = new Vector3(Mathf.Cos(ang) * 0.5f, h / BeamHeight * 2f - 1f, Mathf.Sin(ang) * 0.5f);
+                    c[i] = new Color(1f, 1f, 1f, a);
+                    uv[i] = new Vector2(k / (float)Sides, h / BeamHeight);
+                }
+            }
+            int[] t = new int[(rings - 1) * Sides * 6];
+            int n = 0;
+            for (int r = 0; r < rings - 1; r++)
+                for (int k = 0; k < Sides; k++)
+                {
+                    int a0 = r * (Sides + 1) + k, a1 = a0 + 1, b0 = a0 + Sides + 1, b1 = b0 + 1;
+                    t[n++] = a0; t[n++] = b0; t[n++] = a1;
+                    t[n++] = a1; t[n++] = b0; t[n++] = b1;
+                }
+            Mesh m = new Mesh();
+            m.name = "BesiegeVR_SunBeam";
+            m.vertices = v;
+            m.colors = c;
+            m.uv = uv;
+            m.triangles = t;
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
         }
 
         static Material glow;
@@ -946,6 +1263,14 @@ namespace BesiegeVR
                 // As sparse as the level object's while it blows (10 a second in its zone); 140 a
                 // second was a stream.
                 em.rate = new ParticleSystem.MinMaxCurve(WindDustRate);
+                // Each speck fades in and out over its flight, as the twirls fade at the wind's fronts:
+                // at full strength from birth to death they popped in at the hand and out at the end.
+                ParticleSystem.ColorOverLifetimeModule fade = windDust.colorOverLifetime;
+                fade.enabled = true;
+                Gradient fg = new Gradient();
+                fg.SetKeys(new GradientColorKey[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                           new GradientAlphaKey[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(1f, 0.6f), new GradientAlphaKey(0f, 1f) });
+                fade.color = new ParticleSystem.MinMaxGradient(fg);
                 windDust.Stop();
             }
             // The level object's three twirls (one group, `HideOnPlay/Upright/Wind`), as one copy in
@@ -1063,6 +1388,8 @@ namespace BesiegeVR
             pushed.Clear();
             if (beam != null) Object.Destroy(beam);
             beam = null;
+            foreach (Mesh m in beamMeshes) if (m != null) Object.Destroy(m);
+            beamMeshes.Clear();
             if (marker != null) Object.Destroy(marker);
             if (markerMesh != null) Object.Destroy(markerMesh);
             if (markerMaterial != null) Object.Destroy(markerMaterial);
@@ -1084,7 +1411,64 @@ namespace BesiegeVR
             swordBoxSize.Clear();
             explodeLooked = false;
             explode = null;
+            fireLooked = false;
+            flameMat = smokeMat = sparkMat = null;
+            if (veinMesh != null) Object.Destroy(veinMesh);
+            veinMesh = null;
             wasFiring = false;
+        }
+    }
+
+    /// <summary>A meteor's dashed way down, shown only ahead of the rock: the dashes it has passed
+    /// fold to nothing and the one it is in starts at the rock. Left whole, the line ran on behind the
+    /// rock up through its smoke trail.</summary>
+    public class VrMeteorPath : MonoBehaviour
+    {
+        internal Mesh Mesh;
+        internal Vector3[] Verts;    // as built, eight a dash: two quads, (a-, a+, b+, b-) each
+        internal float[] Ends;       // each dash's end, seconds along the way
+        internal Vector3 Start, Velocity;
+        internal float Fall;
+        Vector3[] shown;
+        int folded;                  // dashes already folded away
+
+        /// <summary>Time along the way where the rock is: its level travel over the level speed
+        /// (no drag, so that part of its speed never changes; the rock is drawn interpolated).</summary>
+        internal void TrimTo(Vector3 rock)
+        {
+            if (Mesh == null || Verts == null) return;
+            Vector3 v = Velocity;
+            v.y = 0f;
+            float level = v.sqrMagnitude;
+            if (level < 1e-6f) return;
+            Vector3 d = rock - Start;
+            d.y = 0f;
+            float u = Vector3.Dot(d, v) / level;
+            if (shown == null) shown = (Vector3[])Verts.Clone();
+            int dashes = Verts.Length / 8;
+            while (folded < dashes && Ends[folded] <= u)
+            {
+                for (int k = 0; k < 8; k++) shown[folded * 8 + k] = Verts[folded * 8];
+                folded++;
+            }
+            if (folded < dashes)
+            {
+                int b = folded * 8;
+                // The dash the rock is in begins at the rock's point on the way, if it is past its start.
+                Vector3 p = Start + Velocity * u + Vector3.down * (0.5f * Fall * u * u);
+                Vector3 a = (Verts[b] + Verts[b + 1]) * 0.5f, e = (Verts[b + 2] + Verts[b + 3]) * 0.5f;
+                Vector3 dir = e - a;
+                float len2 = dir.sqrMagnitude;
+                if (len2 > 1e-6f && Vector3.Dot(p - a, dir) > 0f)
+                    for (int q = 0; q < 2; q++)
+                    {
+                        int o = b + q * 4;
+                        Vector3 mid = (Verts[o] + Verts[o + 1]) * 0.5f;
+                        shown[o] = p + (Verts[o] - mid);
+                        shown[o + 1] = p + (Verts[o + 1] - mid);
+                    }
+            }
+            Mesh.vertices = shown;
         }
     }
 
@@ -1112,6 +1496,11 @@ namespace BesiegeVR
         void Update()
         {
             if (!landed && Time.time - born > 15f) Destroy(gameObject);
+            if (!landed && Path != null)
+            {
+                VrMeteorPath trim = Path.GetComponent<VrMeteorPath>();
+                if (trim != null) trim.TrimTo(transform.position);
+            }
         }
 
         void OnDestroy()
