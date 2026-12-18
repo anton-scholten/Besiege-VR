@@ -106,10 +106,17 @@ ClickBehaviour) by sending the mouse messages and `OnClicked`
 (`HUD Cam/AlignTopRight/ACHIEVEMENTS` opens the achievements list, `Mover/MAIN/SANDBOXES` the
 sandboxes, `HUD/TopBar/Align (Top Right)/SettingsContainer/SettingsButton` the settings
 fold-out in a level). A uGUI `Toggle` is switched on. The level editor, hosted over LAN with
-nothing on Steam: `BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer`, then
-`Canvas/MultiverseMenu/MultiverseUI/TabButtons/Host`, `…/TabContent/ContentMargin/Options/LANToggle`
-and `…/TabContent/ContentMargin/Host/Footer/HostButton` (full paths); `BESIEGEVR_TEST_WIN` presses
-Play there. `+parent/child` switches on an
+nothing on Steam: `BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer`, then (Besiege 1.91's
+`MultiverseUINew`, full paths) `Canvas/MultiverseMenu/MultiverseUINew/tabs/host`,
+`…/host/config/Connection Methods/LAN` and `…/host/host`; it hosts on port 7777. `BESIEGEVR_TEST_WIN`
+presses Play there. A second player is a second game on this machine, flat, with a config folder of its
+own (`XDG_CONFIG_HOME`: its `besiege-vr` folder, Unity prefs and Player.log), started through
+`run_besiegevr.sh` with `BESIEGEVR_RUNTIME=/nonexistent.json BESIEGEVR_TEST_NOWORKSHOP=1
+BESIEGEVR_LOAD_LEVEL=MasterSceneMultiplayer BESIEGEVR_CLICK_UI='…/tabs/direct connect;…/direct
+connect/config/Connection Methods/LAN' BESIEGEVR_TEST_JOIN=127.0.0.1:7777` (fills the join tab's
+address and joins). `BESIEGEVR_TEST_MPINPUT=1` logs every 5 s each player's machine and whether its
+key controller is the one analogue amounts apply to. Do not press anything in the server browser:
+it lists public servers. `+parent/child` switches on an
 inactive child instead (it stays wherever it was put: the settings fold-out came up off screen
 that way; click its button instead). The paths are pressed in order: a later one waits until the earlier ones
 are done. A button whose collider is on a child is clicked through that child.

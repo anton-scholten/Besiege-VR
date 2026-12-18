@@ -81,8 +81,9 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
   Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
 loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
-                              and Application.OpenURL, starts BesiegeVR.dll; for tests only
-                              (BESIEGEVR_TEST_NOWORKSHOP=1) WorkshopModSource.GetMods in Assembly-CSharp
+                              and Application.OpenURL, starts BesiegeVR.dll; in Assembly-CSharp
+                              MKey.get_Value (analogue keys), and for tests only
+                              (BESIEGEVR_TEST_NOWORKSHOP=1) WorkshopModSource.GetMods
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); see its README
 plugin/                       C++17, libbesiegevr.so (CMake target besiegevr)
   src/plugin.cpp              exports (bvr_*), the VR thread: waits for SteamVR or BESIEGEVR_RUNTIME,
@@ -725,6 +726,14 @@ question's lines are named `TooltipText`: not tips (`VrPanes.InTooltip`, `FindRa
 backing that the world lightens on the monitor; drawn over black and keyed by brightness, line and
 backing came out alike and the level objects' sliders showed no line. Its tint is a mid grey while VR
 runs, found through `SliderSelector.sliderBackground` when a window opens or closes, put back at stop.
+
+**The multiverse menu is an important window** (`Canvas_MultiverseMenu`: browse, create and join,
+the scene `MasterSceneMultiplayer`): fixed straight ahead, larger, the world dimmed, with 48 px of room
+round it. Its BACK, in the screen's top left corner, is moved beside the title at the list's left edge
+while VR runs (`VrPanes.TuckBack`, put back at stop): measured where Besiege has it, the menu had an
+empty column beside the list. It is measured without its tips and no wider or lower than its panel
+(`MultiverseUINew`): refresh's tip and the hovered DIRECT CONNECT tab (`ScaleOnMouseOverUIAuto`) ran
+past the list, and the menu changed size under the pointer.
 
 **Menus have backs.** Runtimes draw quad layers from the front only (Monado, measured; SteamVR
 too), so a space-pinned menu seen from behind (`seenFromBehind`) is submitted turned round
@@ -1467,6 +1476,27 @@ three frames after a key is handed to the mapper (`recheck`): Besiege shows it o
 which read "Joystick719" until a window opened. While a cap is hovered (`VrPad.Listening`, the mapper
 subscribed to `KeyboardKeyPressed`) the mod sends `kl=1` and the right stick's up and down send no
 mouse wheel: the mapper took the wheel ("mouse scroll") before the stick's key.
+
+**Sticks, triggers and grips are analogue machine keys** (`analogInput`, "Analogue machine keys" in the
+VR MOD tab, on by default). The plugin sends how far each is pushed (offset 316, 12 bytes); with the
+setting on, `VrPad` holds the input's key from a tenth of the way and hands the loader the amount
+(`Loader.SetKeyValue`, 0 there to 1 at 0.95, in 2 % steps). The loader always loads Assembly-CSharp
+patched from memory: `MKey.get_Value`'s 1 for a held key becomes `Loader.KeyValue(key)`, 1 unless set.
+Every block that reads `Value` then goes as far as the stick is pushed, as a rate: wheels and motors,
+steering hinges and blocks, rudders, grid fins, balloons, steering thrusters, and the modding API's
+steering and spinning modules. Pistons and the like (pressed or not) stay keys. Off, every value is 1
+again and the keys are held at the old points (half the trigger, 0.6 of the stick). An amount counts
+only for keys read through this player's machine (`Loader.LocalInput`, the active `Machine`'s private
+`inputController`): in multiplayer every player's machine reads its keys through a controller of its own
+(`NetKeyInputController`), and on the host the VR player's stick would have scaled the others' wheels.
+What travels to the host is held or not, so a machine on another player's server gets whole keys.
+While the key mapper listens (`VrPad.Listening`) a stick gives only the direction it is pushed most,
+once past half (`MainDirection`): pushed a little off straight, left or right mapped as up or down.
+An input the controller is not pushing has the amount 1, not 0: the machine keys menu holds the same
+key, and held at nothing a stick direction's key turned no block (`BESIEGEVR_TEST_ANALOG_MENU=1`). `BESIEGEVR_TEST_ANALOG=<0..1>` adds
+a wheel on the starting block 3 s into a level (in the machine's own space: in world space it was out of
+the build zone, which refuses every run without a word), starts a run, holds the wheel's key at that
+value and logs the running copy's `MKey.Value` (the building block's has no input reader and throws).
 
 **Value boxes drag** (`VrValueDrag`). A trigger press on a Besiege `Selectors.ValueHolder` that travels
 12 px becomes a drag: 70 px a mark along a ruler of values for that box (rotation, position or scale

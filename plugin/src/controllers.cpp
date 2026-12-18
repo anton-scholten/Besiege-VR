@@ -1035,6 +1035,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         if (s.x < -0.6f) b |= kPadStickLeft;
         if (s.x > 0.6f) b |= kPadStickRight;
         out.pad |= b << (16 * h);
+        const float amount[6] = {m.getFloat(m.trigger, h), m.getFloat(m.squeeze, h), s.y, -s.y, -s.x, s.x};
+        for (int k = 0; k < 6; k++)
+            out.analog[h * 6 + k] = uint8_t(std::lround(std::min(1.0f, std::max(0.0f, amount[k])) * 255.0f));
     }
     out.pad |= m.testPad();
 }

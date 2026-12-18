@@ -47,7 +47,7 @@ Optional parameters, all about Besiege's menus:
 before, and the plugin applies each exactly once. A request with no `n` means the mod
 found no menus; the plugin then shows the whole panel as one.
 
-Answer `200`, 316 bytes, little-endian:
+Answer `200`, 328 bytes, little-endian:
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ Answer `200`, 316 bytes, little-endian:
 | 280 | u32 | raw controller inputs, for machine keys and the world size: left hand bits 0-15, right hand 16-31 (not swapped by left-handed mode); per hand 1 trigger, 2 grip, 4 A/X (the simulate action), 8 B/Y (the rotate action), 16 stick click, 32 menu (the close action), 64/128/256/512 stick up/down/left/right (past 0.6). Read from the existing actions, so a saved SteamVR binding needs no new ones |
 | 284 | f32 | the pointing hand's x on the menu it is on or holds (captured), in game pixels, not held inside the window as the mouse is; -1e9 when on no menu. The mod drags value boxes by it |
 | 288 | 28 × u8 | what each of the bindings panels' rows is bound to, as the runtime says (`xrEnumerateBoundSourcesForAction`, asked every 2 s), if flags bit 20: `[hand × 14 + row × 2 + k]`, hands left then right, rows trigger, grip, A/X, B/Y, stick, stick click, menu, up to two inputs a row; each the part of the input's path after `/input/`: 0 none, 1 trigger, 2 squeeze, 3 a, 4 b, 5 x, 6 y, 7 thumbstick, 8 trackpad, 9 menu (application_menu, back), 10 system (home), 11 select, 12 other, 13-16 dpad up, down, left, right, 17 view (`kBound*` in common.h, `VrBindingIcons`) |
+| 316 | 12 × u8 | how far each analogue input is pushed, 0-255: per hand (left, then right) trigger, grip, stick up, down, left, right; the mod makes them machine keys' values (`VrPad`, "Analogue machine keys") |
 
 Each eye: position `x y z` (3 × f32, metres), orientation `x y z w`
 (4 × f32), field of view `left right up down` (4 × f32, radians, OpenXR
@@ -97,7 +98,7 @@ then asks once a second.
 ### Controller models (trailer)
 
 When the runtime offers XR_EXT_render_model and XR_EXT_interaction_render_model (SteamVR
-does, Monado does not), the answer continues after the 316 bytes:
+does, Monado does not), the answer continues after the 328 bytes:
 
 | Size | Field |
 | --- | --- |

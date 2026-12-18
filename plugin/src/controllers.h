@@ -50,6 +50,9 @@ XrPosef paneSurfacePose(const PaneTarget& p, float lx, float ly, float lift);
 struct ControllerResult {
     uint32_t keys = 0;
     uint32_t pad = 0;             // every input as held (kPad* in common.h, right hand << 16)
+    // How far each analogue input is pushed, 0-255: per hand (left, right) trigger, grip, stick up,
+    // down, left, right. The mod turns them into machine keys' values (analogue input).
+    uint8_t analog[12] = {};
     // The pointing hand's x on the menu it is on (or holds, captured), in game pixels and not held
     // inside the window: the mouse stops at the window's edge, a value drag must not. kNoDragX: none.
     float dragX = -1e9f;

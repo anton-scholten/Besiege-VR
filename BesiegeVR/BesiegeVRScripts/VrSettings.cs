@@ -109,6 +109,9 @@ namespace BesiegeVR
         public static bool LeftHanded = false;
         /// <summary>Each controller's buttons and what they do now, beside it (VrBindings).</summary>
         public static bool ShowBindings = true;
+        /// <summary>Sticks, triggers and grips mapped as machine keys give how far they are pushed
+        /// (VrPad): a wheel turns at half speed with the stick half pushed. Off: on or off, as keys.</summary>
+        public static bool AnalogInput = true;
         /// <summary>The god tool in levels (VrGodTools): "off", "bats" (both controllers are long
         /// rods that hit things) or "wind" (the pointing hand's trigger blows along its ray while
         /// the level simulates).</summary>
@@ -187,6 +190,7 @@ namespace BesiegeVR
             Line(sb, "drawControllers", DrawControllers ? "true" : "false");
             Line(sb, "leftHanded", LeftHanded ? "true" : "false");
             Line(sb, "showBindings", ShowBindings ? "true" : "false");
+            Line(sb, "analogInput", AnalogInput ? "true" : "false");
             Line(sb, "godTool", GodTool);
             Line(sb, "fanRadius", F(FanRadius));
             Line(sb, "preview3d", Preview3D ? "true" : "false");
@@ -235,6 +239,7 @@ namespace BesiegeVR
                 case "drawControllers": DrawControllers = value == "true"; break;
                 case "leftHanded": LeftHanded = value == "true"; break;
                 case "showBindings": ShowBindings = value == "true"; break;
+                case "analogInput": AnalogInput = value == "true"; break;
                 case "godTool": GodTool = value == "bats" || value == "wind" || value == "meteor" || value == "sun" ? value : "off"; break;
                 case "fanRadius": FanRadius = Mathf.Clamp(Parse(value, FanRadius), 0.5f, 3f); break;
                 case "preview3d": Preview3D = value != "false"; break;

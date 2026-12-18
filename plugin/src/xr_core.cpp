@@ -963,7 +963,8 @@ struct XrHelper::Impl {
         return name == "RETURN_TO_MENU" || name == "OptionsMenu" || name == "Title_OptionsMenu" || name == "DestroyConfirm" ||
                name == "BesiegeVRLink_Notice" || name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" ||
                name == "JournalCanvas_Achievement_UI_List" || name == "Canvas_Achievement_UI_List" || name == "Mod_List" ||
-               name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window" || name == "SKIN_PACK_WINDOW";
+               name == "LEVEL_SETTINGS" || name == "Title_TB_Announce_Window" || name == "SKIN_PACK_WINDOW" ||
+               name == "Canvas_MultiverseMenu";
     }
 
     // A fixed window opening: on the title towards the logo but at head height, in a level
@@ -2615,7 +2616,7 @@ struct XrHelper::Impl {
         uint8_t bound[28];
         http.publish(record, tracking, recW, recH, hz, pointing ? &aimWire : nullptr, hands, recenters,
                      result.walk ? walk : nullptr, result.orbit ? orbit : nullptr, result.knob ? &result.knobDegrees : nullptr, aimHands, barFlags, result.keys, result.recenterSeconds, result.pad, result.dragX,
-                     haveControllers && controllers.bindings(bound) ? bound : nullptr);
+                     haveControllers && controllers.bindings(bound) ? bound : nullptr, result.analog);
         {
             // The model preview's quad (both halves share it): the mod renders each eye through it.
             const PaneTarget* model = nullptr;

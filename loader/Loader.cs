@@ -79,8 +79,7 @@ namespace BesiegeVRLoader
                 ue.Write(ms);
                 Assembly.Load(ms.ToArray());
                 Log("UnityEngine patched: Besiege VR starts from Input's static constructor");
-                if (Environment.GetEnvironmentVariable("BESIEGEVR_TEST_NOWORKSHOP") == "1")
-                    SkipWorkshop(managed, rp);
+                PatchGame(managed, rp, self);
             }
             catch (Exception e)
             {
@@ -146,11 +145,10 @@ namespace BesiegeVRLoader
         /// to call done at once, and Assembly-CSharp is loaded patched from memory after the
         /// patched UnityEngine. Mods in Besiege_Data/Mods still load. Any failure leaves it as it was.
         /// </summary>
-        static void SkipWorkshop(string managed, ReaderParameters rp)
+        static bool SkipWorkshop(AssemblyDefinition game)
         {
             try
             {
-                AssemblyDefinition game = AssemblyDefinition.ReadAssembly(Path.Combine(managed, "Assembly-CSharp.dll"), rp);
                 TypeDefinition source = game.MainModule.GetType("InternalModding.Loading.Sources.WorkshopModSource");
                 MethodDefinition getMods = null;
                 if (source != null)
@@ -159,7 +157,7 @@ namespace BesiegeVRLoader
                 if (getMods == null)
                 {
                     Log("BESIEGEVR_TEST_NOWORKSHOP: no WorkshopModSource.GetMods, Workshop mods load as usual");
-                    return;
+                    return false;
                 }
                 ILProcessor il = getMods.Body.GetILProcessor();
                 Instruction first = getMods.Body.Instructions[0];
@@ -169,14 +167,103 @@ namespace BesiegeVRLoader
                 il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
                 il.InsertBefore(first, il.Create(OpCodes.Callvirt, game.MainModule.Import(typeof(Action).GetMethod("Invoke"))));
                 il.InsertBefore(first, ret);
-                MemoryStream ms = new MemoryStream();
-                game.Write(ms);
-                Assembly.Load(ms.ToArray());
                 Log("BESIEGEVR_TEST_NOWORKSHOP: Workshop mods are not loaded this run");
+                return true;
             }
             catch (Exception e)
             {
                 Log("BESIEGEVR_TEST_NOWORKSHOP failed, Workshop mods load as usual: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Assembly-CSharp, patched and loaded from memory after the patched UnityEngine, when there
+        /// is anything to patch: MKey's value always (analogue input), the Workshop skip for tests.
+        /// Any failure leaves the game's own assembly to load from disk as usual.
+        /// </summary>
+        static void PatchGame(string managed, ReaderParameters rp, ModuleDefinition self)
+        {
+            try
+            {
+                AssemblyDefinition game = AssemblyDefinition.ReadAssembly(Path.Combine(managed, "Assembly-CSharp.dll"), rp);
+                bool any = PatchKeyValue(game, self);
+                if (Environment.GetEnvironmentVariable("BESIEGEVR_TEST_NOWORKSHOP") == "1") any |= SkipWorkshop(game);
+                if (!any) return;
+                MemoryStream ms = new MemoryStream();
+                game.Write(ms);
+                Assembly.Load(ms.ToArray());
+                Log("Assembly-CSharp patched and loaded");
+            }
+            catch (Exception e)
+            {
+                Log("Assembly-CSharp not patched, it loads as usual: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// MKey.Value (get_Value) is 1 when one of the key's keys is held: the 1 becomes
+        /// KeyValue(that key), which is 1 unless the mod set an amount for it (a controller's stick or
+        /// trigger, with analogue input on). Blocks that read Value (wheels, motors, steering hinges
+        /// and blocks, rudders, grid fins, balloons, steering thrusters...) then go as far as the
+        /// stick is pushed.
+        /// </summary>
+        static bool PatchKeyValue(AssemblyDefinition game, ModuleDefinition self)
+        {
+            try
+            {
+                TypeDefinition mkey = game.MainModule.GetType("MKey");
+                MethodDefinition get = null;
+                if (mkey != null)
+                    foreach (MethodDefinition m in mkey.Methods)
+                        if (m.Name == "get_Value" && m.HasBody && m.Parameters.Count == 0) get = m;
+                MethodDefinition hook = null;
+                foreach (MethodDefinition m in self.GetType("BesiegeVRLoader.Loader").Methods)
+                    if (m.Name == "KeyValue") hook = m;
+                if (get == null || hook == null)
+                {
+                    Log("MKey.Value not found: analogue input is off");
+                    return false;
+                }
+                // ldarg.0, ldfld inputController, ldarg.0, ldfld _keyCodes, ldloc i, callvirt get_Item,
+                // callvirt IsHeld, brfalse, ldc.r4 1: the six that load the controller and the key are
+                // copied in place of the 1, then KeyValue(controller, key).
+                var code = get.Body.Instructions;
+                for (int i = 6; i + 2 < code.Count; i++)
+                {
+                    MethodReference held = code[i].Operand as MethodReference;
+                    if (held == null || held.Name != "IsHeld" || code[i + 2].OpCode != OpCodes.Ldc_R4 || (float)code[i + 2].Operand != 1f) continue;
+                    if (code[i - 1].OpCode != OpCodes.Callvirt && code[i - 1].OpCode != OpCodes.Call) continue;
+                    FieldReference controller = code[i - 5].Operand as FieldReference;
+                    if (code[i - 6].OpCode != OpCodes.Ldarg_0 || controller == null || controller.Name != "inputController") continue;
+                    ILProcessor il = get.Body.GetILProcessor();
+                    Instruction one = code[i + 2];
+                    Instruction[] load = new Instruction[6];
+                    for (int k = 0; k < 6; k++)
+                    {
+                        Instruction src = code[i - 6 + k];
+                        load[k] = Instruction.Create(OpCodes.Nop);
+                        load[k].OpCode = src.OpCode;
+                        load[k].Operand = src.Operand;
+                    }
+                    il.Replace(one, load[0]);
+                    Instruction at = load[0];
+                    for (int k = 1; k < 6; k++)
+                    {
+                        il.InsertAfter(at, load[k]);
+                        at = load[k];
+                    }
+                    il.InsertAfter(at, il.Create(OpCodes.Call, game.MainModule.Import(hook)));
+                    Log("MKey.Value patched: analogue input can reach the blocks");
+                    return true;
+                }
+                Log("MKey.Value not as expected: analogue input is off");
+                return false;
+            }
+            catch (Exception e)
+            {
+                Log("MKey.Value not patched, analogue input is off: " + e.Message);
+                return false;
             }
         }
 
@@ -262,6 +349,35 @@ namespace BesiegeVRLoader
         public static bool VirtualKeyUp(int key, int frame)
         {
             return key > 0 && key < KeyCount && !keyDown[key] && frame == keySince[key];
+        }
+
+        // A key's value for MKey.Value while held: 1, or the amount the mod set (analogue input).
+        static readonly float[] keyValue = Ones();
+
+        static float[] Ones()
+        {
+            float[] a = new float[KeyCount];
+            for (int i = 0; i < a.Length; i++) a[i] = 1f;
+            return a;
+        }
+
+        /// <summary>The input controller of the machine played here (Machine.inputController), set
+        /// by the mod. In multiplayer the host reads other players' keys through controllers of their
+        /// own (NetKeyInputController): this player's stick must not scale their machines.</summary>
+        public static object LocalInput;
+
+        /// <summary>The value MKey.Value gives for a held key (patched in): the amount set for it if
+        /// the key is read through this player's machine, else 1.</summary>
+        public static float KeyValue(object controller, int key)
+        {
+            if (controller == null || controller != LocalInput) return 1f;
+            return key > 0 && key < KeyCount ? keyValue[key] : 1f;
+        }
+
+        /// <summary>Sets a held key's value for MKey.Value (0-1); 1 for the usual. Called by the mod.</summary>
+        public static void SetKeyValue(int key, float value)
+        {
+            if (key > 0 && key < KeyCount) keyValue[key] = value;
         }
 
         /// <summary>Links opened in the browser since the game started (Application.OpenURL);

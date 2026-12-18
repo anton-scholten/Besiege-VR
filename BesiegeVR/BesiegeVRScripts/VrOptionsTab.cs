@@ -312,6 +312,7 @@ namespace BesiegeVR
 
             options.Add(Toggle("Left-handed controls", () => VrSettings.LeftHanded, v => VrSettings.LeftHanded = v, false));
             options.Add(Toggle("Show bindings on controllers", () => VrSettings.ShowBindings, v => VrSettings.ShowBindings = v, true));
+            options.Add(Toggle("Analogue machine keys", () => VrSettings.AnalogInput, v => VrSettings.AnalogInput = v, true));
             options.Add(Toggle("Blur behind menus", () => VrSettings.MenuBlur, v => VrSettings.MenuBlur = v, true));
             options.Add(Toggle("3D block previews", () => VrSettings.Preview3D, v => VrSettings.Preview3D = v, true));
             options.Add(Toggle("Draw controllers", () => VrSettings.DrawControllers, v => VrSettings.DrawControllers = v, false));

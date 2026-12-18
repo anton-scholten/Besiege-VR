@@ -9,7 +9,7 @@
 namespace bvr {
 
 inline constexpr uint32_t kMagic = 0x31525642;  // "BVR1", little-endian
-inline constexpr size_t kPayloadSize = 316;
+inline constexpr size_t kPayloadSize = 328;
 inline constexpr uint32_t kFlagTracking = 1;
 inline constexpr uint32_t kFlagPointer = 2;  // the aim pose at offset 112 points into the world
 inline constexpr uint32_t kFlagLeftHand = 4;   // left controller's grip pose at offset 140
@@ -97,7 +97,8 @@ inline bool fixedWindow(const std::string& name) {
            name == "FileBrowserView" || name == "CLEAR_LEVEL_WARNING" || name == "LevelTitle" || name == "LEVEL_SETTINGS" ||
            name == "Title_TB_Announce_Window" ||   // the title's one-time store announcement
            name == "SKIN_PACK_WINDOW" ||   // a skin pack's settings, over the skins' file browser
-           name == "WinScreen";   // the win screen's panel: appears in front, then stays
+           name == "WinScreen" ||   // the win screen's panel: appears in front, then stays
+           name == "Canvas_MultiverseMenu";   // the multiverse scene's whole menu: host, join, browse
 }
 
 inline bool translucentMenu(const Pane& p) {

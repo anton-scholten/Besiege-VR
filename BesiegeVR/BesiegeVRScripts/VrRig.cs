@@ -393,6 +393,7 @@ namespace BesiegeVR
                 VrNative.Tick();
                 TimeSceneLoads();
                 TestHooks();
+                VrPad.TestMultiplayer();
                 VrTestCommands.Poll(this);
                 Frame();
             }
@@ -1002,7 +1003,8 @@ namespace BesiegeVR
                     VrLog.Info("scale " + CurrentScale());
                 }
                 scalePadWas = now;
-                VrPad.Apply(pad);
+                VrPad.TestAnalog();
+                VrPad.Apply(pad, Link.AnalogKnown ? Link.Analog : null, VrSettings.AnalogInput);
                 // Value boxes as drag sliders (VrValueDrag); BESIEGEVR_TEST_DRAG drives one.
                 TestSkins();
                 if (testDrag == -2f) testDrag = VrSettings.Parse(System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_DRAG") ?? "", -1f);

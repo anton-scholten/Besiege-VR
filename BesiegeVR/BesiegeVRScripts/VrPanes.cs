@@ -151,6 +151,8 @@ namespace BesiegeVR
             if (name == "DestroyConfirm" || name == ClearLevel) return 0f;
             if (name == "LEVEL SETTINGS") return 48f;
             if (name == FileBrowser) return 40f;
+            // Its list and tabs ran to the pane's edges.
+            if (name == Multiverse) return 48f;
             if (name == SkinPackWindow || name == "SKIN_PACK_WINDOW") return 48f;
             return 0f;
         }
@@ -164,9 +166,12 @@ namespace BesiegeVR
             // mod list and options were no windows, and their close crosses were never found.
             return name == HomeMenu || name == "OptionsMenu" || name == "Mod List" || name == "Mod_List" || name == "Title_OptionsMenu" ||
                    name == "DestroyConfirm" || name == ClearLevel ||
-                   name == FileBrowser || name == "LEVEL SETTINGS" || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" || IsAchievements(name);
+                   name == FileBrowser || name == "LEVEL SETTINGS" || name == SkinPackWindow || name == "SKIN_PACK_WINDOW" || IsAchievements(name) ||
+                   name == Multiverse;
         }
 
+        /// <summary>The multiverse scene's menu (browse, host, join), a uGUI canvas.</summary>
+        public const string Multiverse = "Canvas_MultiverseMenu";
         /// <summary>The level editor's "delete the level?" question (a HUD child).</summary>
         const string ClearLevel = "CLEAR LEVEL WARNING";
         /// <summary>Load and save, machines and levels: a HUD child made when it opens.</summary>
@@ -520,8 +525,9 @@ namespace BesiegeVR
                     Transform child = canvas.transform.GetChild(ci5);
                     Rect r;
                     string name = canvas.name + "_" + child.name;
-                    if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out r)) continue;
-                    Add(name, r, clip);
+                    if (name == Multiverse && child.gameObject.activeInHierarchy) TuckBack(child);
+                    if (DuplicateTabs(name) || !child.gameObject.activeInHierarchy || !UiRect(canvas, child, clip, out r, name == Multiverse)) continue;
+                    Add(name, Pad(r, Margin(name)), clip);
                     if (IsModal(name)) ModalOpen = true;
                 }
             }
@@ -944,12 +950,16 @@ namespace BesiegeVR
             return false;
         }
 
-        static bool UiRect(Canvas canvas, Transform root, Rect clip, out Rect rect)
+        static bool UiRect(Canvas canvas, Transform root, Rect clip, out Rect rect, bool skipTips = false)
         {
             Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
             Bounds2 box = new Bounds2();
+            // The multiverse menu's tips (TooltipUIAuto's "Tooltip" children) are left out: refresh's
+            // ran past the list, and the menu grew and moved as the pointer crossed it. Its margin
+            // holds them.
             foreach (Graphic g in root.GetComponentsInChildren<Graphic>(false))
             {
+                if (skipTips && UnderTip(g.transform, root)) continue;
                 // CrossFadeAlpha fades the CanvasRenderer, not the colour: GenericUIPopup (the
                 // notices that slide in at the top) sat faded out as an empty dark bar.
                 if (!g.enabled || g.color.a < 0.02f || g.canvasRenderer.GetAlpha() < 0.02f || FadedOut(g)) continue;
@@ -976,7 +986,27 @@ namespace BesiegeVR
                 }
                 box.AddBounds(one);
             }
-            return box.ToRect(out rect);
+            if (!box.ToRect(out rect)) return false;
+            // Its sides and bottom are the panel's: Besiege grows the hovered tab (DIRECT CONNECT at
+            // the right edge, ScaleOnMouseOverUIAuto), and the menu widened under the pointer.
+            RectTransform panel = skipTips ? root.Find("MultiverseUINew") as RectTransform : null;
+            if (panel != null)
+            {
+                panel.GetWorldCorners(corners);
+                Bounds2 pb = new Bounds2();
+                for (int i = 0; i < 4; i++) pb.Add(RectTransformUtility.WorldToScreenPoint(camera, corners[i]));
+                Rect pr;
+                if (pb.ToRect(out pr))
+                    rect = Rect.MinMaxRect(Mathf.Max(rect.xMin, pr.xMin), rect.yMin, Mathf.Min(rect.xMax, pr.xMax), Mathf.Min(rect.yMax, pr.yMax));
+            }
+            return true;
+        }
+
+        static bool UnderTip(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+                if (VrName.Of(t).StartsWith("Tooltip", System.StringComparison.Ordinal)) return true;
+            return false;
         }
 
         static void AddRenderer(Renderer r, ref Bounds2 box)
@@ -1789,6 +1819,38 @@ namespace BesiegeVR
         {
             if (warning != null && warning.position == warningSet) warning.position = warningWas;
             warning = null;
+            if (backButton != null && backButton.anchoredPosition == backSet) backButton.anchoredPosition = backWas;
+            backButton = null;
+        }
+
+        // The multiverse menu's BACK sits in the screen's top left corner, far from the list: measured
+        // in, the menu had an empty column beside the list and a lone arrow in its corner. While VR
+        // runs it stands at the list's left edge, level with the title; put back when VR stops (if
+        // Besiege has not moved it since).
+        static RectTransform backButton;
+        static Vector2 backWas, backSet;
+
+        static void TuckBack(Transform menu)
+        {
+            RectTransform back = menu.Find("CloseButton") as RectTransform;
+            RectTransform panel = menu.Find("MultiverseUINew") as RectTransform;
+            RectTransform title = menu.Find("header/title") as RectTransform;
+            RectTransform own = menu as RectTransform;
+            if (back == null || panel == null || title == null || own == null) return;
+            if (backButton != back || back.anchoredPosition != backSet)
+            {
+                backButton = back;
+                backWas = back.anchoredPosition;
+            }
+            // In the menu's own space: the panel's left edge, the title's middle.
+            Vector3 left = own.InverseTransformPoint(panel.TransformPoint(new Vector3(panel.rect.xMin, 0f, 0f)));
+            Vector3 mid = own.InverseTransformPoint(title.TransformPoint(title.rect.center));
+            // By its arrow's left edge: the button's own left padding put BACK 60 px inside the list's edge.
+            RectTransform arrow = back.Find("arrow") as RectTransform;
+            RectTransform by = arrow != null ? arrow : back;
+            Vector3 at = own.InverseTransformPoint(by.TransformPoint(new Vector3(by.rect.xMin, by.rect.center.y, 0f)));
+            back.anchoredPosition += new Vector2(left.x - at.x, mid.y - at.y);
+            backSet = back.anchoredPosition;
         }
 
         public static void RestoreWin()

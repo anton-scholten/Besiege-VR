@@ -24,6 +24,7 @@ namespace BesiegeVR
         public const int SizeWithPad = 284;
         public const int SizeWithDragX = 288;
         public const int SizeWithBindings = 316;
+        public const int SizeWithAnalog = 328;
         public const uint FlagTracking = 1u;
         public const uint FlagPointer = 2u;
         public const uint FlagLeftHand = 4u;
@@ -71,6 +72,10 @@ namespace BesiegeVR
         /// <summary>The pointing hand's x on its menu in game pixels, not held inside the window (the
         /// mouse is): a value drag goes on past the window's edge. NaN while it is on no menu.</summary>
         public float DragX = float.NaN;
+        /// <summary>How far each analogue input is pushed, 0-255: per hand (left, right) trigger,
+        /// grip, stick up, down, left, right; valid while AnalogKnown.</summary>
+        public readonly byte[] Analog = new byte[12];
+        public bool AnalogKnown;
         public uint PoseId;
         public uint Flags;
         public int RecommendedWidth;
@@ -204,6 +209,8 @@ namespace BesiegeVR
             DragX = dx > -1e8f ? dx : float.NaN;
             BoundKnown = (Flags & FlagBindings) != 0 && d.Length >= SizeWithBindings && models0(d);
             if (BoundKnown) System.Buffer.BlockCopy(d, SizeWithDragX, Bound, 0, 28);
+            AnalogKnown = d.Length >= SizeWithAnalog && models0(d) && U32(d, SizeWithDragX) != ModelMagic && U32(d, SizeWithBindings) != ModelMagic;
+            if (AnalogKnown) System.Buffer.BlockCopy(d, SizeWithBindings, Analog, 0, 12);
             KnobHeld = (Flags & FlagKnob) != 0 && d.Length >= SizeWithKnob;
             Knob = KnobHeld ? F32(d, 212) : 0f;
             for (int h = 0; h < 2; h++)
@@ -225,6 +232,7 @@ namespace BesiegeVR
             if (models == SizeWithRecenter && d.Length >= SizeWithPad && U32(d, SizeWithRecenter) != ModelMagic) models = SizeWithPad;
             if (models == SizeWithPad && d.Length >= SizeWithDragX && U32(d, SizeWithPad) != ModelMagic) models = SizeWithDragX;
             if (models == SizeWithDragX && d.Length >= SizeWithBindings && U32(d, SizeWithDragX) != ModelMagic) models = SizeWithBindings;
+            if (models == SizeWithBindings && d.Length >= SizeWithAnalog && U32(d, SizeWithBindings) != ModelMagic) models = SizeWithAnalog;
             ParseModels(d, models);
             int t = d.Length - 44;
             PreviewShown = t >= SizeWithHands && U32(d, t) == PreviewMagic && (U32(d, t + 4) & 1u) != 0;
