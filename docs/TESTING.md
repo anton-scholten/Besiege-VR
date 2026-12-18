@@ -186,7 +186,10 @@ machine and opens it in the level's modify tool (`LevelEditor.OpenBlockMapper`, 
 `vr off` then shows Besiege's own 2D window to compare with. `cmd 'scroll 1'` puts every open
 `UIScrollbar` list at its bottom (0 the top) and logs its range: at or under 0 the list fits its window,
 and neither Besiege's wheel nor the mod's drag scrolls it.
-`BESIEGEVR_TEST_GOD=wind` blows from just below the head, so its dust is seen going out.
+`BESIEGEVR_TEST_GOD=wind` blows from just below the head, so its dust is seen going out, 5 s of every
+8 ("god tool: wind starts/stops" in the log); with `BESIEGEVR_TRACE_WIND=1` the fronts are logged. Seen
+from the head, most of the ribbons' length on screen is their first few metres, so the tail front
+seems to take them all in a third of a second.
 `BESIEGEVR_TEST_OFFSKINS=1` acts as if the pointing ray were on a bar but off the block bar's open
 skin list (PROTOCOL bit 19 clear): with the list open (`click ~LogBlock (1)`, `call
 PrefabVisualUI.Open`), a held XTest press on the info button (`where ~Buttons/INFO`) must close the

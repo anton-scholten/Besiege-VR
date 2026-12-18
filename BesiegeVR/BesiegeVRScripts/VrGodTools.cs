@@ -771,31 +771,118 @@ namespace BesiegeVR
 
         GameObject windHolder;
         ParticleSystem windDust;
-        readonly List<Transform> windTwirls = new List<Transform>();
         bool windLooked, windOn;
         Material windMaterial;
         float windScale = -1f;
 
+        // The twirls are stretched from the hand to where the wind ends and shown up to a front that
+        // travels out at the dust's speed while the wind blows (windHead), then hidden from the hand
+        // outwards at the same speed when it stops (windTail): the wind is seen to go out and to stop.
+        float windHead, windTail;
+        bool ribbonsShown;
+        const float WindSpeed = 18f;      // metres a second, times the world scale: the dust's and the fronts'
+        const float WindFade = 4f;        // metres over which a front fades, times the world scale
+
         void WindLook(bool blowing, Vector3 origin, Vector3 dir, float scale)
         {
-            if (!blowing)
+            if (!blowing && windHolder == null) return;
+            if (blowing)
             {
+                if (scale != windScale) DestroyWindLook();
+                windScale = scale;
+                if (!windLooked) MakeWindLook(scale);
                 if (windHolder == null) return;
-                if (windDust != null && windOn) windDust.Stop();
-                windOn = false;
-                if (windTwirls.Count > 0 && windTwirls[0] != null && windTwirls[0].gameObject.activeSelf)
-                    foreach (Transform t in windTwirls) if (t != null) t.gameObject.SetActive(false);
+            }
+            float speed = WindSpeed * windScale, dt = Time.deltaTime;
+            float reach = WindEnd(origin, dir, windScale);
+            if (blowing)
+            {
+                if (!windOn) windHead = 0f;   // a new gust starts at the hand
+                windHead = Mathf.Min(windHead + speed * dt, reach + WindFade * windScale);
+                windTail = -WindFade * windScale;   // the tail front waits a fade behind the hand
+            }
+            else
+            {
+                if (windOn) windTail = -WindFade * windScale;
+                windTail += speed * dt;
+            }
+            bool show = blowing || windTail < windHead;
+            if (show)
+            {
+                windHolder.transform.position = origin;
+                windHolder.transform.rotation = Quaternion.LookRotation(dir);
+            }
+            if (windDust != null)
+            {
+                if (blowing)
+                {
+                    // Dust that dies where the wind ends; set for each new speck.
+                    windDust.startLifetime = Mathf.Max(0.05f, (reach - WindDustAt * windScale) / speed);
+                    if (!windOn) windDust.Play();
+                }
+                else if (windOn) windDust.Stop();
+            }
+            if (blowing != windOn) VrLog.Info("god tool: wind " + (blowing ? "starts" : "stops") + ", ends " + reach.ToString("F1") + " m out, fronts at " + speed.ToString("F1") + " m/s");
+            windOn = blowing;
+            ShowRibbons(show, reach);
+            // BESIEGEVR_TRACE_WIND: the fronts ten times a second.
+            if (traceWind && Time.unscaledTime >= windTrace)
+            {
+                windTrace = Time.unscaledTime + 0.1f;
+                VrLog.Info("wind trace: head " + windHead.ToString("F1") + " tail " + windTail.ToString("F1") + " reach " + reach.ToString("F1") + " shown " + ribbonsShown + " dt " + dt.ToString("F3"));
+            }
+        }
+        float windTrace;
+        static readonly bool traceWind = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_WIND") != null;
+
+        // Where the wind stops: the first thing the ray meets within its reach, else its reach.
+        static float WindEnd(Vector3 origin, Vector3 dir, float scale)
+        {
+            RaycastHit hit;
+            float reach = WindReach * scale;
+            if (Physics.Raycast(origin, dir, out hit, reach, ~(1 << 2), QueryTriggerInteraction.Ignore))
+                return Mathf.Max(hit.distance, 0.5f * scale);
+            return reach;
+        }
+
+        // ---- the stretched twirls --------------------------------------------------------------
+        GameObject ribbonGroup;
+        float ribbonMinZ, ribbonLength = 1f;                 // in the group's own units
+        readonly List<Mesh> ribbonMeshes = new List<Mesh>();
+        readonly List<float[]> ribbonU = new List<float[]>();     // each vertex's place along the group, 0..1
+        readonly List<Color[]> ribbonBase = new List<Color[]>(), ribbonColors = new List<Color[]>();
+
+        void ShowRibbons(bool show, float reach)
+        {
+            if (ribbonGroup == null) return;
+            if (!show)
+            {
+                if (ribbonsShown) ribbonGroup.SetActive(false);
+                ribbonsShown = false;
                 return;
             }
-            if (scale != windScale) DestroyWindLook();
-            windScale = scale;
-            if (!windLooked) MakeWindLook(scale);
-            if (windHolder == null) return;
-            windHolder.transform.position = origin;
-            windHolder.transform.rotation = Quaternion.LookRotation(dir);
-            if (windDust != null && !windOn) windDust.Play();
-            windOn = true;
-            foreach (Transform t in windTwirls) if (t != null && !t.gameObject.activeSelf) t.gameObject.SetActive(true);
+            if (!ribbonsShown) ribbonGroup.SetActive(true);
+            ribbonsShown = true;
+            float width = WindTwirlSize * windScale;
+            float stretch = reach / ribbonLength;
+            Transform g = ribbonGroup.transform;
+            g.localScale = new Vector3(width, width, stretch);
+            g.localPosition = new Vector3(0f, 0f, -ribbonMinZ * stretch);
+            // Alpha along the length: rising over a fade behind the head front, and over a fade past the
+            // tail front.
+            float fade = WindFade * windScale;
+            for (int m = 0; m < ribbonMeshes.Count; m++)
+            {
+                float[] u = ribbonU[m];
+                Color[] from = ribbonBase[m], to = ribbonColors[m];
+                for (int v = 0; v < u.Length; v++)
+                {
+                    float d = u[v] * reach;
+                    float a = Mathf.Clamp01((windHead - d) / fade) * Mathf.Clamp01((d - windTail) / fade);
+                    to[v] = from[v] * (a * WindRibbonBright);
+                }
+                ribbonMeshes[m].colors = to;
+            }
         }
 
         void MakeWindLook(float scale)
@@ -824,12 +911,12 @@ namespace BesiegeVR
                 GameObject g = (GameObject)Object.Instantiate(dust.gameObject);
                 g.name = "Dust";
                 g.transform.SetParent(windHolder.transform, false);
-                g.transform.localPosition = new Vector3(0f, 0f, 1.2f * scale);   // nearer, its specks were blurs before the eye
+                g.transform.localPosition = new Vector3(0f, 0f, WindDustAt * scale);   // from the hand
                 g.transform.localRotation = Quaternion.identity;
                 g.transform.localScale = Vector3.one;
                 windDust = g.GetComponent<ParticleSystem>();
                 // Along the ray to its reach, from a disc round the hand widening to the wind's width.
-                float speed = 18f * scale, reach = WindReach * scale;
+                float speed = WindSpeed * scale, reach = WindReach * scale;
                 windDust.startSpeed = speed;
                 windDust.startLifetime = reach / speed;
                 windDust.startSize = src.startSize * 0.35f * scale;   // at 0.8 the specks were blobs before the eye
@@ -856,7 +943,9 @@ namespace BesiegeVR
                 shape.angle = Mathf.Atan2(WindRadius - 0.25f, WindReach) * Mathf.Rad2Deg;
                 ParticleSystem.EmissionModule em = windDust.emission;
                 em.enabled = true;
-                em.rate = new ParticleSystem.MinMaxCurve(140f);
+                // As sparse as the level object's while it blows (10 a second in its zone); 140 a
+                // second was a stream.
+                em.rate = new ParticleSystem.MinMaxCurve(WindDustRate);
                 windDust.Stop();
             }
             // The level object's three twirls (one group, `HideOnPlay/Upright/Wind`), as one copy in
@@ -865,22 +954,78 @@ namespace BesiegeVR
             // group faces the object's wind along +Z, as the holder faces the ray). Four groups,
             // small and rolled, were not seen as Besiege's swirl.
             Transform twirls = wind.Find("HideOnPlay/Upright/Wind");
-            if (twirls != null)
-            {
-                GameObject g = (GameObject)Object.Instantiate(twirls.gameObject);
-                g.name = "Twirls";
-                g.transform.SetParent(windHolder.transform, false);
-                g.transform.localPosition = new Vector3(0f, 0f, WindTwirlAt * scale);
-                g.transform.localRotation = Quaternion.identity;
-                g.transform.localScale = Vector3.one * WindTwirlSize * scale;
-                g.SetActive(false);
-                windTwirls.Add(g.transform);
-            }
+            if (twirls != null) MakeRibbons(twirls);
         }
 
-        // The group's meshes span about 0.7 of its own units: 1.7 times that is about 1.2 m, 0.4 of
-        // the wind's 3 m width; 3 m out, where the dust has spread to it.
-        const float WindTwirlSize = 1.7f, WindTwirlAt = 3f;
+        // One copy of the level object's twirl group, its meshes copied so their vertex colours can
+        // fade them along the wind (the twirls' shader, Particles/Additive + Fog, multiplies by them).
+        void MakeRibbons(Transform twirls)
+        {
+            GameObject g = (GameObject)Object.Instantiate(twirls.gameObject);
+            g.name = "Twirls";
+            g.transform.SetParent(windHolder.transform, false);
+            g.transform.localRotation = Quaternion.identity;
+            g.transform.localScale = Vector3.one;
+            g.transform.localPosition = Vector3.zero;
+            ribbonGroup = g;
+            Matrix4x4 toGroup = g.transform.worldToLocalMatrix;
+            float minZ = float.MaxValue, maxZ = float.MinValue;
+            Vector3 lo = Vector3.one * float.MaxValue, hi = Vector3.one * float.MinValue;
+            List<float[]> zs = new List<float[]>();
+            foreach (MeshFilter f in g.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (f.sharedMesh == null) continue;
+                Mesh mesh = Object.Instantiate(f.sharedMesh);
+                f.sharedMesh = mesh;
+                Matrix4x4 m = toGroup * f.transform.localToWorldMatrix;
+                Vector3[] verts = mesh.vertices;
+                float[] z = new float[verts.Length];
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    Vector3 p = m.MultiplyPoint3x4(verts[v]);
+                    z[v] = p.z;
+                    minZ = Mathf.Min(minZ, p.z);
+                    maxZ = Mathf.Max(maxZ, p.z);
+                    lo = Vector3.Min(lo, p);
+                    hi = Vector3.Max(hi, p);
+                }
+                Color[] baseColors = mesh.colors;
+                if (baseColors == null || baseColors.Length != verts.Length)
+                {
+                    baseColors = new Color[verts.Length];
+                    for (int v = 0; v < verts.Length; v++) baseColors[v] = Color.white;
+                }
+                ribbonMeshes.Add(mesh);
+                zs.Add(z);
+                ribbonBase.Add(baseColors);
+                ribbonColors.Add(new Color[verts.Length]);
+            }
+            if (ribbonMeshes.Count == 0 || maxZ <= minZ)
+            {
+                Object.Destroy(g);
+                ribbonGroup = null;
+                return;
+            }
+            ribbonMinZ = minZ;
+            ribbonLength = maxZ - minZ;
+            foreach (float[] z in zs)
+            {
+                for (int v = 0; v < z.Length; v++) z[v] = (z[v] - minZ) / ribbonLength;
+                ribbonU.Add(z);
+            }
+            g.SetActive(false);
+            ribbonsShown = false;
+            VrLog.Info("god tool: wind twirls " + ribbonMeshes.Count + " meshes, group extent " + (hi - lo).ToString("F2") + ", stretched along z from the hand");
+        }
+
+        // Stretched over the whole wind, at the object's brightness they were solid bright bands.
+        const float WindRibbonBright = 0.5f;
+        const float WindDustAt = 0.4f;      // metres from the hand, times the world scale
+        const float WindDustRate = 22f;     // specks a second
+
+        // The group's meshes span about 0.7 of its own units across: 1.7 times that is about 1.2 m,
+        // 0.4 of the wind's 3 m width. Along the wind it is stretched to the wind's length.
+        const float WindTwirlSize = 1.7f;
 
         void DestroyWindLook()
         {
@@ -889,7 +1034,13 @@ namespace BesiegeVR
             if (windMaterial != null) Object.Destroy(windMaterial);
             windMaterial = null;
             windDust = null;
-            windTwirls.Clear();
+            foreach (Mesh m in ribbonMeshes) if (m != null) Object.Destroy(m);
+            ribbonMeshes.Clear();
+            ribbonU.Clear();
+            ribbonBase.Clear();
+            ribbonColors.Clear();
+            ribbonGroup = null;
+            ribbonsShown = false;
             windLooked = false;
             windOn = false;
         }

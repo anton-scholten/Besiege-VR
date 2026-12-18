@@ -840,7 +840,13 @@ options' (about 3 cm in the headset). The plugin shows important windows at twic
 but no wider than about 70 degrees, so a cross's size depends on its window's width: each window's
 cross is grown by a factor of its own (`meshFactors`), measured from pane dumps as the cross's share of
 its window's width. Level settings' visible cross is a red "X" TextMesh (`Cancel`) with no collider (its
-`QUIT WINDOW ICON` stays off; a click there reaches the window's backdrop), grown as text; the file
+`QUIT WINDOW ICON` stays off; a click there reached the window's backdrop, `bg`, a
+`DisableObjectOnClick`), so it neither grew nor rose on hover. The mod makes it a button
+(`MakeButton`): a `BoxCollider` round its text, Besiege's own `ScaleOnMouseOver`, and `VrClickThrough`,
+which hands its click to the backdrop's `OnClickReleased`; all destroyed when VR stops. The scaler is
+added with the cross switched off for the moment: its `Awake` reads `objToScale.localScale`, and on an
+active object `AddComponent` runs it before `objToScale` can be set, so it threw, kept a zero rest
+scale, and its `OnDisable` shrank the cross to nothing when the window closed. The file
 browser's `X` text sits inside its `Close Button`, which is grown, so text inside a collider is not grown
 again. A cross measured while the pointer is on it is Besiege's hover size, 1.4 times: the store
 announcement's looked half again too large that way and was right at rest. Grown when a window opens
@@ -1083,13 +1089,20 @@ it is the old rod (a capsule, a cylinder drawn). Wind: while the level simulates
 held in the world (the mouse on no menu), every Rigidbody in spheres along the ray (1.5 m wide, 40 m
 on, times the world scale; a sphere cast misses what it starts inside) is pushed along it as an
 acceleration, weaker with distance. It looks like the level editor's Wind object (`Virtual/Wind`):
-a copy of its dust (`Obj/Particle System`, windparticle) blows from 1.2 m ahead of the hand along the
-ray to its reach, in a cone widening to the wind's width, its own velocity and force over life off and
-its tint brightened (Besiege's grey at alpha 0.29 was lost against the sky), its specks 0.35 of the
-object's size (at 0.8 they were blobs before the eye), with one copy of its group of three twirls
-(`HideOnPlay/Upright/Wind`, `WindTwirl` meshes scrolled by Besiege's `TextureScroll`) 3 m along the
-ray, unturned, about 0.4 of the wind's width across as on the object (`WindLook`); four smaller rolled
-copies were not seen as Besiege's swirl. Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
+a copy of its dust (`Obj/Particle System`, windparticle) blows from 0.4 m ahead of the hand along the
+ray at 18 m/s (`WindSpeed`) to where the wind ends, in a cone widening to the wind's width, its own
+velocity and force over life off and its tint brightened (Besiege's grey at alpha 0.29 was lost against
+the sky), its specks 0.35 of the object's size (at 0.8 they were blobs before the eye), 22 a second
+(`WindDustRate`; 140 was a stream, the object's are sparse). The wind ends at the first thing the ray
+meets within its reach (`WindEnd`, a raycast each frame), and each new speck's lifetime is set so it dies
+there. One copy of the object's group of three twirls (`HideOnPlay/Upright/Wind`, `WindTwirl` meshes,
+`Particles/Additive + Fog`, scrolled by Besiege's `TextureScroll`; the group is 1.71 of its units long
+along +Z) is stretched along the ray from the hand to that end, about 0.4 of the wind's width across
+(`MakeRibbons`, `ShowRibbons`). Its meshes are copies whose vertex colours fade it (the shader multiplies
+by them, at half brightness: whole, they were solid bright bands): a front leaves the hand at the dust's
+speed when the trigger is pulled (`windHead`) and another follows it when it is let go (`windTail`, one
+fade length, 4 m, behind the hand at first), each fading over 4 m, so the wind is seen to go out and to
+stop. `BESIEGEVR_TRACE_WIND` logs the fronts ten times a second. Meteor: each pull of that trigger brings a rock in onto where the ray meets something: from
 70-120 units off (25-155° to one side of the line from the target back to the player) and 130-170
 up, falling on a parabola under a gravity of its own (no Unity gravity until it lands) that brings it
 down in 2.7-3.5 s, about 70° steep; each drawn at random, with a first climb of -8 to 2 units a
@@ -1112,7 +1125,8 @@ pulsing, each of its vertices dropped onto the first surface straight below (a r
 it lies on hills, blocks and buildings; a piece whose ends differ much in height is left out, or it
 stood up as a wall from the ground to a block. The meteors are on Ignore Raycast, or the marker's
 rays and the next meteor's aim stopped on a rock still falling.
-`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s);
+`BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machine from 10 m (a meteor every 3 s, the
+wind 5 s of every 8 so its fronts are seen);
 `=bats` switches the swords on once the level simulates and logs the machine's first body's speed.
 
 **The fanned toolbars' arc radius is a setting** (`fanRadius`, "Toolbar arc radius %", 50-300 %). It

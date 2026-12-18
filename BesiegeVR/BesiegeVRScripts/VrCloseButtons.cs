@@ -68,7 +68,11 @@ namespace BesiegeVR
                 GameObject g = GameObject.Find(meshRoots[i]);
                 if (g == null) continue;
                 foreach (Transform t in g.GetComponentsInChildren<Transform>(false))
-                    if ((System.Array.IndexOf(meshNames, t.name) >= 0 && t.GetComponent<Collider>() != null) || TextCross(t)) Grow(t, meshFactors[i]);
+                {
+                    if (TextCross(t)) MakeButton(t, g.transform);
+                    if (System.Array.IndexOf(meshNames, t.name) >= 0 && t.GetComponent<Collider>() != null) Grow(t, meshFactors[i]);
+                    else if (made.Contains(t)) Grow(t, meshFactors[i]);
+                }
             }
             foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
                 if (b.name == "Close_Button") Grow(b.transform, Factor);
@@ -82,6 +86,41 @@ namespace BesiegeVR
             if (t.GetComponent<Collider>() != null || (t.parent != null && t.parent.GetComponent<Collider>() != null)) return false;
             TextMesh m = t.GetComponent<TextMesh>();
             return m != null && m.text == "X";
+        }
+
+        // Parts added to text crosses (a collider, Besiege's hover scaler, the click forwarder),
+        // destroyed when VR stops.
+        readonly List<Transform> made = new List<Transform>();
+        readonly List<Component> added = new List<Component>();
+
+        // The level settings' "X" did not grow or rise on hover as the other crosses do: it had no
+        // collider. It gets one round its text (a little larger, for the ray), Besiege's own
+        // ScaleOnMouseOver (so it grows, and VrFanUi raises it as a button), and a forwarder that
+        // hands its click to the window's backdrop, which used to take it (DisableObjectOnClick).
+        void MakeButton(Transform t, Transform root)
+        {
+            if (made.Contains(t)) return;
+            DisableObjectOnClick closer = null;
+            foreach (DisableObjectOnClick d in root.GetComponentsInChildren<DisableObjectOnClick>(false))
+                if (d.GetComponent<Collider>() != null) { closer = d; break; }
+            if (closer == null) return;
+            BoxCollider box = t.gameObject.AddComponent<BoxCollider>();   // sized to the text's mesh
+            box.size = new Vector3(box.size.x * 1.6f, box.size.y * 1.6f, Mathf.Max(box.size.z, 0.01f));
+            // Its Awake reads objToScale.localScale, and AddComponent runs Awake at once on an active
+            // object: with objToScale still null it threw, kept a zero rest scale, and its OnDisable
+            // shrank the cross to nothing when the window closed. Added while the cross is inactive,
+            // Awake waits until objToScale is set.
+            t.gameObject.SetActive(false);
+            ScaleOnMouseOver hover = t.gameObject.AddComponent<ScaleOnMouseOver>();
+            hover.objToScale = t;
+            t.gameObject.SetActive(true);
+            VrClickThrough through = t.gameObject.AddComponent<VrClickThrough>();
+            through.Target = closer;
+            added.Add(box);
+            added.Add(hover);
+            added.Add(through);
+            made.Add(t);
+            VrLog.Info("close cross made a button: " + t.name + ", click to " + closer.name);
         }
 
         void Grow(Transform t, float factor)
@@ -111,6 +150,10 @@ namespace BesiegeVR
 
         public void Restore()
         {
+            for (int i = 0; i < added.Count; i++)
+                if (added[i] != null) Object.Destroy(added[i]);
+            added.Clear();
+            made.Clear();
             for (int i = 0; i < hovers.Count; i++)
                 if (hovers[i] != null) ScaleSizes(hovers[i], 1f / hoverFactor[i]);
             for (int i = 0; i < grown.Count; i++)
@@ -120,6 +163,17 @@ namespace BesiegeVR
             grown.Clear();
             before.Clear();
             nextScan = 0f;
+        }
+    }
+
+    /// <summary>A text cross's click, handed to the window's own closer.</summary>
+    public class VrClickThrough : MonoBehaviour
+    {
+        public DisableObjectOnClick Target;
+
+        void OnMouseUpAsButton()
+        {
+            if (Target != null && Target.isActiveAndEnabled) Target.OnClickReleased();
         }
     }
 }

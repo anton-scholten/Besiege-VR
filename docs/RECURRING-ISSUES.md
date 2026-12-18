@@ -127,3 +127,13 @@ more work, so check each on the G2 before calling it done. Tick a box only after
   settings' (a red "X" TextMesh, no collider) and the file browser's were half that, the skin pack
   window's four fifths; each is grown to match. The store announcement's matched already.
 
+## Fixes after the sixth 2026-12-17 report
+
+- Level settings' close cross did not grow or rise on hover: it was a bare text with no collider. It
+  is made a button while VR runs (collider, Besiege's hover scaler, its click handed to the window's
+  backdrop). Second report about these crosses.
+- Wind god tool: the twirls are stretched from the hand to where the wind ends and fade in and out
+  from the hand at the wind's speed; the dust is sparser and dies where the wind ends. Third report
+  about the wind's look.
+- README cut to the size of the other Besiege mods' READMEs.
+

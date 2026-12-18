@@ -3115,7 +3115,7 @@ namespace BesiegeVR
                 dir = anchorRotation * (unturn * Link.AimRot) * Vector3.forward;
             }
             // BESIEGEVR_TEST_GOD=wind|meteor|sun: that tool at the machine from 10 m while the level
-            // simulates; held throughout, the meteor pulled every 3 s.
+            // simulates; held throughout (the wind 5 s of every 8), the meteor pulled every 3 s.
             if (testGod == null) testGod = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_GOD") ?? "";
             bool test = testGod == "wind" || testGod == "meteor" || testGod == "sun";
             // =bats: the swords switched on once the level simulates (as a player does from the
@@ -3150,7 +3150,8 @@ namespace BesiegeVR
                     else origin = at - dir * 10f;
                 }
             }
-            bool firing = test ? (testGod != "meteor" || Time.time % 3f < 0.2f) : aim && Input.GetMouseButton(0) && !MouseOnMenu();
+            // The wind in gusts, 5 s on and 3 s off, so its fronts are seen going out and dying away.
+            bool firing = test ? (testGod == "meteor" ? Time.time % 3f < 0.2f : testGod != "wind" || Time.time % 8f < 5f) : aim && Input.GetMouseButton(0) && !MouseOnMenu();
             godTools.Update(level, godHandPos, godHandRot, godHandOk, scale, origin, dir, firing, test || aim && !MouseOnMenu());
             // BESIEGEVR_TEST_BOX=<seconds>: from then, a box swept from the head, 25 degrees across in a
             // second, at the machine, as if the trigger were held, from 30 cm right of and below the
