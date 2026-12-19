@@ -163,7 +163,7 @@ void Link::publish(const PoseRecord& record, bool tracking, uint32_t eyeWidth, u
         for (int k = 0; k < 3; k++) putF(p + 216 + 28 * h + 4 * k, aims[h]->pos[k]);
         for (int k = 0; k < 4; k++) putF(p + 228 + 28 * h + 4 * k, aims[h]->ori[k]);
     }
-    flags |= barFlags & (kFlagOnBar | kFlagOnSkins);
+    flags |= barFlags & (kFlagOnBar | kFlagOnSkins | kFlagOnKeyboard);
     put32(p + 272, keys);
     putF(p + 276, recenterSeconds);
     put32(p + 280, pad);

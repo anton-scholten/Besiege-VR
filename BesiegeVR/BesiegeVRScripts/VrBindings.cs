@@ -159,7 +159,9 @@ namespace BesiegeVR
                 if (!title) jobs[StickUpDown] = "WALK FORWARD AND BACK";
                 if (!title) jobs[StickSides] = "WALK SIDEWAYS";
             }
-            jobs[7] = level ? "PAUSE, BACK" : "BACK";
+            // The pointing hand's menu button shows the keyboard (VrKeyboard), the other hand's is Escape.
+            if (pointing) jobs[7] = "KEYBOARD";
+            else jobs[7] = level ? "PAUSE, BACK" : "BACK";
         }
 
         // The inputs a row is bound to on hand `h`, from the plugin, a test preset or the fallback.

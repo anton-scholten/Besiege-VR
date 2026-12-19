@@ -14,7 +14,7 @@
 # Do not wrap it in flock: start takes /tmp/besiegevr-game.lock itself and the game keeps it.
 # Environment for the game is taken from the caller (BESIEGEVR_TEST_HANDS=20 tools/testgame.sh start).
 # By default the run skips Workshop mods (BESIEGEVR_TEST_NOWORKSHOP=1; WORKSHOP=1 keeps them),
-# runs windowed at 1920x1080 on Monado's simulated headset, and starts in the level editor.
+# runs windowed at 1920x1080 on Monado's simulated headset (QWERTY=1: keyboard and mouse), and starts in the level editor.
 # The player's settings.txt, panes.txt and Unity prefs are copied aside at start and put back at stop.
 # Files the game dumps (pane-*.png, eye-*.png) are moved to $OUT after each command.
 set -uo pipefail
@@ -67,7 +67,9 @@ var sw = workspace.virtualScreenSize.width, sh = workspace.virtualScreenSize.hei
 var ws = workspace.windowList();
 for (var i = 0; i < ws.length; i++) {
     var w = ws[i];
-    if (w.caption.indexOf("Monado") >= 0) { w.keepAbove = true; w.frameGeometry = {x: sw * 0.42, y: 0, width: sw * 0.58, height: sh * 0.62}; }
+    // Monado's debug window (QWERTY=1) takes the qwerty driver's keys and mouse: under the game, focused.
+    if (w.caption.indexOf("Monado!") == 0) { w.frameGeometry = {x: 0, y: sh * 0.45, width: sw * 0.42, height: sh * 0.5}; workspace.activeWindow = w; }
+    else if (w.caption.indexOf("Monado") >= 0) { w.keepAbove = true; w.frameGeometry = {x: sw * 0.42, y: 0, width: sw * 0.58, height: sh * 0.62}; }
     else if (w.caption == "Besiege") { w.fullScreen = false; w.frameGeometry = {x: 0, y: 0, width: sw * 0.42, height: sh * 0.42}; }
 }
 EOF
@@ -108,8 +110,27 @@ start() {
     [[ -f "$PREFS" ]] && cp -f "$PREFS" "$STATE/prefs.bak"
     rm -f "$CONFIG/cmd.txt"; echo 0 > "$STATE/next-id"
 
+    # A Monado of ours in the other mode, or whose debug window (the qwerty driver's only input)
+    # was closed, is started again.
+    if [[ -f "$STATE/monado-ours" && "$(systemctl --user is-active monado.service)" == "active" ]]; then
+        local want=0 has=0
+        [[ "${QWERTY:-0}" == 1 ]] && want=1
+        systemctl --user show-environment | grep -q '^QWERTY_ENABLE=1' && has=1
+        if [[ $want != "$has" ]] || { [[ $want == 1 ]] && ! xwininfo -root -tree | grep -q '"Monado! '; }; then
+            systemctl --user stop monado.service; rm -f "$STATE/monado-ours"
+        fi
+    fi
     if [[ "$(systemctl --user is-active monado.service)" != "active" ]]; then
-        systemctl --user set-environment SIMULATED_ENABLE=1 XRT_COMPOSITOR_FORCE_XCB=1
+        # QWERTY=1: Monado's qwerty driver, a headset and two controllers driven by keyboard and
+        # mouse in its debug window (docs/TESTING.md, "Keyboard and mouse headset"); else its
+        # simulated headset, which stands still.
+        if [[ "${QWERTY:-0}" == 1 ]]; then
+            systemctl --user unset-environment SIMULATED_ENABLE
+            systemctl --user set-environment QWERTY_ENABLE=1 XRT_DEBUG_GUI=1 XRT_COMPOSITOR_FORCE_XCB=1
+        else
+            systemctl --user unset-environment QWERTY_ENABLE XRT_DEBUG_GUI
+            systemctl --user set-environment SIMULATED_ENABLE=1 XRT_COMPOSITOR_FORCE_XCB=1
+        fi
         systemctl --user start monado.service && touch "$STATE/monado-ours"
         sleep 1
     fi
@@ -122,6 +143,7 @@ start() {
     local t0=$SECONDS
     if GRACE=20 wait_log 'BesiegeVR\] [0-9.]+ test: started in' 180 >/dev/null; then
         move_windows
+        [[ "${QWERTY:-0}" == 1 ]] && echo "qwerty: click into the window \"Monado! ...\" (under the game) and keep it focused: it takes the keys and mouse; do not close it"
         echo "ready in $((SECONDS - t0)) s: $(grep -aoE 'test: started in .*' "$LOG" | head -1)"
     else
         echo "the game did not settle; see $LOG" >&2
@@ -189,7 +211,7 @@ stop() {
     collect >/dev/null
     if [[ -f "$STATE/monado-ours" ]]; then
         systemctl --user stop monado.service
-        systemctl --user unset-environment SIMULATED_ENABLE XRT_COMPOSITOR_FORCE_XCB
+        systemctl --user unset-environment SIMULATED_ENABLE QWERTY_ENABLE XRT_DEBUG_GUI XRT_COMPOSITOR_FORCE_XCB
         rm -f "$STATE/monado-ours"
     fi
     echo "stopped; config put back"

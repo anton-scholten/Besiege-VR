@@ -315,7 +315,7 @@ namespace BesiegeVR
             options.Add(Toggle("Analogue machine keys", () => VrSettings.AnalogInput, v => VrSettings.AnalogInput = v, true));
             options.Add(Toggle("Blur behind menus", () => VrSettings.MenuBlur, v => VrSettings.MenuBlur = v, true));
             options.Add(Toggle("3D block previews", () => VrSettings.Preview3D, v => VrSettings.Preview3D = v, true));
-            options.Add(Toggle("Draw controllers", () => VrSettings.DrawControllers, v => VrSettings.DrawControllers = v, false));
+            options.Add(Toggle("Draw controllers", () => VrSettings.DrawControllers, v => VrSettings.DrawControllers = v, true));
             options.Add(Toggle("Check for updates", () => VrSettings.CheckUpdates, v => VrSettings.CheckUpdates = v, true));
 
             // A button: "Click to reset", which reads "Done" once clicked (StyleReset takes its

@@ -3655,7 +3655,12 @@ namespace BesiegeVR
             Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
             bool onPopup = false;
             foreach (Raised up in RaisedParts)
-                if (up.Lift > 0 && up.Kind != "tip" && up.Rect.Contains(mouse)) onPopup = true;
+                if (up.Lift > 0 && up.Kind != "tip" && up.Rect.Contains(mouse))
+                {
+                    onPopup = true;
+                    if (TraceNow())
+                        VrLog.Info("hover: on raised " + up.Name + " " + up.Kind + " " + (up.Keep.Count > 0 && up.Keep[0] != null ? VrCommands.PathOf(up.Keep[0]) : "?") + " " + up.Rect);
+                }
             if (!onPopup)
             {
                 int before = RaisedParts.Count;
@@ -3730,6 +3735,8 @@ namespace BesiegeVR
             // Windows floated flat in front (the mod list, options, the Home menu) show Besiege's own
             // hover where it is: raised, the mod list's close button drew as a broken square, and
             // its rows' buttons and scrollbar went wrong the same way.
+            if (TraceNow() && menu < 0)
+                VrLog.Info("hover: no menu under " + mouse + " among " + hoverMenus.Count);
             if (menu < 0 || FlatWindow(hoverMenuNames[menu]) || TipsOnly(hoverMenuNames[menu])) return;
             // Its buttons found again twice a second, or when the mouse moves to another menu.
             if (hoverMenus[menu] != scannedMenu || Time.unscaledTime >= rescanAt)
@@ -3754,11 +3761,28 @@ namespace BesiegeVR
                 hover = b;
             }
             if (hover != null) RaiseHover(hover, hoverMenuNames[menu]);
+            if (TraceNow())
+                VrLog.Info("hover: menu " + hoverMenuNames[menu] + " " + mr + " of " + hoverButtons.Count + " buttons: " +
+                           (hover != null ? VrCommands.PathOf(hover) : "none") + ", raised " + RaisedParts.Count);
         }
 
         // Menus whose tips rise but not the button under the mouse: the win panel's buttons grow in
         // place (VrPanes.TuckButtons), and its challenge icons' tips (No damage, Vanilla) rise in
         // front of it instead of growing the panel.
+        // BESIEGEVR_TRACE_HOVER: at most one hover trace line of each kind a second.
+        static float traceAt;
+        static int traceFrame;
+        static readonly bool traceHover = System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null;
+        static bool TraceNow()
+        {
+            if (!traceHover) return false;
+            if (Time.frameCount == traceFrame) return true;
+            if (Time.unscaledTime < traceAt) return false;
+            traceAt = Time.unscaledTime + 1f;
+            traceFrame = Time.frameCount;
+            return true;
+        }
+
         static bool TipsOnly(string name)
         {
             return name == VrPanes.WinPane;

@@ -67,7 +67,7 @@ namespace BesiegeVR
 
         /// <summary>Metres the title's planets view spans in height, and how far away it sits.</summary>
         public static float TitleSize = 1.6f;
-        public static float TitleDistance = 0.6f;
+        public static float TitleDistance = 1f;
         /// <summary>Metres the title's planets are drawn below eye level's default.</summary>
         public static float TitleLower = 0.3f;
         /// <summary>Metres the moons and planets orbiting the title's planet are brought towards you.</summary>
@@ -101,9 +101,9 @@ namespace BesiegeVR
 
         /// <summary>Draw each Besiege menu on its own, so overlapping menus do not show in each other's panels.</summary>
         public static bool MenusApart = true;
-        // Draw the controllers in the eyes (the runtime's model with BESIEGEVR_OPTIONS=runtime-models,
-        // else a simple stand-in). Off: they lagged the hands and did not help.
-        public static bool DrawControllers = false;
+        // Draw the controllers in the eyes (the runtime's model, else a simple stand-in). On by
+        // default since 2026-12-18 (the player's choice); they lag the hands by a game frame.
+        public static bool DrawControllers = true;
         /// <summary>The controllers' roles swapped: the left hand points, clicks and orbits, the right
         /// one holds Shift, turns the time knob and walks.</summary>
         public static bool LeftHanded = false;
@@ -125,7 +125,7 @@ namespace BesiegeVR
 
         /// <summary>Rearrange the toolbars' buttons into a fan on the screen (VrFanUi), while VR runs.</summary>
         public static bool FanUi = true;
-        public static string FanMenus = "TopBar";
+        public static string FanMenus = "TopBar,BottomBar";
 
         /// <summary>
         /// Report each button of the HUD menus named in ButtonMenus as its own pane, grouped by

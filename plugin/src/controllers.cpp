@@ -364,6 +364,15 @@ struct Controllers::Impl {
     // gets a position from a simple arm: a shoulder below and beside the head, turned with
     // the head's heading, and a forearm along the controller. Without this it sits wherever
     // the runtime parks it -- Monado puts it 1.2 m above the tracking origin.
+    // Logs why the rays are shown or not, once each time that changes (they went missing on
+    // Monado's qwerty driver with nothing in the log).
+    std::string raysWhy;
+    void noteRays(const char* why) {
+        if (raysWhy == why) return;
+        raysWhy = why;
+        fprintf(stderr, "[vr] rays: %s\n", why);
+    }
+
     void armModel(int h, XrPosef& pose) const {
         V3 forward = rotate(head.orientation, {0, 0, -1});
         forward.y = 0;
@@ -727,6 +736,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     m.head = head;
     m.haveHead = true;
     if (!focused || !window) {
+        m.noteRays(focused ? "no game window" : "not focused or the game stalled");
         m.releaseAll();
         return;
     }
@@ -734,7 +744,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
     sync.countActiveActionSets = 1;
     sync.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions(m.session, &sync))) {
+    XrResult synced = xrSyncActions(m.session, &sync);
+    if (XR_FAILED(synced)) {
+        m.noteRays("xrSyncActions failed");
         out.keys = m.keys;
         return;
     }
@@ -746,6 +758,12 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         located[h] = m.locateAim(h, time, space, aimPose[h]);
         if (located[h]) hit[h] = Impl::hitTest(aimPose[h], panes);
         out.ray[h] = located[h];
+        if (h == 1) {
+            char why[96];
+            snprintf(why, sizeof why, "%s%s%s", located[0] ? "" : "left aim not located ",
+                     located[1] ? "" : "right aim not located ", synced == XR_SESSION_NOT_FOCUSED ? "(actions unfocused)" : "");
+            m.noteRays(why[0] ? why : "shown");
+        }
         out.rayPose[h] = aimPose[h];
         out.rayLength[h] = located[h] && hit[h].pane >= 0 ? hit[h].t : kRayLength;
         if (hit[h].pane >= 0) out.hovered[h] = handleMenu(panes[size_t(hit[h].pane)].name);
@@ -947,8 +965,17 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             m.lastY = y;
         }
         {
+            // A press goes where the ray is, whatever moved the pointer since: the mouse moved by
+            // hand (on Monado's qwerty driver it is in Monado's own window) left it off the game,
+            // and the click landed there.
+            auto warpForPress = [&](bool down) {
+                if (!down && m.input) m.input->moveTo(window, x, y);
+            };
             float t = m.getFloat(m.trigger, driving);
-            if (t > kPressAt) m.setButton(m.triggerDown[driving], 1, true);
+            if (t > kPressAt) {
+                warpForPress(m.triggerDown[driving]);
+                m.setButton(m.triggerDown[driving], 1, true);
+            }
             else if (t < kReleaseAt) m.setButton(m.triggerDown[driving], 1, false);
             float g = m.getFloat(m.squeeze, driving);
             if (world == kRight) {
@@ -957,6 +984,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                 m.setButton(m.squeezeDown[driving], 3, false);
                 deleting = m.deleteKeys.down ? g > kReleaseAt : g > kPressAt;
             } else if (g > kPressAt) {
+                warpForPress(m.squeezeDown[driving]);
                 m.setButton(m.squeezeDown[driving], 3, true);
             } else if (g < kReleaseAt) {
                 m.setButton(m.squeezeDown[driving], 3, false);
@@ -1014,7 +1042,9 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
     }
 
     m.simulateKey.set(m.input, m.getBool(m.simulate, kRight));
-    m.closeKey.set(m.input, m.getBool(m.close, -1));
+    // Only the other hand's menu button is Escape: the pointing hand's shows the mod's keyboard
+    // (VrKeyboard reads it from the pad bits below).
+    m.closeKey.set(m.input, m.getBool(m.close, kLeft));
     m.rotateKey.set(m.input, m.getBool(m.rotateAction, kRight));
     m.flipKey.set(m.input, m.getBool(m.simulate, kLeft));
     // The walking hand's stick click does nothing: holding the pointing hand's stick resets the camera.

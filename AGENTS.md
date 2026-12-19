@@ -68,6 +68,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrProf.cs                 BESIEGEVR_PROFILE: the mod's frame time by section (=alloc: and garbage), spike frames
     VrGameKeys.cs             the controllers' Besiege keys (Space, Escape, Delete, F1, Rotate), pressed in the game
     VrKeyMenu.cs              while simulating, a menu of the machine's keys as Besiege's key caps; a click holds the key
+    VrKeyboard.cs             a keyboard in VR (HUD/VRKeyboard): types into Besiege's fields and the chat
     VrGodTools.cs             god tools: bats along both grips, wind along the pointing ray, meteor, sun ray
     VrGodButtons.cs           the god tools as Besiege-style god toggles ("VR GOD") in the settings fold-out
     VrBoxSelect.cs            box selection in 3D: a pyramid from the hand between the ray at the press and the ray now
@@ -82,8 +83,8 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrTestCommands.cs         BESIEGEVR_CMD=1: commands from cmd.txt for a test game kept running (tools/testgame.sh)
   Rulers/                     blocks.txt, level-objects.txt, fields.txt: each number box's ruler
   Icons/                      god-<tool>.png: the VR GOD buttons' glyphs (256 px, white on clear)
-loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode)
-                              and Application.OpenURL, starts BesiegeVR.dll; in Assembly-CSharp
+loader/Loader.cs              UnityDoorstop's target: patches Input..cctor, Input.GetKey/Down/Up(KeyCode),
+                              GetMouseButton/Down/Up and inputString (the VR keyboard), Application.OpenURL, starts BesiegeVR.dll; in Assembly-CSharp
                               MKey.get_Value (analogue keys), and for tests only
                               (BESIEGEVR_TEST_NOWORKSHOP=1) WorkshopModSource.GetMods
 third_party/doorstop/         libdoorstop.so and run_besiegevr.sh (Linux); windows/: winhttp.dll and
@@ -389,9 +390,9 @@ frustum through the quad's corners). The two pictures go into the window as pane
 as quad layers the runtime places it every display frame. A drawn model bumps `u`, so the
 plugin copies it every frame.
 
-**Controllers are not drawn by default** (`drawControllers` in settings.txt). Drawn in the
-eyes, they were a game frame behind the hand, which on the headset looked laggy and helped
-nobody point. When on: the plugin sends each grip pose, and the runtime's own controller model
+**Controllers are drawn by default** (`drawControllers` in settings.txt; off until 2026-12-18,
+when the player chose it on). Drawn in the eyes, they are a game frame behind the hand, which on
+the headset can look laggy. When on: the plugin sends each grip pose, and the runtime's own controller model
 when it has one (XR_EXT_render_model; SteamVR; on by default since nothing recorded why it was
 opt-in, `no-runtime-models` in `BESIEGEVR_OPTIONS` turns it off);
 the mod draws it into the eyes only, never into the flat view or the physics. Besiege moves the
@@ -463,7 +464,9 @@ behind it.
 
 **The button under the mouse rises in every Besiege mesh menu**, not only on the fanned bars:
 the level editor's window, options, the block mapper, the title's corners. The smallest menu
-under the mouse is searched for its buttons (`VrFanUi.FindMenuHover`, rescanned twice a
+under the mouse is searched for its buttons (the controllers' bindings panels left out: they lie in the
+window over the level editor's object list, and its first three rows neither rose nor showed a model;
+`VrFanUi.FindMenuHover`, rescanned twice a
 second; a collider over a quarter of the menu and most of it both ways is a click-catcher, not a button: by area alone the title's wide ACHIEVEMENTS in its one-row menu was taken for one) and the one
 under the mouse becomes a raised part (`,1,Menu`), drawn alone with its menu's own root hidden
 round it. Their tips (anything named `Tooltip`) are no part of the menu's rectangle
@@ -679,7 +682,15 @@ machine keys included, through those three. The mouse stays XTest: it goes to th
 pointer, which the plugin has just moved onto the game. Simulate (`simulate`, A and X, read from the pointing hand only) and close (`close`, the menu
 button: both hands on the G2's controllers, the left on Touch-style ones whose right menu place is
 the runtime's system button, the Steam Frame's menu (right) and view (left), B on Index, which has
-neither) are OpenXR actions of their own, so SteamVR's binding screen can put them anywhere. A
+neither) are OpenXR actions of their own; Escape is pressed only by the other hand's (the pointing hand's
+shows the mod's keyboard, `VrKeyboard`, read from the pad bits: so Index's right B and the Frame's right
+menu show it, and on Touch-style controllers, whose right menu is unbound, nothing does; on a world's
+islands, the sandboxes' and the expansions', where Escape does nothing, the other hand's menu button
+presses the back arrow, `HUD Cam/BackArrow`, a `StartGameButton`: `OnClicked` then `OnClickReleased`,
+`VrRig.MenuBack`, test command `back`; on the title's sandboxes and expansions views, which are the title
+scene moved by `PlanetSandboxToggler`, its private `backToPlanetObject` (`BACKTOPLANET`, clicked by
+`SendMessage`); on the multiverse screen its BACK, `Canvas/MultiverseMenu/CloseButton`'s `onClick`; on
+the title itself Escape closes the open window), so SteamVR's binding screen can put them anywhere. A
 suggested path a profile lacks makes the runtime refuse the whole profile: the paths are checked
 against Monado's `bindings.json` and Valve's Steam Frame docs (`valve/frame_controller_valve`,
 `XR_VALVE_frame_controller_interaction`). Rotate (`rotate`, B, or Y left-handed; the Frame's d-pad up on
@@ -814,8 +825,9 @@ past the list, and the menu changed size under the pointer.
 default is now 0.62 m out, low and left of the view (the level editor's window stands to the right), at
 1.6 times, with 20 px of room round its icons. The chat (`Canvas_ChatView`) defaults 0.75 m out, left, at
 1.5 times. `kDefaultsRevision` in `default_panes.h`: panes.txt starts with `revision N`, and a file of an
-older revision drops its saved places of the menus in `kRevisedDefaults`, once, so players get a changed
-default. The chat is measured as its container (`CardRect`), no room round it, and moved 120 px in
+older revision drops its saved places of the menus listed in `kRevisedDefaults` with a later revision,
+once, so players get a changed default (revision 3: the title's logo, set 4.4 degrees right, straight
+over the planet, which had looked left of centre under it; and the keyboard). The chat is measured as its container (`CardRect`), no room round it, and moved 120 px in
 from the screen's corner while VR runs (`TuckChat`); its tips opened downwards, under the input bar and
 off the screen (opened upwards, centred, the invite's still ran past the right edge), and open to the
 left of their button over the input bar, inside the container (`TooltipUIAuto.Direction`,
@@ -1094,6 +1106,20 @@ as it was along the title camera, facing the head (`FaceSun`, put back with `Unf
 Either expansion may be missing (Besiege destroys a world not owned, `DestroyOnMissingDlc`): the orbits
 are set up with whatever is left, and every lookup of an expansion, the sun or the black hole is
 null-safe and done once a scene. `BESIEGEVR_TEST_NODLC` removes both expansions on the title.
+**The expansions' islands are seen as the other worlds'.** `LevelSelectWater` (Splintered Sea) and
+`LevelSelectSpace` (Broken Beyond) have a perspective camera (`CamRotate/Main Camera`), so the mod took
+them for levels: the player stood life size at Besiege's camera, 140 m off, and the world pointer set the
+main camera's mask to 0, so Unity's mouse events (a level's only click) hit nothing. While
+`VrRig.DlcIslands()` (those two scenes by name, no title camera, not loading: from an island into a level
+the old scene's name came with the level's camera for a moment, and set up the islands' sea and view on
+the level, which crashed the game in about one load in three) `VrRig.DlcIslandAnchor` gives them the islands' view (the levels'
+middle on Besiege's line of view, level, `titleDistance` back, stick turn and zoom, walk), scaled so the
+farthest level is `DlcSpread` (0.65 m) from the middle: framed as Besiege's camera frames them they spread
+1 m and more, the other worlds 0.34-0.72 m. The pointer keeps the masks there, `VrTitleFx.Update(..., islandsCam)`
+gives them the hit boxes, sea and haze, and the HUD Cam's menus are reported as on the title (`Title_`
+names). The Broken Beyond's name is `KingdomName (1)` beside an inactive `KingdomName`; any
+`KingdomName…` is reported as `Title_KingdomName`, which the plugin places.
+
 **A black sheep floats behind the player on the title** (`VrBlackSheep`): opposite the logo through the
 head, 3 m out at eye height, 1.1 m long, bobbing and turning slowly. It is Besiege's own sheep
 (`SheepV2`, a level prefab already in memory at the title: `sheep/Vis`, `SheepBody`) with its
@@ -1597,6 +1623,52 @@ key, and held at nothing a stick direction's key turned no block (`BESIEGEVR_TES
 a wheel on the starting block 3 s into a level (in the machine's own space: in world space it was out of
 the build zone, which refuses every run without a word), starts a run, holds the wheel's key at that
 value and logs the running copy's `MKey.Value` (the building block's has no input reader and throws).
+
+**A keyboard of the mod's own** (`VrKeyboard`, `HUD/VRKeyboard` in a level, `HUD Cam/VRKeyboard` on the title
+and the islands, pane `Title_VRKeyboard` there, placed higher, clear of the store banner; shown and hidden by the
+pointing hand's menu button, the other hand's staying Escape: no button on the tools bar needed; hidden
+at start, `BESIEGEVR_TEST_KEYBOARD=1` or the test command `keyboard` shows it; not while the simulating
+machine has that button as a key). The key under the pointer rises in front of it as other menus' buttons
+do (`VrFanUi.FindMenuHover`: each key has a collider and an empty `VrKeyButton`, a type named as a
+button; the mouse is muted on the keyboard, so neither takes a click), on its own tile with no dark card
+behind it (`VrRig.Backed`: the card was a second background). It stays over important windows, to type
+into them (the mod list, options, the multiverse menu): `VrAtlas` packs it with the modal window, and
+the plugin counts it with that window for drawing and the controllers (`PaneTarget::overModal`) without
+it opening the modal state itself, and draws it after the other menus: drawn before the mod list, the
+window covered its top rows. Beside the options window (2059 x 1312) it did not fit, and the packer's one
+common cap shrank both to 0.6, the window blurred; over a modal window the keyboard alone is packed at
+the largest of 1, 0.75 ... 0.3 of its size that leaves the window whole (`VrAtlas.keyboardScale`). A key grows by 6 px a side in the keyboard's own picture (12 was too much); clear specks 6 px out at
+its corners keep its measured rectangle the same, or the plugin moved it as an edge key grew. The
+keyboard shares game pixels with what lies under it (an important window's search and tabs, the fanned
+bars), so the mouse's pixel does not say which the ray is on: the plugin sets bit 21 of the pose
+answer's flags (`kFlagOnKeyboard`, `VrKeyboard.RayOn`) while the pointing ray is on the keyboard or its
+raised key, and only then does the keyboard take presses, mute the game's mouse buttons, count as a
+window (`IsWindow`) or have its keys' colliders on (they lay over the window and took its mouse
+events). While the pointer is on it every camera's `eventMask` is 0 and uGUI's raycasters are off
+(`VrKeyboard.Shield`), put back as it leaves: muted clicks did not stop Unity's mouse events, and the mod
+list's rows under the keys grew and showed tips. `BESIEGEVR_TEST_ONKEYBOARD=1` holds the bit on, for
+tests that click with XTest. Rows of the bars' rounded tiles with labels in Besiege's
+font, letters lower case and upper case while CAPS is lit, SHIFT for one key (upper case, the symbols
+above the digits and punctuation), BACK repeating while held, ENTER, SPACE; black between the keys is
+see-through, as players want it (a dark plate behind the keys was tried and refused). Nothing of another
+menu may show in its pictures: it is always drawn apart, and it and its raised key are drawn alone (`VrKeyboard.RenderAlone`: moved for the render onto layer 31, VrPreview's, and drawn by its own
+camera with that layer only; drawn by every interface camera the multiverse menu, uGUI, showed round the
+risen key). Reported as a window (`IsWindow`: the fanned bars' colliders under its pixels are
+sent away). Default place 35° below the line of sight, 0.62 m out, 0.9 scale (`default_panes.h`). Besiege's
+text fields (`Selectors.TextHolder`) lose focus on any click outside them (`StayFocusedOnClickOutside` is
+false), and a uGUI field on a click on nothing of uGUI's, so the game must never see a click on the keys:
+while the pointer is on the keyboard the loader answers no mouse button (`Loader.MouseMuted`:
+`Input.GetMouseButton*`, and `GetKey*` for `Mouse0-6`, which is how Besiege reads its left button), unless the
+press began off it. The keyboard reads the real button with the mute lifted for its own read and hits its
+keys by its own layout in screen pixels (no colliders, no mouse events). Text goes into the game two ways:
+`Loader.Type` makes `Input.inputString` answer it the next frame, which every Besiege field reads ("\b"
+deletes, "\n" is enter: value boxes, the level editor's snap fields, search fields); and a focused uGUI
+`InputField`, or the open chat while `StatMaster.stopHotkeys` says no other field has the keys, gets it
+through `ProcessEvent` (or its text, unfocused). ENTER sends the chat as Besiege's own Enter does
+(`CanvasInputView.OnEditComplete` needs `GetKeyDown(Return)` that frame, so its controller's `HandleInput`
+and `ResetInputField` are called by reflection). `GetMouseButton*` and `get_inputString` are internal calls;
+the loader gives each a body as it does `OpenURL` (`GiveBody`). Tested on Monado as LAN host: "Hi" with CAPS
+typed and sent in the chat, "2.5" typed into the snap field and committed with ENTER.
 
 **Value boxes drag** (`VrValueDrag`). A trigger press on a Besiege `Selectors.ValueHolder` that travels
 12 px becomes a drag: 70 px a mark along a ruler of values for that box (rotation, position or scale

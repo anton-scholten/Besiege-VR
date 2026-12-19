@@ -479,12 +479,17 @@ namespace BesiegeVR
                         if (!any) continue;
                         // The logo and the corner buttons float with nothing behind them: the
                         // black they are drawn over is see-through, softly at the text's edges.
-                        VrPane t = Add("Title_" + child.name, Pad(r, Margin("Title_" + child.name)), clip, child);
+                        // The Broken Beyond's name is "KingdomName (1)" (an inactive "KingdomName" beside
+                        // it): the plugin places the isle's name by that one name.
+                        string paneName = child.name.StartsWith("KingdomName") ? "Title_KingdomName" : "Title_" + child.name;
+                        VrPane t = Add(paneName, Pad(r, Margin(paneName)), clip, child);
                         if (IsModal(child.name)) ModalOpen = true;
                         // Windows (options, the mod's own) are menus with a background like any
                         // other: see-through, their text floated over the planets unreadably.
                         bool window = child.name == "OptionsMenu" || child.name == VrUpdatePanel.Name;
-                        if (t != null && !window)
+                        // The VR keyboard: see-through as in a level (VrRig), keyed hard, with handles.
+                        if (t != null && child.name == VrKeyboard.Name) t.SeeThrough = true;
+                        else if (t != null && !window)
                         {
                             t.SeeThrough = true;
                             t.SoftKey = true;
@@ -767,6 +772,7 @@ namespace BesiegeVR
                    name.StartsWith("BlockMapper") || name == "KeyMapper" || name == "Snap_left" || name == "Settings" ||
                    IsAchievements(name) ||   // the achievements, from the title or the Home menu
                    name == Multiverse || name == ModMismatch || name == ServerMenu || name == ChatPane ||
+                   VrKeyboard.IsPane(name) && VrKeyboard.RayOn ||   // the bars' buttons under its keys, while the ray is on it
                    name == WinPane;   // over the fanned bars in the window: their colliders took its middle
         }
 

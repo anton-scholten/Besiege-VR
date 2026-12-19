@@ -43,8 +43,24 @@ namespace BesiegeVR
 
         /// <param name="title">The title camera, or null off the title.</param>
         /// <param name="ortho">Its own orthographic setting (the pointer clears the flag).</param>
-        public void Update(Camera title, bool ortho)
+        /// <param name="islandsCam">Off the title, an expansion's islands' camera (perspective): their
+        /// hit boxes, sea and haze as the other worlds' islands have.</param>
+        public void Update(Camera title, bool ortho, Camera islandsCam)
         {
+            if (title == null && islandsCam != null)
+            {
+                if (VrRig.SceneLoads != scanScene)
+                {
+                    scanScene = VrRig.SceneLoads;
+                    nextSlowScan = 0f;
+                }
+                if (Time.unscaledTime < nextSlowScan) return;
+                nextSlowScan = Time.unscaledTime + 2f;
+                LevelHitBoxes();
+                ExtendSea();
+                HorizonHaze(islandsCam);
+                return;
+            }
             if (title == null)
             {
                 Restore();

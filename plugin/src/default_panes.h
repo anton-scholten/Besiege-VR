@@ -11,9 +11,13 @@ namespace bvr {
 // panes.txt records the revision of these defaults it was written with. A saved place of a menu
 // whose default changed in a later revision is dropped once, so players get the new default:
 // revision 2, the small multiplayer menu (it stood on the floor, 1.5 m below the head, small) and
-// the chat (far and small to read).
-inline constexpr int kDefaultsRevision = 2;
-inline constexpr const char* kRevisedDefaults[] = {"AlignBottomRight", "Canvas_ChatView"};
+// the chat (far and small to read); revision 3, the title's logo (4.4 degrees right of straight
+// ahead, where the planet is: the planet looked left of centre) and the VR keyboard (saved where it
+// first opened, before it had a default).
+inline constexpr int kDefaultsRevision = 3;
+struct RevisedDefault { const char* name; int revision; };
+inline constexpr RevisedDefault kRevisedDefaults[] = {
+    {"AlignBottomRight", 2}, {"Canvas_ChatView", 2}, {"Title_TITLE_BIT", 3}, {"VRKeyboard", 3}};
 
 inline constexpr const char* kDefaultPanes = R"(
 AlignBottomRight 0 0.00000 0.00000 1.10000 -0.12000 -0.26000 -0.62000 -0.193157 0.093633 0.018521 0.976514 1.6000
@@ -22,6 +26,8 @@ BottomBar 14 0.00000 -0.26071 1.10000 0.00000 0.35672 -0.18477 -0.300706 0.00000
 CLEAR_LEVEL_WARNING 0 0.00891 0.00636 1.10000 1.39330 -0.56203 0.02487 -0.062952 -0.659604 -0.055594 0.746907 1.0000
 Canvas_Achievement_UI_List 0 0.00000 -0.02254 1.10000 0.00000 -0.13786 -1.10000 -0.062299 0.000000 0.000000 0.998057 1.1112
 Canvas_ChatView 0 0.00000 0.00000 1.10000 -0.22000 -0.08000 -0.75000 -0.050459 0.141996 0.007248 0.988554 1.5000
+VRKeyboard 0 0.00000 0.00000 1.10000 0.00000 -0.36000 -0.51000 -0.302516 -0.000000 -0.000000 0.953144 0.9000
+Title_VRKeyboard 0 0.00000 0.00000 1.10000 0.00000 -0.20000 -0.50000 -0.189100 -0.000000 -0.000000 0.981957 0.9000
 Canvas_ConsoleView 0 -0.30082 0.15781 1.10000 -0.15784 0.03882 -1.13357 -0.008335 0.081194 0.000679 0.996663 1.0000
 Canvas_GenericUIPopup 0 0.00000 0.21089 1.10000 0.38230 -0.39909 -1.11708 0.018102 -0.092147 0.001675 0.995579 1.0000
 Canvas_MultiverseMenu 0 -0.01225 -0.05491 1.10000 -0.06951 -0.31065 -1.09964 -0.114386 0.037487 0.004319 0.992719 1.0000
@@ -91,7 +97,7 @@ Title_THE_DUKE_S_KNOWLEDGE_TT 0 0.00000 -0.31870 1.10000 0.08324 0.28468 -1.0907
 Title_THE_MARTYR_KNIGHTS_TT 0 -0.00016 -0.32125 1.10000 0.07209 -0.24278 -0.94462 -0.125015 -0.037775 -0.004763 0.991424 4.0000
 Title_THE_TOWERING_EYE_TT 0 -0.00024 -0.31416 1.10000 0.07209 -0.24278 -0.94462 -0.125015 -0.037775 -0.004763 0.991424 4.0000
 Title_THE_VENERATED_HEART_TT 0 0.00000 -0.32052 1.10000 0.07209 -0.24278 -0.94462 -0.125015 -0.037775 -0.004763 0.991424 4.0000
-Title_TITLE_BIT 0 -0.00016 0.21926 1.10000 0.06922 0.57576 -0.90705 0.278207 -0.036568 0.010600 0.959766 4.0000
+Title_TITLE_BIT 0 -0.00016 0.21926 1.10000 0.00000 0.57576 -0.90966 0.278207 0.000000 0.000000 0.960519 4.0000
 Title_TOLBRYND_TOOLTIP_TT 0 0.18644 -0.03818 1.10000 0.08730 0.20027 -1.14401 0.086237 -0.037932 0.003286 0.995547 4.0000
 Title_TREE_OF_AKHMORA_TT 0 -0.00024 -0.31743 1.10000 0.07209 -0.24278 -0.94462 -0.125015 -0.037775 -0.004763 0.991424 4.0000
 Title_VALFROSS_TOOLTIP_TT 0 0.18644 -0.04218 1.10000 0.08730 0.20027 -1.14401 0.086237 -0.037932 0.003286 0.995547 4.0000

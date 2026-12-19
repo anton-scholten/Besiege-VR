@@ -39,6 +39,7 @@ struct PaneTarget {
     bool unseen = false;          // hit only: drawn as part of something else (handles painted into their menu)
     int eyeOnly = 0;              // 1 left, 2 right: one eye's half of a stereo pair (a model preview)
     bool modal = false;           // a window that takes all input while open (the Home menu), or part of one
+    bool overModal = false;       // shown and taking input over a modal window, but no modal window itself (the VR keyboard)
     bool back = false;            // seen from behind: turned round to face the head (see xr_core, seenFromBehind)
     std::string popup;            // a popup, or a part raised with one (its hovered toggle): that popup's name
 };

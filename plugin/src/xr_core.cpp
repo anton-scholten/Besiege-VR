@@ -1400,8 +1400,9 @@ struct XrHelper::Impl {
         }
         fclose(f);
         if (revision < kDefaultsRevision) {
-            for (const char* revised : kRevisedDefaults)
-                if (states.erase(revised)) fprintf(stderr, "[vr] %s goes to its new default place\n", revised);
+            for (const RevisedDefault& revised : kRevisedDefaults)
+                if (revised.revision > revision && states.erase(revised.name))
+                    fprintf(stderr, "[vr] %s goes to its new default place\n", revised.name);
             statesDirty = true;
         }
         fprintf(stderr, "[vr] %zu menu places from %s\n", states.size(), statePath.c_str());
@@ -1473,7 +1474,7 @@ struct XrHelper::Impl {
             if (translucentMenu(p) && !roundedMenu(p.name)) translucent.insert(p.name);
         std::vector<PaneTarget> all = targets();
         bool modalUp = false;
-        for (const PaneTarget& t : all) modalUp = modalUp || (t.modal && !t.raised);
+        for (const PaneTarget& t : all) modalUp = modalUp || (t.modal && !t.raised && !t.overModal);
         XrPosef eye;
         eye.position = {view.pos[0], view.pos[1], view.pos[2]};
         eye.orientation = {view.ori[0], view.ori[1], view.ori[2], view.ori[3]};
@@ -1760,6 +1761,7 @@ struct XrHelper::Impl {
     // The controllers' bindings (VRBindings_L, VRBindings_R, the mod's VrBindings; "Title_" before
     // them on the title): beside each controller on its outer side, facing the head, upright, at a
     // fixed size. No handles, no clicks.
+    static bool keyboardPane(const std::string& name) { return name == "VRKeyboard" || name == "Title_VRKeyboard"; }
     static bool handLabels(const std::string& name) {
         const size_t n = name.size();
         return n >= 12 && name.compare(n - 12, 11, "VRBindings_") == 0 && (name[n - 1] == 'L' || name[n - 1] == 'R');
@@ -2068,6 +2070,7 @@ struct XrHelper::Impl {
                 t.height = r.h * k * grow;
                 t.rect = r;
                 t.modal = parent->modal;
+                t.overModal = parent->overModal;
                 out.push_back(t);
                 continue;
             }
@@ -2145,6 +2148,9 @@ struct XrHelper::Impl {
             // submitted without alpha it was a black square round the disc.
             t.seeThrough = p.keyed || translucentMenu(p) || knobDial(p.name);
             t.modal = modalWindow(p.name);
+            // The VR keyboard types into the important window: shown and taking the controllers with
+            // it, but it opens no modal state of its own.
+            if (keyboardPane(p.name)) t.modal = t.overModal = true;
             out.push_back(t);
             if (fixedWindow(p.name) || t.back || viewFixed(p.name) || handLabels(p.name)) continue;  // no handles (none on a back either)
             const bool framed = l->second.framed;
@@ -2348,7 +2354,7 @@ struct XrHelper::Impl {
             // parts on top. The world behind it is darkened by the mod, in the eyes' pictures: a
             // veil quad here was not drawn by Monado past about the view's own angle.
             bool modalUp = false;
-            for (const PaneTarget& t : panes) modalUp = modalUp || (t.modal && !t.raised);
+            for (const PaneTarget& t : panes) modalUp = modalUp || (t.modal && !t.raised && !t.overModal);
             // Only the modal window and its raised parts while one is open: the other menus
             // cannot be used then, and showed through it.
             for (int stage = modalUp ? 1 : 0; stage < (modalUp ? 2 : 1); stage++) {
@@ -2356,10 +2362,16 @@ struct XrHelper::Impl {
             // other menu keeps the game's order: sorting them by distance from the head disagreed
             // with the ray (nearest along the ray) for the bars docked to a hand.
             std::vector<size_t> drawOrder;
+            // Last: the settings fold-out, the multiverse notice, and the VR keyboard with its raised
+            // key, which stands nearer than an important window it types into (quads have no depth:
+            // drawn before it, the mod list covered its top rows).
+            auto last = [&](const PaneTarget& t) {
+                return t.name == "Settings" || t.name == "Multiverse_Notice" || t.overModal;
+            };
             for (size_t i = 0; i < panes.size(); i++)
-                if (panes[i].name != "Settings" && panes[i].name != "Multiverse_Notice") drawOrder.push_back(i);
+                if (!last(panes[i])) drawOrder.push_back(i);
             for (size_t i = 0; i < panes.size(); i++)
-                if (panes[i].name == "Settings" || panes[i].name == "Multiverse_Notice") drawOrder.push_back(i);
+                if (last(panes[i])) drawOrder.push_back(i);
             for (int pass = 0; pass < 2; pass++) {
                 for (size_t oi = 0; oi < drawOrder.size(); oi++) {
                     const PaneTarget& t = panes[drawOrder[oi]];
@@ -2584,7 +2596,7 @@ struct XrHelper::Impl {
         for (const PaneTarget& t : panes)
             if (t.modal) modal.push_back(t);
         bool modalUp = false;
-        for (const PaneTarget& t : modal) modalUp = modalUp || !t.raised;
+        for (const PaneTarget& t : modal) modalUp = modalUp || (!t.raised && !t.overModal);
         if (modalUp != modalLogged) {
             modalLogged = modalUp;
             fprintf(stderr, "[vr] modal window %s\n", modalUp ? "open: the rest dimmed, input to it only" : "closed");
@@ -2655,6 +2667,12 @@ struct XrHelper::Impl {
             const std::string& n = result.hovered[result.pointHand];
             for (const PaneTarget& t : panes)
                 if (!n.empty() && t.name == n && (t.name == "UpBottomBar_skins" || t.popup == "UpBottomBar_skins")) barFlags |= kFlagOnSkins;
+        }
+        // The VR keyboard shares game pixels with what lies under it (an important window's top, the
+        // fanned bars): the mod takes the mouse for the keyboard only while the ray is on it.
+        {
+            const std::string& n = result.hovered[result.pointHand];
+            if (keyboardPane(n) || n.rfind("UpVRKeyboard", 0) == 0 || n.rfind("UpTitle_VRKeyboard", 0) == 0) barFlags |= kFlagOnKeyboard;
         }
         const float orbit[2] = {result.orbitX, result.orbitY};
         uint8_t bound[28];

@@ -9,7 +9,7 @@ namespace BesiegeVR
     /// <summary>The mod's version. A GitHub release tagged vX.Y.Z above it is offered as an update.</summary>
     public static class VrVersion
     {
-        public const string Current = "0.1.0";
+        public const string Current = "1.0.0";
         public const string Repository = "anton-scholten/Besiege-VR";
         public const string RepositoryUrl = "https://github.com/" + Repository;
     }

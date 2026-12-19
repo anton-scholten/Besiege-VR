@@ -45,11 +45,18 @@ namespace BesiegeVR
         static float cap = NoCap;
         const float NoCap = float.MaxValue;
 
+        // The VR keyboard over an important window is packed at this share of its size, the largest of
+        // KeyboardScales that leaves the window whole: shrunk with it to one cap, the options window
+        // came out at 0.6 and blurred. Its keys are large; it reads well at half.
+        static float keyboardScale = 1f;
+        static readonly float[] KeyboardScales = { 1f, 0.75f, 0.6f, 0.5f, 0.4f, 0.3f };
+
         static float PaneScale(VrPane p, float side)
         {
-            if (side >= NoCap) return 1f;
+            float k = VrKeyboard.IsPane(p.Name) || p.Lift > 0 && VrKeyboard.IsPane(p.Parent) ? keyboardScale : 1f;
+            if (side >= NoCap) return k;
             float own = Mathf.Sqrt(Mathf.Max(1f, p.Rect.width * p.Rect.height));
-            return Mathf.Min(1f, side / own);
+            return Mathf.Min(k, side / own);
         }
 
         public static void Pack(List<VrPane> panes, VrLayout layout)
@@ -63,13 +70,24 @@ namespace BesiegeVR
             foreach (VrPane p in panes)
             {
                 p.Atlas = new Rect();
-                // The controllers' bindings stay beside them while a modal window is open.
-                if (modal && !ModalPane(p.Name) && !(p.Lift > 0 && ModalPane(p.Parent)) && p.Name.IndexOf(VrBindings.Prefix, System.StringComparison.Ordinal) < 0) continue;
+                // The controllers' bindings stay beside them while a modal window is open, and the VR
+                // keyboard (and its raised key) stays to type into it.
+                if (modal && !ModalPane(p.Name) && !(p.Lift > 0 && (ModalPane(p.Parent) || VrKeyboard.IsPane(p.Parent))) &&
+                    !VrKeyboard.IsPane(p.Name) && p.Name.IndexOf(VrBindings.Prefix, System.StringComparison.Ordinal) < 0) continue;
                 order.Add(p);
             }
             order.Sort(TallerFirst);
             column = layout.FreeColumn;
             strip = layout.FreeStrip;
+            keyboardScale = 1f;
+            bool keyboard = false;
+            foreach (VrPane p in order) keyboard = keyboard || VrKeyboard.IsPane(p.Name);
+            if (modal && keyboard)
+                foreach (float k in KeyboardScales)
+                {
+                    keyboardScale = k;
+                    if (PlaceAfresh(NoCap)) break;
+                }
 
             // Keep the last cap while it works and neither none nor a clearly larger one does.
             float last = cap, next;

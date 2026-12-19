@@ -34,6 +34,78 @@ namespace BesiegeVR
         readonly VrSliderLines sliderLines = new VrSliderLines();
         readonly VrSubButtons subButtons = new VrSubButtons();
         readonly VrKeyMenu keyMenu = new VrKeyMenu();
+        readonly VrKeyboard keyboard = new VrKeyboard();
+
+        // The other hand's menu button is Escape (the plugin), which closes Besiege's windows. Where
+        // Escape does nothing it presses the screen's own back button, as a click on it does: on a
+        // world's islands the back arrow (`HUD Cam/BackArrow`, a StartGameButton); on the title's
+        // sandboxes and expansions views (the title scene, moved by PlanetSandboxToggler) its
+        // `backToPlanetObject`; on the multiverse screen its BACK (`Canvas/MultiverseMenu/CloseButton`).
+        bool otherMenuWas;
+        StartGameButton backArrow;
+        PlanetSandboxToggler toggler;
+        GameObject backToPlanet;
+        UnityEngine.UI.Button multiverseBack;
+        int backScene = -1;
+
+        void MenuBack(uint pad)
+        {
+            int hand = VrSettings.LeftHanded ? 1 : 0;
+            bool menu = VrPad.Held(pad, hand, 5);
+            bool pressed = menu && !otherMenuWas;
+            otherMenuWas = menu;
+            if (pressed) MenuBack();
+        }
+
+        /// <summary>The screen's back button, where Escape does nothing (the test command `back`).</summary>
+        public void MenuBack()
+        {
+            if (VrPanes.ModalOpen || StartGameButton.isLoadingLevel) return;
+            if (backScene != SceneLoads)
+            {
+                // Looked up once a scene.
+                backScene = SceneLoads;
+                GameObject b = GameObject.Find("HUD Cam/BackArrow");
+                backArrow = b != null ? b.GetComponent<StartGameButton>() : null;
+                toggler = Object.FindObjectOfType<PlanetSandboxToggler>();
+                backToPlanet = null;
+                if (toggler != null)
+                {
+                    System.Reflection.FieldInfo f = typeof(PlanetSandboxToggler).GetField("backToPlanetObject",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    backToPlanet = f != null ? f.GetValue(toggler) as GameObject : null;
+                }
+                GameObject mb = GameObject.Find("Canvas/MultiverseMenu/CloseButton");
+                multiverseBack = mb != null ? mb.GetComponent<UnityEngine.UI.Button>() : null;
+            }
+            if (IslandsShown() && backArrow != null && backArrow.gameObject.activeInHierarchy)
+            {
+                VrLog.Info("menu button: back to the title");
+                backArrow.OnClicked();
+                backArrow.OnClickReleased();
+                return;
+            }
+            if (backToPlanet != null && backToPlanet.activeInHierarchy)
+            {
+                ClickBehaviour click = backToPlanet.GetComponentInChildren<ClickBehaviour>();
+                VrLog.Info("menu button: back to the planet (" + (click != null ? VrName.Of(click.gameObject) : "no button") + ")");
+                if (click != null)
+                {
+                    // By message: the subclass's OnClicked (SandboxToggleButton) whether or not it overrides.
+                    click.gameObject.SendMessage("OnClicked", SendMessageOptions.DontRequireReceiver);
+                    click.gameObject.SendMessage("OnClickReleased", SendMessageOptions.DontRequireReceiver);
+                }
+                return;
+            }
+            if (multiverseBack != null && multiverseBack.gameObject.activeInHierarchy && multiverseBack.interactable)
+            {
+                VrLog.Info("menu button: back from the multiverse");
+                multiverseBack.onClick.Invoke();
+            }
+        }
+
+        /// <summary>Shows or hides the VR keyboard (the test command `keyboard`).</summary>
+        public void ToggleKeyboard() { keyboard.Toggle(); }
         // BESIEGEVR_TRACE_HOVER: every 2 s, the block Besiege has under the mouse, whether it
         // thinks a menu covers the mouse (AddPiece.hudOccluding), and the mouse: for the hover
         // highlight in build mode.
@@ -906,7 +978,7 @@ namespace BesiegeVR
                 timer.Start();
                 linkNotice.Update();
                 VrProf.Start();
-                panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null);
+                panes = VrPanes.Detect(new Rect(0f, 0f, Screen.width, Screen.height), GameViewShown, titleCamera != null || DlcIslands());
                 // On the screen every menu is already in the picture; separate copies would cover it.
                 if (screenMode) panes.RemoveAll(IsNotGameView);
                 // The world pointer's pixel first: raised parts come and go with the pointer, and
@@ -928,8 +1000,11 @@ namespace BesiegeVR
                     // its button under the mouse rises too.
                     // Not the level settings: Besiege lights its rows itself, and risen on a card the
                     // last of its rules (a masked, scrolling list) showed the wrong row.
+                    // Nor the controllers' bindings panels: drawn in the window over the level editor's
+                    // object list (its first three rows), the smaller panel was taken for the menu under
+                    // the mouse, it has no buttons, and those objects neither rose nor showed a model.
                     if (p.Root != null && p.Menu == null && p.Group.Length == 0 && p.Lift == 0 && !IsFanMenu(p.Name) &&
-                        p.Name != "LEVEL_SETTINGS")
+                        p.Name != "LEVEL_SETTINGS" && p.Name.IndexOf(VrBindings.Prefix, System.StringComparison.Ordinal) < 0)
                         fanUi.AddHoverMenu(p.Root, p.Name, p.Rect);   // the win panel: its tips only (VrFanUi.TipsOnly)
                 }
                 VrProf.Mark("hovermenus");
@@ -960,7 +1035,7 @@ namespace BesiegeVR
                 panel.Reconcile(!GameViewShown, Pointing(), layout.PointerViewport());
                 VrProf.Mark("panel");
                 pace.Update(Link.RefreshRate);
-                titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera));
+                titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera), titleCamera == null && DlcIslands() ? Camera.main : null);
                 VrProf.Mark("titlefx");
                 if (menusChanged) VrPad.FindCaps();
                 closeButtons.Update(menusChanged);
@@ -968,6 +1043,8 @@ namespace BesiegeVR
                 noDrag.Update(menusChanged);
                 subButtons.Update(fanUi);
                 keyMenu.Update();
+                keyboard.Update(!screenMode, titleCamera != null || IslandsShown(), Link.Pad, Link.Flags, keyMenu.Keys);
+                MenuBack(Link.Pad);
                 godButtons.Update();
                 bindings.Update(VrSettings.ShowBindings && !screenMode, titleCamera != null && !IslandsShown(), IslandsShown(),
                                 MouseOnMenu(), sizeHeld, freeView, Link.Pad, keyMenu.Keys);
@@ -1584,6 +1661,7 @@ namespace BesiegeVR
                 float near = titleFx.NearestWorldMetres(titleCamera);
                 return near > 0.2f ? Mathf.Min(VrSettings.TitleDistance, near) : VrSettings.TitleDistance;
             }
+            if (DlcIslands()) return VrSettings.TitleDistance;   // an expansion's islands
             if (MouseOrbit.hasInstance() && MouseOrbit.Instance.distance > 0f)
                 return MouseOrbit.Instance.distance / Mathf.Max(CurrentScale(), 0.01f);
             return 0f;
@@ -1649,6 +1727,7 @@ namespace BesiegeVR
             valueDrag.Restore();
             godButtons.Restore();
             keyMenu.Restore();
+            keyboard.Restore();
             fanUi.Restore();
             fanShown = false;
             fanUi.Arcs.Restore();
@@ -1730,6 +1809,24 @@ namespace BesiegeVR
                     camExtraFar.Add(extra);
                 }
             }
+            else if (DlcIslands() && anchor != null)
+            {
+                // The expansions' islands (LevelSelectWater, LevelSelectSpace) are seen through a
+                // perspective camera, so as a level: the player stood life size at Besiege's camera,
+                // 140 m off. They get the islands' view instead (DlcIslandAnchor).
+                TurnIslands();
+                float extra;
+                DlcIslandAnchor(anchor, out anchorPosition, out anchorRotation, out scale, out extra);
+                Walk(anchorRotation, scale);
+                anchorPosition += walked;
+                foreach (Camera c in stack)
+                {
+                    camAnchorPos.Add(anchorPosition);
+                    camAnchorRot.Add(anchorRotation);
+                    camScale.Add(scale);
+                    camExtraFar.Add(extra);
+                }
+            }
             else
             {
                 ComputeAnchor(anchor, out anchorPosition, out anchorRotation, out scale);
@@ -1774,7 +1871,7 @@ namespace BesiegeVR
                 titleFx.FaceHead(titleCamera, anchorPosition + anchorRotation * (head * scale));
             }
             GodTools(unturn, anchorPosition, anchorRotation, scale);
-            if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn, titleCamera != null);
+            if (VrSettings.DrawControllers) hands.Show(Link, anchorPosition, anchorRotation, scale, originPosition, unturn, titleCamera != null || DlcIslands());
             outline.BeginEyes();
             for (int e = 0; e < 2; e++)
             {
@@ -1823,7 +1920,7 @@ namespace BesiegeVR
                 }
                 worldHit = WorldHit(aimLocal, aimTurn);
                 IslandPickCheck();
-                pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null);
+                pointer.Apply(stack, aimOrigins, aimRotations, titleCamera != null || DlcIslands());
                 // A handle held: dragged here along the ray, with the pointer aimed (VrGizmos.Drag).
                 if (titleCamera == null)
                 {
@@ -1977,7 +2074,7 @@ namespace BesiegeVR
         {
             // The machine keys float as their keys, like the bars' buttons (VrKeyMenu).
             for (int i = 0; i < panes.Count; i++)
-                if (panes[i].Name == VrKeyMenu.Name) panes[i].SeeThrough = true;
+                if (panes[i].Name == VrKeyMenu.Name || VrKeyboard.IsPane(panes[i].Name)) panes[i].SeeThrough = true;
             if (!VrSettings.FanUi) return;
             int count = panes.Count;
             // The fanned bars float as their buttons, without the black between them.
@@ -2056,6 +2153,13 @@ namespace BesiegeVR
                     raisedDrawn.Add(r.Name);
                     continue;
                 }
+                // A key of the VR keyboard is drawn alone, by its own camera: with the interface's
+                // cameras, Unity UI under it (the multiverse menu) showed round the risen key.
+                if (VrKeyboard.IsPane(r.Parent) && r.Keep.Count > 0 && keyboard.RenderAlone(apartTexture, r.Keep[0]))
+                {
+                    CopyRaised(r);
+                    continue;
+                }
                 raisedHidden.Clear();
                 HideAllBut(hud, raisedKeep);
                 HideAllBut(tips, raisedKeep);
@@ -2080,14 +2184,20 @@ namespace BesiegeVR
                 foreach (Renderer h in raisedHidden)
                     if (h != null) h.enabled = true;
                 raisedHidden.Clear();
-                int x = Mathf.Clamp((int)r.Rect.x, 0, apartTexture.width - 1);
-                int w = Mathf.Clamp((int)r.Rect.width, 1, apartTexture.width - x);
-                int top = Mathf.Clamp((int)r.Rect.y, 0, apartTexture.height - 1);
-                int h2 = Mathf.Clamp((int)r.Rect.height, 1, apartTexture.height - top);
-                RenderTexture own = OwnTexture(r.Name, w, h2);
-                Graphics.CopyTexture(apartTexture, 0, 0, x, apartTexture.height - top - h2, w, h2, own, 0, 0, 0, 0);
-                raisedDrawn.Add(r.Name);
+                CopyRaised(r);
             }
+        }
+
+        // The raised part's rectangle of the one-menu picture into a picture of its own.
+        void CopyRaised(VrFanUi.Raised r)
+        {
+            int x = Mathf.Clamp((int)r.Rect.x, 0, apartTexture.width - 1);
+            int w = Mathf.Clamp((int)r.Rect.width, 1, apartTexture.width - x);
+            int top = Mathf.Clamp((int)r.Rect.y, 0, apartTexture.height - 1);
+            int h2 = Mathf.Clamp((int)r.Rect.height, 1, apartTexture.height - top);
+            RenderTexture own = OwnTexture(r.Name, w, h2);
+            Graphics.CopyTexture(apartTexture, 0, 0, x, apartTexture.height - top - h2, w, h2, own, 0, 0, 0, 0);
+            raisedDrawn.Add(r.Name);
         }
 
         readonly List<Vector3> shiftedFrom = new List<Vector3>();
@@ -2133,6 +2243,8 @@ namespace BesiegeVR
             if (r.Parent == "Title_KingdomName" || r.Parent.StartsWith("Title_") && r.Parent.EndsWith("_TT")) return false;
             // A tip whose text runs out of its own bubble (symmetry's pivot) gets the card anyway.
             if (r.Linear) return false;   // the value ruler: nothing behind its ticks
+            // A key of the VR keyboard rises on its own rounded tile: a card behind it was a second background.
+            if (VrKeyboard.IsPane(r.Parent)) return false;
             if (r.Backing) return true;
             return (r.Kind == "tip" || r.Kind == "hover") && !IsFanMenu(r.Parent) && r.Parent != "Settings";
         }
@@ -2289,7 +2401,8 @@ namespace BesiegeVR
             foreach (VrFanUi.Raised r in fanUi.RaisedParts) Kept(r, raisedKeep);
             // The win screen's panel is always drawn apart: cut from the shared picture it showed the
             // trumpets and Besiege's dark backdrop.
-            if (apartMenus.Count < 2 && raisedKeep.Count == 0 && !unpacked && !VrPanes.WinShowing) return;
+            // So is the VR keyboard: cut from the shared picture, the Unity UI under it showed in it.
+            if (apartMenus.Count < 2 && raisedKeep.Count == 0 && !unpacked && !VrPanes.WinShowing && !keyboard.Shown) return;
             EnsureApartTexture();
             // The HUD's other children, reported as no menu, are drawn in none: one of them left a
             // dark band along the bottom of the block bar's picture.
@@ -2377,7 +2490,9 @@ namespace BesiegeVR
                     r.enabled = false;
                     hiddenMenus.Add(r);
                 }
-                foreach (Camera c in uiStack)
+                // The VR keyboard alone, by its own camera: nothing of the game can show in it.
+                if (keyboard.Owns(menu)) keyboard.RenderAlone(apartTexture, menu);
+                else foreach (Camera c in uiStack)
                 {
                     // Not the uGUI windows' camera: the title's achievements list showed inside
                     // the logo's and both corner menus' pictures. The clearing camera stays: without
@@ -2813,8 +2928,8 @@ namespace BesiegeVR
                 islandViewSet = false;
                 walked = Vector3.zero;   // a world entered: its default view, wherever the player walked last time
             }
-            if (titleCamera == null) return;
-            if (!Leveled(titleCamera.transform))
+            if (titleCamera == null && !DlcIslands()) return;
+            if (titleCamera != null && !Leveled(titleCamera.transform))
             {
                 TurnPlanets();
                 return;
@@ -2860,8 +2975,80 @@ namespace BesiegeVR
             {
                 islandViewSet = true;
                 islandSetAt = -1f;
-                VrLog.Info("islands: view on " + islandTarget + " (" + n + " levels), scale " + islandScale);
+                VrLog.Info("islands: view on " + islandTarget + " (" + n + " levels), scale " + islandScale + ", levels within " + (LevelSpread(islandTarget) / islandScale).ToString("F2") + " m");
             }
+        }
+
+        /// <summary>
+        /// The expansions' islands, as the other worlds' (TitleAnchor's islands view): level, from
+        /// Besiege's line of view through the middle of the levels, as far back as `titleDistance`
+        /// at a scale that frames them as Besiege's camera does (the height its view spans there
+        /// over `titleSize`), turned and zoomed by the right stick. Fixed a second after entering.
+        /// </summary>
+        void DlcIslandAnchor(Camera cam, out Vector3 position, out Quaternion rotation, out float scale, out float extraFar)
+        {
+            Transform t = cam.transform;
+            if (!islandViewSet)
+            {
+                if (islandSetAt < 0f || Time.unscaledTime - islandSetAt > 5f) islandSetAt = Time.unscaledTime;
+                Vector3 sum = Vector3.zero;
+                int n = 0;
+                foreach (LoadALevel l in Object.FindObjectsOfType<LoadALevel>())
+                {
+                    if (!l.gameObject.activeInHierarchy) continue;
+                    sum += l.transform.position;
+                    n++;
+                }
+                Vector3 target = t.position + t.forward * 100f;
+                if (n > 0)
+                {
+                    // The levels' middle, where Besiege's line of view meets their height.
+                    Vector3 m = sum / n;
+                    float along = Mathf.Abs(t.forward.y) > 0.05f ? (m.y - t.position.y) / t.forward.y : Vector3.Distance(t.position, m);
+                    Vector3 onLine = t.position + t.forward * Mathf.Max(1f, along);
+                    target = new Vector3(m.x, onLine.y, m.z);
+                }
+                float d = Vector3.Distance(t.position, target);
+                islandScale = 2f * d * Mathf.Tan(Mathf.Clamp(cam.fieldOfView, 5f, 120f) * 0.5f * Mathf.Deg2Rad) / Mathf.Max(0.1f, VrSettings.TitleSize);
+                // Their levels spread wider than the other worlds' (about 1 m framed so, against
+                // 0.34-0.72 m): shrunk until they reach no further than DlcSpread, the view as near.
+                islandScale = Mathf.Max(islandScale, LevelSpread(target) / DlcSpread);
+                islandForward = t.forward;
+                islandForwardYaw = t.eulerAngles.y;
+                islandTarget = target;
+                if (Time.unscaledTime - islandSetAt > 1f)
+                {
+                    islandViewSet = true;
+                    islandSetAt = -1f;
+                    VrLog.Info("islands: expansion's view on " + islandTarget + " (" + n + " levels), scale " + islandScale + ", levels within " + (LevelSpread(islandTarget) / islandScale).ToString("F2") + " m");
+                }
+            }
+            scale = islandScale;
+            Quaternion turn = Quaternion.Euler(0f, islandYaw, 0f);
+            rotation = Quaternion.Euler(0f, islandForwardYaw + islandYaw, 0f);
+            float back = VrSettings.TitleDistance * scale * islandZoom;
+            position = islandTarget - turn * islandForward * back + Vector3.up * (VrSettings.TitleLower * scale);
+            // The sea copied out to the horizon (VrTitleFx.ExtendSea) is that far off.
+            extraFar = Mathf.Max(0f, VrTitleFx.SeaReach + back - cam.farClipPlane);
+            TitleEye = position;
+            TitleScale = scale;
+            TitleFar = cam.farClipPlane + extraFar;
+        }
+
+        const float DlcSpread = 0.65f;   // metres from the middle to the farthest level, expansions' islands
+
+        // Game units from `middle` (level) to the farthest level of the islands shown.
+        static float LevelSpread(Vector3 middle)
+        {
+            float far = 0f;
+            foreach (LoadALevel l in Object.FindObjectsOfType<LoadALevel>())
+            {
+                if (!l.gameObject.activeInHierarchy) continue;
+                Vector3 d = l.transform.position - middle;
+                d.y = 0f;
+                far = Mathf.Max(far, d.magnitude);
+            }
+            return far;
         }
 
         static float[] TestStick()
@@ -3365,6 +3552,19 @@ namespace BesiegeVR
         static bool islandsShown;
 
         // A world's islands (LevelSelect*), worked out once a scene: the name is a new string a read.
+        /// <summary>
+        /// An expansion's islands (Splintered Sea, Broken Beyond), settled: seen through a perspective
+        /// camera, given the islands' view (DlcIslandAnchor). Never while a scene loads: from an
+        /// island into a level the old scene's name came with the level's camera, and the islands'
+        /// sea, haze and anchor were set up on the level.
+        /// </summary>
+        bool DlcIslands()
+        {
+            if (titleCamera != null || Loading()) return false;
+            string scene = Application.loadedLevelName;
+            return scene == "LevelSelectWater" || scene == "LevelSelectSpace";
+        }
+
         static bool IslandsShown()
         {
             int level = Application.loadedLevel;

@@ -12,6 +12,7 @@
 // besiege-vr/loader.log in the user's config folder.
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Reflection;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -77,6 +78,7 @@ namespace BesiegeVRLoader
                     Instruction.Create(OpCodes.Call, ue.MainModule.Import(ready)));
                 PatchOpenURL(ue, self);
                 PatchKeys(ue, self);
+                PatchMouseAndText(ue, self);
 
                 MemoryStream ms = new MemoryStream();
                 ue.Write(ms);
@@ -315,6 +317,133 @@ namespace BesiegeVRLoader
             {
                 Log("Input keys not patched: " + e.Message);
             }
+        }
+
+        /// <summary>
+        /// The mod's keyboard in VR: while the pointer is on it the game must not see the click
+        /// (a Besiege text field, and a uGUI one, lose focus on any click outside them), and what it
+        /// types reaches every Besiege text field through Input.inputString. GetMouseButton,
+        /// GetMouseButtonDown and GetMouseButtonUp(int) answer false while MouseMuted; GetKey and
+        /// friends do for the mouse's KeyCodes (Besiege reads its left button as KeyCode.Mouse0);
+        /// get_inputString answers the mod's typed text in the frame it is typed. Any failure leaves
+        /// them as they were.
+        /// </summary>
+        static void PatchMouseAndText(AssemblyDefinition ue, ModuleDefinition self)
+        {
+            try
+            {
+                TypeDefinition input = ue.MainModule.GetType("UnityEngine.Input");
+                TypeDefinition time = ue.MainModule.GetType("UnityEngine.Time");
+                MethodDefinition frameCount = null;
+                foreach (MethodDefinition m in time.Methods)
+                    if (m.Name == "get_frameCount") frameCount = m;
+                MethodDefinition mutedButton = null, mutedKey = null, typed = null;
+                foreach (MethodDefinition m in self.GetType("BesiegeVRLoader.Loader").Methods)
+                {
+                    if (m.Name == "MutedButton") mutedButton = m;
+                    if (m.Name == "MutedKey") mutedKey = m;
+                    if (m.Name == "TypedText") typed = m;
+                }
+                int patched = 0;
+                List<MethodDefinition> methods = new List<MethodDefinition>(input.Methods);
+                foreach (MethodDefinition m in methods)
+                {
+                    bool button = (m.Name == "GetMouseButton" || m.Name == "GetMouseButtonDown" || m.Name == "GetMouseButtonUp") &&
+                                  m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.Int32";
+                    bool key = (m.Name == "GetKey" || m.Name == "GetKeyDown" || m.Name == "GetKeyUp") &&
+                               m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "UnityEngine.KeyCode";
+                    bool text = m.Name == "get_inputString" && m.Parameters.Count == 0;
+                    if (!button && !key && !text) continue;
+                    // GetMouseButton* and get_inputString are internal calls: given a body first.
+                    if (m.IsInternalCall) GiveBody(ue, input, m);
+                    if (!m.HasBody) continue;
+                    if (button || key)
+                    {
+                        // Before everything, the virtual keys' prefix included: a muted button is up.
+                        ILProcessor il = m.Body.GetILProcessor();
+                        Instruction first = m.Body.Instructions[0];
+                        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                        il.InsertBefore(first, il.Create(OpCodes.Call, ue.MainModule.Import(button ? mutedButton : mutedKey)));
+                        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+                        il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_0));
+                        il.InsertBefore(first, il.Create(OpCodes.Ret));
+                        patched++;
+                    }
+                    else
+                    {
+                        // typed = TypedText(frame); if (typed != null) return typed; ...
+                        ILProcessor il = m.Body.GetILProcessor();
+                        Instruction first = m.Body.Instructions[0];
+                        Instruction ret = il.Create(OpCodes.Ret);
+                        il.InsertBefore(first, il.Create(OpCodes.Call, frameCount));
+                        il.InsertBefore(first, il.Create(OpCodes.Call, ue.MainModule.Import(typed)));
+                        il.InsertBefore(first, il.Create(OpCodes.Dup));
+                        il.InsertBefore(first, il.Create(OpCodes.Brtrue, ret));
+                        il.InsertBefore(first, il.Create(OpCodes.Pop));
+                        il.InsertBefore(first, il.Create(OpCodes.Br, first));
+                        il.InsertBefore(first, ret);
+                        patched++;
+                    }
+                }
+                Log(patched == 7 ? "Input mouse buttons and inputString patched: the VR keyboard types into the game"
+                                 : "Input mouse and text patched " + patched + " of 7: the VR keyboard may not work");
+            }
+            catch (Exception e)
+            {
+                Log("Input mouse and text not patched: " + e.Message);
+            }
+        }
+
+        /// <summary>An internal call becomes a managed method calling an internal-call overload with an
+        /// extra unused bool, which Mono binds to the same native function (as OpenURL).</summary>
+        static void GiveBody(AssemblyDefinition ue, TypeDefinition type, MethodDefinition icall)
+        {
+            MethodDefinition native = new MethodDefinition(icall.Name, icall.Attributes, icall.ReturnType);
+            native.ImplAttributes = icall.ImplAttributes;
+            foreach (ParameterDefinition p in icall.Parameters)
+                native.Parameters.Add(new ParameterDefinition(p.Name, Mono.Cecil.ParameterAttributes.None, p.ParameterType));
+            native.Parameters.Add(new ParameterDefinition("unused", Mono.Cecil.ParameterAttributes.None, ue.MainModule.TypeSystem.Boolean));
+            foreach (CustomAttribute a in icall.CustomAttributes) native.CustomAttributes.Add(a);
+            type.Methods.Add(native);
+
+            icall.ImplAttributes = Mono.Cecil.MethodImplAttributes.IL | Mono.Cecil.MethodImplAttributes.Managed;
+            icall.CustomAttributes.Clear();
+            icall.Body = new Mono.Cecil.Cil.MethodBody(icall);
+            ILProcessor il = icall.Body.GetILProcessor();
+            for (int i = 0; i < icall.Parameters.Count; i++) il.Append(il.Create(OpCodes.Ldarg, icall.Parameters[i]));
+            il.Append(il.Create(OpCodes.Ldc_I4_0));
+            il.Append(il.Create(OpCodes.Call, native));
+            il.Append(il.Create(OpCodes.Ret));
+        }
+
+        /// <summary>Set by the mod while the pointer is on its keyboard: the game sees no mouse button.</summary>
+        public static bool MouseMuted;
+
+        public static bool MutedButton(int button)
+        {
+            return MouseMuted;
+        }
+
+        public static bool MutedKey(int key)
+        {
+            return MouseMuted && key >= 323 && key <= 329;   // KeyCode.Mouse0 to Mouse6
+        }
+
+        static string typedText;
+        static int typedFrame = int.MinValue;
+
+        /// <summary>Text for Input.inputString in frame `frame` (the next one): what the VR keyboard
+        /// typed. "\b" deletes, "\n" is enter, as the keyboard's own. Called by the mod.</summary>
+        public static void Type(string text, int frame)
+        {
+            if (typedFrame == frame + 1 && typedText != null) typedText += text;
+            else typedText = text;
+            typedFrame = frame + 1;
+        }
+
+        public static string TypedText(int frame)
+        {
+            return frame == typedFrame ? typedText : null;
         }
 
         // Keys the mod holds down for the controllers, by KeyCode: down or up from frame `since` on.

@@ -26,6 +26,7 @@ inline constexpr uint8_t kBoundTrigger = 1, kBoundGrip = 2, kBoundA = 3, kBoundB
                          kBoundDpadUp = 13, kBoundDpadDown = 14, kBoundDpadLeft = 15, kBoundDpadRight = 16, kBoundView = 17;
 inline constexpr uint32_t kFlagBindings = 1048576; // bytes 288-315 hold the actions' bound inputs (kBound*)
 inline constexpr uint32_t kFlagOnSkins = 524288; // the pointing ray is on the block bar's open skin list (or a part raised with it)
+inline constexpr uint32_t kFlagOnKeyboard = 2097152; // the pointing ray is on the VR keyboard (or its raised key)
 // Besiege's keys the controllers hold down, at offset 272. The mod presses them inside the game
 // (the loader's patched Input.GetKey): keys sent through the X server went to whichever window had
 // the keyboard focus.

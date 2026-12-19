@@ -101,6 +101,8 @@ namespace BesiegeVR
                     case "unhover": rig.Unhover(); break;
                     case "forget": rig.ForgetClicks(); break;
                     case "panes": rig.DumpPanesNow(arg, currentId); break;
+                    case "keyboard": rig.ToggleKeyboard(); break;
+                    case "back": rig.MenuBack(); break;
                     case "eye": rig.DumpEyeNow(currentId); break;
                     case "tree": rig.DumpTrees(arg); break;
                     case "scene":

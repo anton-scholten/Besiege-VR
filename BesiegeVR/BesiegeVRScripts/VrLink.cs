@@ -36,6 +36,7 @@ namespace BesiegeVR
         public const uint FlagRightAim = 131072u;
         public const uint FlagOnBar = 262144u;   // a ray is on a fanned bar or a part raised from one
         public const uint FlagOnSkins = 524288u;
+        public const uint FlagOnKeyboard = 2097152u;   // the pointing ray is on the VR keyboard (or its raised key)
         public const uint FlagBindings = 1048576u; // the actions' bound inputs follow the drag x // the pointing ray is on the block bar's open skin list
         public const uint ModelMagic = 0x48525642u;   // "BVRH"
         public const uint PreviewMagic = 0x50525642u; // "BVRP", 44 bytes, last

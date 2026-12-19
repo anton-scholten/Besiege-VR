@@ -516,3 +516,19 @@ cannot run the Windows build's VR; this test covers the loading chain and the GL
 usual and the title offers "Besiege VR v9.9.9". UPDATE unpacks into `~/.cache/besiegevr-update-trial`,
 not the game. The trial is read once; `tools/try-update.sh --clean` disarms it and removes the folder.
 In a test game: click `HUD Cam/BesiegeVRWindow/Button0` (UPDATE), `Button1` (WHAT'S NEW), `Button2`.
+
+## Keyboard and mouse headset
+
+`QWERTY=1 tools/testgame.sh start [editor|title|scene <name>]` runs Monado's qwerty driver in place of
+its simulated headset: a headset and two controllers moved by keyboard and mouse, with no SteamVR and
+no headset. Monado's window shows the composited view, menus included; its debug window
+(`Monado! ✨⚡🔥`, `XRT_DEBUG_GUI`) takes the keys and the mouse, and `move` puts it under the game and
+focuses it; closed, nothing moves (`start` then starts Monado again). W A S D Q E move the head, a
+right-button drag in that window turns it, and with left Ctrl held the keys move the left controller (all
+checked); left Alt does the same for the right one (checked), and a left click there is the right controller's trigger
+(checked; the middle button is its menu, by Monado's driver). There is one mouse pointer: the plugin moves it
+onto the game where the ray is only when the ray's pixel changes and before each press, so nothing lights up
+under the ray while the pointer is in Monado's window, but the click lands. The controllers
+come through as WMR's (`microsoft/motion_controller`), located, so no arm model.
+`BESIEGEVR_TEST_MODEL=1` draws the G2's saved models on them and `BESIEGEVR_TEST_BOUND=hp` shows the
+G2's bindings panels.
