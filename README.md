@@ -2,19 +2,16 @@
 
 <img src="BesiegeVR/Resources/icon.png" alt="thumbnail" width="160" align="right">
 
-Play [Besiege](https://store.steampowered.com/app/346010/Besiege/) in a VR headset: stand
-in the world beside your machine, with Besiege's menus floating around you, worked by the
-controllers.
+Mod to make the PC version of [Besiege](https://store.steampowered.com/app/346010/Besiege/) work in VR!
 
-It is not a Workshop mod. Besiege's mod loader does not let a mod talk to a headset, so this
-starts with the game through a small launch script (UnityDoorstop) and reaches the headset
-through OpenXR from inside the game.
+This mod cannot be on the Steam Workshop since Besiege's mod loader is too restrictive: we need to start the game using a script (UnityDoorstop) and connect to the headset through OpenXR.
 
-Linux; a Windows build exists but is untested. Tested with an HP Reverb G2 on SteamVR, and with Monado.
+This mod was built and tested on Linux (through SteamVR and an HP Reverb G2).
+A Windows build is available but needs to be tested.
 
 <br clear="right">
 
-![The title screen in VR: the planet with its worlds circling it, the logo above and each controller's buttons beside it](Promo_1.jpg)
+![Besiege's title screen in VR: the main planet is in the center with the different worlds circling it. The logo is above the planet and the controllers are shown on the bottom of the screen with their buttons bindings listed alongside them.](Promo_1.jpg)
 
 ## Install
 
@@ -29,11 +26,12 @@ Download the [latest release](https://github.com/anton-scholten/Besiege-VR/relea
    ```
 2. Steam → right-click Besiege → **Properties** → **Launch options**:
    ```
-   "/path/to/Besiege/run_besiegevr.sh" %command%
+   ./run_besiegevr.sh %command%
    ```
 
-Uninstall: clear the launch option, delete `BesiegeVR/`, `run_besiegevr.sh`, `libdoorstop.so` and
-`libbesiegevr.so`, `libopenxr_loader.so.1`, `libjsoncpp.so.26` in `Besiege_Data/Plugins/x86_64/`.
+Note: use the Linux build of the game (that should already be the case): Proton's OpenXR cannot run the Windows build's OpenGL session.
+
+Uninstall: clear the launch option, delete `BesiegeVR/`, `run_besiegevr.sh`, `libdoorstop.so` and `libbesiegevr.so`, `libopenxr_loader.so.1`, `libjsoncpp.so.26` in `Besiege_Data/Plugins/x86_64/`.
 
 ### Windows (untested)
 
@@ -41,12 +39,9 @@ Uninstall: clear the launch option, delete `BesiegeVR/`, `run_besiegevr.sh`, `li
 2. Launch options: `-force-glcore` (without it Besiege draws with Direct3D and stays flat).
 3. SteamVR → **Settings** → **OpenXR** → **Set SteamVR as OpenXR runtime**.
 
-Uninstall: clear the launch option and delete `BesiegeVR\`, `winhttp.dll`, `doorstop_config.ini`,
-`openxr_loader.dll` and `Besiege_Data\Plugins\besiegevr.dll`.
+Uninstall: clear the launch option and delete `BesiegeVR\`, `winhttp.dll`, `doorstop_config.ini`, `openxr_loader.dll` and `Besiege_Data\Plugins\besiegevr.dll`.
 
-Under Proton, use the Linux build: Proton's OpenXR cannot run the Windows build's OpenGL session.
-
-Later versions install themselves: the mod offers them on the title screen.
+An auto-updater is built in so future updates should give you a prompt on the title screen to install it directly from within the game.
 
 ### From source
 
@@ -64,9 +59,10 @@ then `./tools/package-windows.sh`.
 
 ## Play
 
-Start SteamVR and Besiege, in either order: the game is in the headset while SteamVR runs and flat
-when it does not. `Alt+V` switches VR on and off. For Monado or WiVRn, put `BESIEGEVR_RUNTIME=monado`
-(or a runtime's manifest path) in front of the launch option.
+Start SteamVR and Besiege (shouldn't matter which one is started first).
+The game runs in the headset while SteamVR is active, otherwise Besiege will show in the usual flat screen when SteamVR is off.
+`Alt+V` switches VR on and off.
+For Monado or WiVRn, put `BESIEGEVR_RUNTIME=monado` (or a runtime's manifest path) in front of the launch option.
 
 | Keybind | Left controller | Right controller |
 | --- | --- | --- |
@@ -81,42 +77,45 @@ when it does not. `Alt+V` switches VR on and off. For Monado or WiVRn, put `BESI
 
 ![Building in the desert: the toolbars fanned over the left controller, a block's card raised from the block bar, and each controller's buttons beside it](Promo_2.jpg)
 
-**Left-handed controls** in the VR MOD options tab swap the hands. SteamVR's binding screen moves any
-of these to other buttons. On Index, B is the menu button and nothing rotates. A panel beside each
-controller shows what its buttons do right now. While the machine runs, any controller input can be
-one of its keys.
+Left-handed controls can be enabled in the VR MOD options tab.
+Access it by opening the same option menu as regular Besiege, there is just a new tab.
+
+You can rebind controls through SteamVR's binding screen.
+For example, on the Index, B is the menu button and does not make blocks rotate before placing them.
+
+By default, a help panel is shown besides each controller so you know what the buttons do.
+For simulation, you can either map a controller's input to any block, use the menu that shows up with the keybinds of the machine, or use your keyboard to press the keys.
 
 ![The world's size dial over an army of knights, shown while the left Y is held](Promo_6.jpg)
 
-## Menus
+## Menus and interaction
 
-Every menu floats on its own. Use the handles under it: the **bar** carries it, the **corner** sizes
-it, the **dot** pins it to your view. Let a menu go next to your other controller to dock it there. The
-toolbars are fans docked on your left controller, with the time scale and the level's progress as arcs
-under the tools.
+Every menu can be made to float next to you, dock to either controllers, or pinned in space to stay where it is while you walk away.
+To do so, use the flat horizontal **bar** handle under the menu.
+Use the **dot** to pin the menu in space, and rescale the menu with the **corner**.
+To dock to a controller, just move the menu using the **bar** onto a controller and you should see a white outline above the controller telling you the menu will dock there.
 
-Important windows (pause, options, mods, loading and saving, level settings) open straight ahead,
-alone, and darken the world. Lists scroll by dragging. Hold the trigger on a number box and drag
-sideways to step its value along a ruler. The VR keyboard types into any text box and the chat.
+Important windows (pause, options, mods, loading and saving, level settings) open in front of you by themselves and darken the world.
+
+Lists scroll by click and drag.
+If there is a number box input (for example the translate and rotate amount), you can click and hold the trigger on the number box and drag sideways to increase/decrease the value.
+
+For precise inputs, a VR keyboard is availabe to type into any text box or the multiplayer chat.
 
 ![The level editor's window beside the fanned toolbars, the hovered house turning as a 3D model](Promo_3.jpg)
 
-While your machine runs, its keys are a menu of key caps: point and hold the trigger to hold a key. In
-the key mapper any controller input can be mapped as a machine key; sticks, triggers and grips are
-analogue.
+
+During simulation, the keybindings of your machine are shown on a menu.
 
 ![A machine's keys as a menu of key caps while it runs, one held with the trigger](Promo_7.jpg)
 
 ## God tools
-
-Four "VR GOD" buttons in Besiege's settings fold-out, one at a time:
-
-| Tool | What it does |
+| Tool | Description |
 | --- | --- |
 | Swords | A giant stone sword in each hand |
-| Wind | Hold the trigger: wind blows along your ray |
-| Meteor | Each pull drops a burning rock where you point |
-| Sun ray | Hold the trigger: a beam of sunlight sets on fire what you point at |
+| Wind | Hold the trigger to blow some air |
+| Meteor | Pull the trigger to drop a meteor from the sky |
+| Sun ray | Hold the trigger and a beam of light from the sky will set things on fire |
 
 ![Meteors falling on a village, picked in the VR GOD buttons of the settings fold-out](Promo_4.jpg)
 
@@ -124,18 +123,16 @@ Four "VR GOD" buttons in Besiege's settings fold-out, one at a time:
 
 ## Settings
 
-The **VR MOD** tab in Besiege's options: menu opacity and blur, render resolution and frame rate, 3D
-previews, drawn controllers, binding panels, analogue machine keys, toolbar arc radius, left-handed
-controls, update checks, and "Menu window positions", which puts every menu back. Saved in
-`~/.config/besiege-vr/settings.txt` (Windows: `%APPDATA%\besiege-vr\`); keys in `keys.txt` beside it.
+This mod adds a few options to Besiege's options menu under its **VR MOD** tab: menu opacity and blur, render resolution and frame rate, 3D previews, drawn controllers, binding panels, analogue machine keys, toolbar arc radius, left-handed
+controls, update checks, and "Menu window positions".
+The position and scale of the menus you move around are saved in
+`~/.config/besiege-vr/settings.txt` (on Windows: `%APPDATA%\besiege-vr\`); keys in `keys.txt` beside it.
 
 At start the mod looks for a newer release on GitHub and offers it on the title screen.
 
 ## Troubleshooting
 
-In the game, open the console (`Ctrl+K`) and type `vr report`: it writes `report.txt` in the settings
-folder, with every log of this run and the one before. Attach it to an
-[issue](https://github.com/anton-scholten/Besiege-VR/issues).
+In the game, open the console (`Ctrl+K`) and type `vr report`: it writes `report.txt` in the settings folder, with every log of this run and the one before. Attach it to an [issue](https://github.com/anton-scholten/Besiege-VR/issues).
 
 - No `loader.log` in that folder: the mod never started; check the launch option.
 - A crash opening a level: the game was not started through `run_besiegevr.sh`.

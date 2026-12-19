@@ -19,7 +19,7 @@
 # and removes the old Besiege_Data/Mods/BesiegeVR, from when the mod went through
 # Besiege's loader (both would start it).
 #
-# Steam launch option: `/path/to/Besiege/run_besiegevr.sh %command%`.
+# Steam launch option: `./run_besiegevr.sh %command%` (Steam starts the game in its folder).
 # Set BESIEGE_DIR if the install is not auto-detected.
 
 set -euo pipefail
@@ -139,7 +139,7 @@ cat <<'EOF'
 Done. Next:
   1. Steam launch option for Besiege (Properties -> Launch options):
 EOF
-printf '       %q %%command%%\n' "$BESIEGE/run_besiegevr.sh"
+echo '       ./run_besiegevr.sh %command%'
 cat <<'EOF'
   2. Start Besiege from Steam. It enters VR whenever SteamVR runs.
   3. Console (Ctrl+K): `vr` for status, `vr keys` for the keys.

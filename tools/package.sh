@@ -37,7 +37,7 @@ Besiege VR (Linux, SteamVR)
 1. Extract this archive into the Besiege folder
    (Steam: right-click Besiege > Manage > Browse local files).
 2. Steam: right-click Besiege > Properties > Launch options:
-       "<the Besiege folder>/run_besiegevr.sh" %command%
+       ./run_besiegevr.sh %command%
 3. Start Besiege from Steam. It enters VR whenever SteamVR runs and plays flat otherwise.
 
 Console (Ctrl+K): `vr` for status, `vr keys` for the keys, `vr report` writes report.txt
