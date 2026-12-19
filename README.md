@@ -1,8 +1,8 @@
 # Besiege VR
 
-<img src="BesiegeVR/Resources/icon.png" alt="thumbnail" width="160" align="right">
+<img src="BesiegeVR/Resources/icon.png" alt="Besiege VR mod logo" width="160" align="right">
 
-Mod to make the PC version of [Besiege](https://store.steampowered.com/app/346010/Besiege/) work in VR!
+Besiege VR mod: play the PC version of [Besiege](https://store.steampowered.com/app/346010/Besiege/) in a VR headset, with motion controllers!
 
 This mod cannot be on the Steam Workshop since Besiege's mod loader is too restrictive: we need to start the game using a script (UnityDoorstop) and connect to the headset through OpenXR.
 
