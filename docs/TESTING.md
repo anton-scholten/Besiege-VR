@@ -181,7 +181,8 @@ Commands (`VrTestCommands`, read from `cmd.txt` in the config folder every quart
 `BESIEGEVR_CMD=1`): `click <paths>` and `hover <path>` (the `BESIEGEVR_CLICK_UI` syntax; `unhover`,
 `forget`), `panes <text>`, `eye`, `tree <roots>` (the `BESIEGEVR_DUMP_TREE` roots), `scene <name or
 index>`, `settle [scene]`, `vr <args>`, `set <NAME> <value>` (for switches read when used), `wait
-<seconds>`, `quit`. Each logs `cmd start <id>`, then `cmd done <id>` or `cmd failed <id>: why`; `cmd`
+<seconds>`, `texture <name>` (every loaded texture of that name, `~part` for a part of it, written to the
+config folder as PNG with alpha), `quit`. Each logs `cmd start <id>`, then `cmd done <id>` or `cmd failed <id>: why`; `cmd`
 waits for that, prints what the command logged and moves the dumps to the out folder. `wait '<regex>'`
 waits for any line of the run's Player.log; `log` shows the mod's last lines; `move` puts the windows
 side by side again (KWin, by fractions of the screen: the desktop is scaled 1.7 on the test machine).

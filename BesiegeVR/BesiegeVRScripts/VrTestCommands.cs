@@ -124,6 +124,7 @@ namespace BesiegeVR
                     case "console": Console(arg); break;
                     case "mismatch": Mismatch(); break;
                     case "notice": Notice(arg); break;
+                    case "texture": DumpTexture(arg); break;
                     case "quit": Done(); Application.Quit(); break;
                     default: Fail("unknown command " + verb); break;
                 }
@@ -195,6 +196,35 @@ namespace BesiegeVR
         }
 
         // The mods question without a server (no mods listed): Besiege's own ModMismatchUI.Show.
+        // texture <name>: every loaded Texture2D of that name (or whose name contains it, with a
+        // leading ~) written to the config folder as texture-<name>-<w>x<h>.png, alpha kept. The
+        // game's textures are not readable, so each is copied through a RenderTexture.
+        static void DumpTexture(string want)
+        {
+            bool part = want.StartsWith("~");
+            if (part) want = want.Substring(1);
+            int n = 0;
+            foreach (Texture2D t in Resources.FindObjectsOfTypeAll<Texture2D>())
+            {
+                if (t == null || (part ? t.name.IndexOf(want, System.StringComparison.OrdinalIgnoreCase) < 0 : t.name != want)) continue;
+                RenderTexture rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                RenderTexture before = RenderTexture.active;
+                Graphics.Blit(t, rt);
+                RenderTexture.active = rt;
+                Texture2D copy = new Texture2D(t.width, t.height, TextureFormat.ARGB32, false);
+                copy.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0);
+                copy.Apply();
+                RenderTexture.active = before;
+                RenderTexture.ReleaseTemporary(rt);
+                string file = VrPaths.Config("texture-" + t.name + "-" + t.width + "x" + t.height + ".png");
+                System.IO.File.WriteAllBytes(file, copy.EncodeToPNG());
+                Object.Destroy(copy);
+                VrLog.Info("texture dumped to " + file);
+                n++;
+            }
+            if (n == 0) VrLog.Info("texture: none named " + want);
+        }
+
         static void Mismatch()
         {
             InternalModding.UI.ModMismatchUI.Show(new List<InternalModding.Mods.ModList.Mod>(), false);
