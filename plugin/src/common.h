@@ -121,6 +121,7 @@ struct Layout {
     bool loading = false;              // b=1: the game is loading a scene (spinner, no clicks)
     float handHit[2] = {0, 0};         // ra=L,R: the same along each hand's aim ray (kFlag*Aim), 0 for nothing
     float worldHit = 0;                // rh=: metres along the world pointer's ray to what it hits (0: nothing)
+    float vibration = 1;               // hv=: the controllers' vibration strength, 0-1
     float menuOpacity = 0.72f;         // o=: the least alpha of a menu's background (0 none, 1 opaque)
     bool menuBlur = false;             // mb=1: the world behind translucent menus is blurred in the eyes
     uint32_t uiSerial = 0;             // how often the mod has drawn its menus; same: same pictures
@@ -134,6 +135,12 @@ struct PaneEvent {
     Kind kind = Drag;
     std::string name;
     int dx = 0, dy = 0;  // window pixels, Drag only
+};
+
+// A vibration the mod asked for (bvr_haptic).
+struct HapticPulse {
+    int hand = 0;   // 0 left, 1 right
+    float amplitude = 0, seconds = 0, hz = 0, delay = 0;
 };
 
 // One eye as OpenXR reports it: pose in the LOCAL space, field of view as

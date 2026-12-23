@@ -123,7 +123,7 @@ During simulation, the keybindings of your machine are shown on a menu.
 
 ## Settings
 
-This mod adds a few options to Besiege's options menu under its **VR MOD** tab: menu opacity and blur, render resolution and frame rate, 3D previews, drawn controllers, binding panels, analogue machine keys, toolbar arc radius, left-handed
+This mod adds a few options to Besiege's options menu under its **VR MOD** tab: menu opacity and blur, render resolution and frame rate, 3D previews, drawn controllers, binding panels, analogue machine keys, controller vibration, toolbar arc radius, left-handed
 controls, update checks, and "Menu window positions".
 The position and scale of the menus you move around are saved in
 `~/.config/besiege-vr/settings.txt` (on Windows: `%APPDATA%\besiege-vr\`); keys in `keys.txt` beside it.

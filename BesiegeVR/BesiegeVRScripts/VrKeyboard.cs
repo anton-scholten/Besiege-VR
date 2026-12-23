@@ -140,6 +140,7 @@ namespace BesiegeVR
                 hovered.Look.localPosition = Vector3.zero;
             }
             hovered = k;
+            if (k != null && !wasDown) VrHaptics.Hover();
             if (k != null && k.Look != null)
             {
                 k.Look.localScale = new Vector3(k.Grow, k.Grow, 1f);
@@ -382,6 +383,7 @@ namespace BesiegeVR
 
         void Press(Key k)
         {
+            VrHaptics.Key();
             switch (k.Label)
             {
                 case "CAPS":

@@ -1069,6 +1069,7 @@ namespace BesiegeVR
             Link.Poll(BuildQuery);
             // Controller buttons press Besiege's keys inside the game (VrGameKeys).
             if (active) gameKeys.Apply(Link.Keys);
+            if (active) VrHaptics.Update(!screenMode && MouseOnMenu(), Loading(), Link.Keys, Link.Pad);
             // The other hand's Y (B left-handed), held, turns the right stick into the world's size
             // (sideways, about the head: only the eyes' spacing changes) and Besiege's zoom (up and
             // down); ScaleWorld, ZoomCamera. Both hands' inputs as machine keys: VrPad.
@@ -1296,6 +1297,7 @@ namespace BesiegeVR
                    + "&f=" + FocusMetres().ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + "&o=" + VrSettings.MenuOpacity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + (VrSettings.MenuBlur ? "&mb=1" : "")
+                   + "&hv=" + VrSettings.Vibration.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)
                    + (worldHit > 0f ? "&rh=" + worldHit.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) : "")
                    + (handHits[0] > 0f || handHits[1] > 0f
                       ? "&ra=" + handHits[0].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ","
@@ -1601,6 +1603,10 @@ namespace BesiegeVR
                 Vector3 l = Quaternion.Euler(0f, -originYaw, 0f) * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
                 walked += anchorRotation * ((scale - s2) * l);
             }
+            // Each doubling or halving of the world is felt, Besiege's own size harder.
+            float was = Mathf.Log(scale, 2f), size = Mathf.Log(s2, 2f);
+            if (Mathf.Floor(was) != Mathf.Floor(size))
+                VrHaptics.Detent(VrHaptics.Pointing, Mathf.RoundToInt(Mathf.Max(Mathf.Floor(was), Mathf.Floor(size))) == 0);
             scale = s2;
             VrSettings.FollowScale = s2;
         }
@@ -1618,8 +1624,12 @@ namespace BesiegeVR
             if (Mathf.Abs(up) < 0.15f) return;
             MouseOrbit orbit = Camera.main != null ? Camera.main.GetComponent<MouseOrbit>() : null;
             if (orbit == null || !orbit.isActive) return;
+            float before = orbit.distance;
             orbit.distance = Mathf.Clamp(orbit.distance * Mathf.Pow(ZoomPerSecond, -up * Time.unscaledDeltaTime),
                                          orbit.minZoom, MouseOrbit.maxZoom);
+            // The zoom's end is a stop.
+            if (orbit.distance != before && (orbit.distance == orbit.minZoom || orbit.distance == MouseOrbit.maxZoom))
+                VrHaptics.Detent(VrHaptics.Pointing, true);
             zoomShownUntil = Time.unscaledTime + 1.2f;
             worldSizeShownUntil = -1f;
             // Until the wheel is first turned, Besiege eases the distance back to the level's start
@@ -3403,6 +3413,8 @@ namespace BesiegeVR
             return -1;
         }
 
+        static readonly bool testSwing = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_SWING") == "1";
+
         void GodTools(Quaternion unturn, Vector3 anchorPosition, Quaternion anchorRotation, float scale)
         {
             bool level = titleCamera == null && !screenMode && Camera.main != null;
@@ -3437,6 +3449,19 @@ namespace BesiegeVR
                     testBatLog = Time.time + 1f;
                     Rigidbody first = bm.SimulationMachine.GetComponentInChildren<Rigidbody>();
                     if (first != null) VrLog.Info("god test: swords, " + first.name + " at " + first.position.ToString("F1") + " speed " + first.velocity.magnitude.ToString("F1"));
+                }
+            }
+            // BESIEGEVR_TEST_SWING=1 with =bats: the right hand's sword swings through the machine's first
+            // body and back each second, for a test of what a hit does (VrSwordFeel).
+            if (testSwing && testGod == "bats" && level && StatMaster.levelSimulating)
+            {
+                Machine sm = Machine.Active();
+                Rigidbody body = sm != null && sm.SimulationMachine != null ? sm.SimulationMachine.GetComponentInChildren<Rigidbody>() : null;
+                if (body != null)
+                {
+                    godHandOk[1] = true;
+                    godHandPos[1] = body.worldCenterOfMass + Vector3.back * scale + Vector3.right * (1.5f * Mathf.Sin(Time.time * Mathf.PI * 2f) * scale);
+                    godHandRot[1] = Quaternion.identity;
                 }
             }
             if (test)

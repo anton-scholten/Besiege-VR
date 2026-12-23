@@ -295,6 +295,22 @@ namespace BesiegeVR
             fan.getIncrement = () => 10f;
             options.Add(fan);
 
+            // 0 switches the controllers' vibrations off (VrHaptics).
+            MainOptionsMenu.OptionsCategory.ValueOption vibration = new MainOptionsMenu.OptionsCategory.ValueOption();
+            vibration.mod = true;
+            vibration.name = "Controller vibration %";
+            vibration.Min = 0f;
+            vibration.Max = 100f;
+            vibration.getFunc = () => Mathf.Round(VrSettings.Vibration * 100f);
+            vibration.setFunc = x =>
+            {
+                VrSettings.Vibration = Mathf.Clamp01(x / 100f);
+                Changed();
+            };
+            vibration.getDefault = () => 100f;
+            vibration.getIncrement = () => 10f;
+            options.Add(vibration);
+
             MainOptionsMenu.OptionsCategory.StringEnumOption rate = new MainOptionsMenu.OptionsCategory.StringEnumOption();
             string[] rates = { "auto", "full", "half", "off" };
             rate.mod = true;

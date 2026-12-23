@@ -143,6 +143,22 @@ namespace BesiegeVR
             return Mathf.Abs(v - near) < Snap ? near : v;
         }
 
+        // Each snapping point of the time scale is felt as it is reached: 0, 100 and 200 % harder.
+        int feltStep;
+
+        static int StepOf(float v)
+        {
+            return Mathf.RoundToInt(v / Step);
+        }
+
+        void Feel(int hand, float v)
+        {
+            int k = StepOf(v);
+            if (k == feltStep || Mathf.Abs(v - k * Step) > 0.001f) return;
+            feltStep = k;
+            VrHaptics.Detent(hand, k % 4 == 0);
+        }
+
         static string Percent(float v)
         {
             return Mathf.RoundToInt(v * 100f).ToString() + "%";
@@ -261,10 +277,14 @@ namespace BesiegeVR
             float a = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg;
             float a0 = 90f + span * 0.5f;
             if (Input.GetMouseButtonDown(0) && !muted && Mathf.Abs(r - rTime) < wTime * 0.8f && a <= a0 + 4f && a >= a0 - span - 4f)
+            {
                 dragging = true;
+                feltStep = StepOf(Scale());
+            }
             if (!Input.GetMouseButton(0)) dragging = false;
             if (!dragging) return;
             float v = Snapped(Max * (a0 - a) / span);
+            Feel(VrHaptics.Pointing, v);
             if (Mathf.Abs(v - Scale()) > 0.004f) SetScale(v);
         }
 
@@ -316,9 +336,11 @@ namespace BesiegeVR
             if (!knobWas)
             {
                 knobWas = true;
+                feltStep = StepOf(scale);
                 knobStart = scale - degrees / KnobDegreesPerUnit;
             }
             float want = Snapped(knobStart + degrees / KnobDegreesPerUnit);
+            Feel(VrHaptics.Other, want);
             // Past either end the knob slips, so turning back moves it at once.
             float raw = knobStart + degrees / KnobDegreesPerUnit;
             if (raw < 0f) knobStart -= raw;

@@ -46,6 +46,8 @@ namespace BesiegeVR
         Mesh rockMesh;
         Material[] rockMaterials;
         bool rockLooked, explodeLooked, wasFiring;
+        Vector3 player;             // where the player stands, near enough (a hand), for how far a meteor landed
+        float playerScale = 1f;
         float nextBurn;
         Object explode;
         GameObject beam;
@@ -68,22 +70,33 @@ namespace BesiegeVR
                 scene = Application.loadedLevel;
             }
             string tool = VrSettings.GodTool;
+            player = aiming ? aimOrigin : handOk[0] ? handPos[0] : handOk[1] ? handPos[1] : player;
+            playerScale = scale;
             if (!level || tool != "bats") DestroyBats();
             else Bats(handPos, handRot, handOk, scale);
             bool sim = level && StatMaster.levelSimulating;
-            if (sim && tool == "wind" && firing) Wind(aimOrigin, aimDir, scale);
+            if (sim && tool == "wind" && firing)
+            {
+                Wind(aimOrigin, aimDir, scale);
+                VrHaptics.Wind(pushed.Count);
+            }
             WindLook(sim && tool == "wind" && firing, aimOrigin, aimDir, scale);
             // A meteor for every pull, as fast as the player pulls (a quarter second apart was too slow).
             if (sim && tool == "meteor" && firing && !wasFiring)
             {
                 Vector3 at;
-                if (Aim(aimOrigin, aimDir, out at)) Meteor(at, aimOrigin);
+                if (Aim(aimOrigin, aimDir, out at))
+                {
+                    Meteor(at, aimOrigin);
+                    VrHaptics.MeteorCalled();
+                }
             }
             wasFiring = firing;
             Vector3 sunAt;
             bool shining = sim && tool == "sun" && firing && Aim(aimOrigin, aimDir, out sunAt) && Sun(sunAt);
             if (!shining && beam != null && beam.activeSelf) beam.SetActive(false);
             SunSound(shining);
+            if (shining) VrHaptics.Sun();
             if (!sim) DestroyMeteors();
             if (meteors.Count > 0) PulseVeins();
             // Where the meteor or the sun would come down, before the trigger is pulled.
@@ -656,6 +669,7 @@ namespace BesiegeVR
         /// <summary>A meteor hit something: Besiege's god explosion there, and fire round it.</summary>
         internal void Landed(GameObject meteor, Vector3 at)
         {
+            VrHaptics.MeteorLanded((at - player).magnitude / Mathf.Max(1e-3f, playerScale));
             if (!explodeLooked)
             {
                 explodeLooked = true;
@@ -930,7 +944,13 @@ namespace BesiegeVR
             for (int h = 0; h < 2; h++)
             {
                 bool made = bats[h] == null;
-                if (made) MakeBat(h, scale);
+                if (made)
+                {
+                    MakeBat(h, scale);
+                    VrSwordFeel feel = bats[h].AddComponent<VrSwordFeel>();
+                    feel.Hand = h;
+                    feel.Scale = scale;
+                }
                 bool on = handOk[h];
                 bool shown = on && !bats[h].activeSelf;
                 if (!on)

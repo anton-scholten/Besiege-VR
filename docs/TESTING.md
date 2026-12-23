@@ -40,6 +40,11 @@ click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). I
 
 `BESIEGEVR_CLICK_UI=ACHIEVEMENTS` (with `BESIEGEVR_CLICK_AT=<seconds>`) opens the achievements on the title. Variables for a test script are best passed through `env`: an expanded `$VARS` before the command is not taken as assignments, and the game does not start.
 
+`BESIEGEVR_TRACE_HAPTICS=1` logs every vibration: by name in Player.log, as played (hand, amplitude, Hz, the
+runtime's answer, 0 is success) in vr.log. Monado's simulated controllers take them, so no headset is needed to
+see that one plays. `BESIEGEVR_TEST_SWING=1` with `BESIEGEVR_TEST_GOD=bats` swings the right sword through the
+machine once a second while it simulates.
+
 `BESIEGEVR_TRACE_HOVER=1` logs every 2 s the block under the mouse (`AddPiece.HoveredBlock`),
 whether Besiege thinks the interface covers it (`hudOccluding`, `IsPointerOverGameObject`) and the
 mouse, Besiege's progress bar and win condition (`progress: …`), on the title what the eye is

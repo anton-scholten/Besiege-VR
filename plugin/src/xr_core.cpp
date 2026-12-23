@@ -2602,6 +2602,8 @@ struct XrHelper::Impl {
             fprintf(stderr, "[vr] modal window %s\n", modalUp ? "open: the rest dimmed, input to it only" : "closed");
         }
         controllers.keyListen = latest.keyListen;
+        controllers.vibration = latest.vibration;
+        for (const HapticPulse& p : http.takePulses()) controllers.pulse(p.hand, p.amplitude, p.seconds, p.hz, p.delay);
         if (haveControllers)
             controllers.update(frame.predictedDisplayTime, local, modalUp ? modal : panes, head, backend.window(),
                                focused && !stalled(), latest.leftHanded, modalUp ? -1 : latest.pointerX, latest.pointerY, result);

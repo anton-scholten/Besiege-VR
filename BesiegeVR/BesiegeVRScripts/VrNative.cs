@@ -21,6 +21,7 @@ namespace BesiegeVR
         [DllImport(Lib)] static extern int bvr_eyes_drawn(uint poseId, int width, int height, int eyeWidth, int eyeHeight);
         [DllImport(Lib)] static extern int bvr_request(string target, out int length);
         [DllImport(Lib)] static extern int bvr_response(byte[] buffer, int capacity);
+        [DllImport(Lib)] static extern void bvr_haptic(int hand, float amplitude, float seconds, float hz, float delay);
         [DllImport(Lib)] static extern int bvr_fetch(string url);
         [DllImport(Lib)] static extern int bvr_fetch_status(out int length);
         [DllImport(Lib)] static extern int bvr_fetch_read(byte[] buffer, int capacity);
@@ -128,6 +129,12 @@ namespace BesiegeVR
             RenderTexture.active = right;
             GL.IssuePluginEvent(renderEvent, e + 2);
             RenderTexture.active = before;
+        }
+
+        /// <summary>Vibrates a controller (0 left, 1 right) `delay` seconds from now (VrHaptics).</summary>
+        public static void Haptic(int hand, float amplitude, float seconds, float hz, float delay)
+        {
+            if (available) bvr_haptic(hand, amplitude, seconds, hz, delay);
         }
 
         /// <summary>One request of the protocol: the status (200, 503, 404), the answer in `body`.</summary>

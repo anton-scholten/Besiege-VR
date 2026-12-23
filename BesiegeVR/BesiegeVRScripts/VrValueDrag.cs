@@ -27,6 +27,7 @@ namespace BesiegeVR
         Camera heldCamera;
         float startX, startU, startValue;
         bool dragging;
+        int feltMark;   // the mark last felt (VrHaptics)
         int unfocusFrames;
         float[] marks;
         float ruleMin, ruleMax;
@@ -124,6 +125,7 @@ namespace BesiegeVR
                 string where;
                 marks = MarksFor(held, out where);
                 startU = ToU(marks, startValue);
+                feltMark = Mathf.RoundToInt(startU);
                 // Each field once: the names to write its line in the rulers' files by.
                 if (logged.Add(where))
                     VrLog.Info("value drag: " + where + " from " + startValue + ", range " + held.minValue + ".." + held.maxValue
@@ -133,6 +135,11 @@ namespace BesiegeVR
             float u = Mathf.Clamp(startU + (dx - Mathf.Sign(dx) * StartPixels) / Spacing, 0f, marks.Length - 1);
             float nearest = Mathf.Round(u);
             if (Mathf.Abs(u - nearest) < Catch) u = nearest;
+            if (u == nearest && (int)nearest != feltMark)
+            {
+                feltMark = (int)nearest;
+                VrHaptics.Detent(VrHaptics.Pointing, feltMark == 0 || feltMark == marks.Length - 1);
+            }
             float v = FromU(marks, u);
             if (held.maxValue > held.minValue) v = Mathf.Clamp(v, held.minValue, held.maxValue);
             v = Mathf.Clamp(v, ruleMin, ruleMax);

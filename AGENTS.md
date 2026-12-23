@@ -72,6 +72,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrGodTools.cs             god tools: bats along both grips, wind along the pointing ray, meteor, sun ray
     VrGodButtons.cs           the god tools as Besiege-style god toggles ("VR GOD") in the settings fold-out
     VrBoxSelect.cs            box selection in 3D: a pyramid from the hand between the ray at the press and the ray now
+    VrHaptics.cs              the controllers' vibrations: what the game does, each with a feel of its own
     VrSubButtons.cs           small buttons in a big one's corner (set on ground, reset rotation, edit grid) take that corner
     VrPad.cs                  controller inputs as machine keys (Joystick7Button0-19), mapped in Besiege's key mapper
     VrValueDrag.cs            value boxes dragged left and right with the trigger, over a ruler of snap marks
@@ -1477,6 +1478,22 @@ instance, forgotten every 4 s and in each new scene). Loop over a transform's ch
 `GetComponentsInChildren(bool, List)`; build log strings only once they will be logged. The block
 bar's search field and skin picker are kept once found (`VrFanUi.FindKept`), not looked up by
 name through every block twice a frame. `BESIEGEVR_PROFILE=alloc` shows each section's kilobytes.
+
+**Controllers vibrate by what happens** (`VrHaptics`, `vibration` in settings.txt 0-1, "Controller
+vibration %" in the VR MOD tab). One OpenXR output action, `vibration`, on both hands. The mod names the
+event and sends amplitude, seconds, Hz and a delay (`bvr_haptic`); the plugin queues pulses per hand,
+scales them by the strength (`hv=`) and never lets a weaker one cut a stronger one short. Ticks are what
+the pointer passes over and the steps of knobs, rulers and handles (stronger at the ends and the normal
+value), a firmer click is a press, a low thud something built, a sharp tick with a tail something erased,
+two 60 Hz buzzes a refusal (the intersection warning, only within a second of a press: Besiege shows it as
+a level comes up too), rising and falling pairs a run's start and stop, a rumble or hum a held god tool.
+What concerns the plugin's own controls (handles, docking, the pin, the knob taken, the recentre
+countdown) it plays itself, with no game frame between. Blocks and level objects are counted, not hooked
+(`Machine.DisplayBlockCount`; `BuildingBlocks` copies the whole list at each read), and count only within
+half a second of a trigger or Delete, so a loading machine is not felt. A run's end in the level editor
+raises Besiege's loading flags for a moment: the start and stop pulses look at the scene only. A binding a
+player saved in SteamVR before the action existed has no output bound to it: haptics must be added in the
+binding screen, or the default binding chosen again.
 
 **The actions' names say what each control does.** SteamVR's binding screen and its "show bindings on
 controller" write the action *name* by each input, not its `localizedActionName` (SteamVR 2.19; the

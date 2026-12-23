@@ -393,7 +393,7 @@ namespace BesiegeVR
                 if (now && !isClick && addKey != null && pressedEvent != null && pressedEvent.GetValue(null) != null)
                 {
                     one[0] = codes[i];
-                    try { addKey.Invoke(null, one); recheck = 3; }
+                    try { addKey.Invoke(null, one); recheck = 3; VrHaptics.Mapped(i / PerHand); }
                     catch (System.Exception e) { VrLog.Warn("pad: AddKey failed: " + e.Message); addKey = null; }
                 }
             }

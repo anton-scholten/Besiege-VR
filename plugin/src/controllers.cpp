@@ -219,6 +219,73 @@ struct Controllers::Impl {
     // title, and the module kept the old scene's "over a uGUI object", for which Besiege refuses
     // every level's hover (UIMask.InsideMask) until the ray crossed a menu and came back.
     int nudge = 0;
+    // ---- vibration ----
+    // One output action for both hands; pulses wait here until their time (a pattern is several with
+    // delays) and are played from update(). A pulse weaker than the one still playing on that hand is
+    // dropped: a new one replaces the old in the runtime, and a hover's tick cut a meteor's landing short.
+    XrAction vibrate = XR_NULL_HANDLE;
+    using Clock = std::chrono::steady_clock;
+    struct Pulse {
+        int hand;
+        float amplitude, seconds, hz;
+        Clock::time_point at;
+    };
+    std::vector<Pulse> pulses;
+    float playing[2] = {0, 0};
+    Clock::time_point playingUntil[2];
+    std::string litWas[2];       // the handle each ray was on, for a tick as it comes onto one
+    bool nearDockWas[2] = {false, false};
+    int recenterTicks = 0;
+
+    void pulse(int h, float amplitude, float seconds, float hz, float delay = 0) {
+        if (h < 0 || h > 1 || !(amplitude > 0) || !(seconds > 0) || pulses.size() > 64) return;
+        pulses.push_back({h, std::min(amplitude, 1.0f), std::min(seconds, 1.0f), hz,
+                          Clock::now() + std::chrono::microseconds(int64_t(std::max(0.0f, delay) * 1e6f))});
+    }
+
+    void stopPulses() {
+        pulses.clear();
+        for (int h = 0; h < 2; h++) {
+            if (vibrate != XR_NULL_HANDLE && playingUntil[h] > Clock::now()) {
+                XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+                info.action = vibrate;
+                info.subactionPath = hand[h];
+                xrStopHapticFeedback(session, &info);
+            }
+            playingUntil[h] = Clock::time_point{};
+        }
+    }
+
+    void playPulses(float strength) {
+        static const bool trace = getenv("BESIEGEVR_TRACE_HAPTICS") != nullptr;
+        const Clock::time_point now = Clock::now();
+        size_t kept = 0;
+        for (size_t i = 0; i < pulses.size(); i++) {
+            const Pulse p = pulses[i];
+            if (p.at > now) {
+                pulses[kept++] = p;
+                continue;
+            }
+            // A few ms of grace, so a pattern's next, weaker step is not taken for an interruption.
+            const bool busy = playingUntil[p.hand] > now + std::chrono::milliseconds(12);
+            if (vibrate == XR_NULL_HANDLE || strength <= 0 || (busy && p.amplitude < playing[p.hand])) continue;
+            XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+            info.action = vibrate;
+            info.subactionPath = hand[p.hand];
+            XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
+            v.amplitude = std::min(1.0f, p.amplitude * strength);
+            v.duration = XrDuration(double(p.seconds) * 1e9);
+            v.frequency = p.hz > 0 ? p.hz : XR_FREQUENCY_UNSPECIFIED;
+            XrResult r = xrApplyHapticFeedback(session, &info, reinterpret_cast<const XrHapticBaseHeader*>(&v));
+            playing[p.hand] = p.amplitude;
+            playingUntil[p.hand] = now + std::chrono::microseconds(int64_t(p.seconds * 1e6f));
+            if (trace)
+                fprintf(stderr, "[vr] haptic: hand %d amplitude %.2f %.0f ms %.0f Hz (%d)\n", p.hand, v.amplitude,
+                        p.seconds * 1000, p.hz, int(r));
+        }
+        pulses.resize(kept);
+    }
+
     uint32_t keys = 0;          // Besiege's keys held down (kKey*), sent to the mod
     HeldKeys simulateKey;       // the simulate action (right A): Space
     HeldKeys closeKey;          // the close action (menu button): Escape
@@ -339,6 +406,7 @@ struct Controllers::Impl {
     }
 
     void releaseAll() {
+        stopPulses();
         for (int h = 0; h < 2; h++) {
             setButton(triggerDown[h], 1, false);
             setButton(squeezeDown[h], 3, false);
@@ -527,16 +595,20 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     m.stickClick = m.makePair("focus-recenter", "Follow what you point at; hold 1.5 s: recenter",
                               "machine-key-stick", "Free: a machine key (stick click)", XR_ACTION_TYPE_BOOLEAN_INPUT);
 
+    m.vibrate = m.makeAction("vibration", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT);
+
+    // Every profile below has this output on both hands.
+    const char* haptic = "output/haptic";
     const char* aimPose = "input/aim/pose";
     const char* gripPose = "input/grip/pose";
     m.suggest("/interaction_profiles/khr/simple_controller",
               {{m.aim, aimPose, aimPose},
-               {m.gripPose, gripPose, gripPose},
+               {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                {m.trigger, "input/select/click", "input/select/click"},
                {m.close, "input/menu/click", "input/menu/click"}});
     m.suggest("/interaction_profiles/valve/index_controller",
               {{m.aim, aimPose, aimPose},
-               {m.gripPose, gripPose, gripPose},
+               {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -553,7 +625,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     auto abxy = [&](const char* profile, const char* ext, const char* squeeze, bool rightMenu) {
         if (!has(ext)) return;
         m.suggest(profile, {{m.aim, aimPose, aimPose},
-                            {m.gripPose, gripPose, gripPose},
+                            {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                             {m.trigger, "input/trigger/value", "input/trigger/value"},
                             {m.squeeze, squeeze, squeeze},
                             {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -575,7 +647,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
     if (has("XR_VALVE_frame_controller_interaction"))
         m.suggest("/interaction_profiles/valve/frame_controller_valve",
                   {{m.aim, aimPose, aimPose},
-                   {m.gripPose, gripPose, gripPose},
+                   {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                    {m.trigger, "input/trigger/value", "input/trigger/value"},
                    {m.squeeze, "input/squeeze/value", "input/squeeze/value"},
                    {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -585,7 +657,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
                    {m.stickClick, "input/thumbstick/click", "input/thumbstick/click"}});
     m.suggest("/interaction_profiles/htc/vive_controller",
               {{m.aim, aimPose, aimPose},
-               {m.gripPose, gripPose, gripPose},
+               {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/trackpad", "input/trackpad"},
@@ -593,7 +665,7 @@ bool Controllers::init(XrInstance instance, XrSession session, Input* input, con
                {m.stickClick, "input/trackpad/click", "input/trackpad/click"}});
     m.suggest("/interaction_profiles/microsoft/motion_controller",
               {{m.aim, aimPose, aimPose},
-               {m.gripPose, gripPose, gripPose},
+               {m.gripPose, gripPose, gripPose}, {m.vibrate, haptic, haptic},
                {m.trigger, "input/trigger/value", "input/trigger/value"},
                {m.squeeze, "input/squeeze/click", "input/squeeze/click"},
                {m.stick, "input/thumbstick", "input/thumbstick"},
@@ -720,6 +792,10 @@ bool Controllers::grip(int hand, XrTime time, XrSpace space, XrPosef& pose) {
     return impl_->ready && hand >= 0 && hand < 2 && impl_->locate(impl_->gripSpace[hand], hand, time, space, pose);
 }
 
+void Controllers::pulse(int hand, float amplitude, float seconds, float hz, float delay) {
+    impl_->pulse(hand, amplitude, seconds, hz, delay);
+}
+
 void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,
                          uintptr_t window, bool focused, bool leftHanded, int pointerX, int pointerY,
                          ControllerResult& out) {
@@ -779,6 +855,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             m.knob = true;
             m.knobTurn = 0;
             m.knobLast = aimPose[kLeft].orientation;
+            m.pulse(kLeft, 0.35f, 0.02f, 160);   // taken; its detents are the mod's
         } else if (m.knob && (g < kReleaseAt || !located[kLeft])) {
             m.knob = false;
         }
@@ -811,6 +888,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle &&
                 panes[size_t(hit[h].pane)].name.compare(0, 5, "@pin:") == 0) {
                 out.toggles.push_back(handleMenu(panes[size_t(hit[h].pane)].name));   // a click, not a grab
+                m.pulse(h, 0.5f, 0.02f, 200);
             } else if (g.name.empty() && pressed && !m.handleTriggerWas[h] && onHandle) {
                 const PaneTarget& handle = panes[size_t(hit[h].pane)];
                 std::string menu = handleMenu(handle.name);
@@ -822,12 +900,15 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                     g.t = hit[h].t;
                     g.lx = local.x;
                     g.ly = local.y;
+                    m.pulse(h, 0.5f, 0.03f, 120);
                     g.startDist = std::max(std::sqrt(local.x * local.x + local.y * local.y), 0.01f);
                 }
             }
             m.handleTriggerWas[h] = pressed;
             if (onHandle) out.litHandle[h] = panes[size_t(hit[h].pane)].name;
             if (!g.name.empty() && g.name[0] == '@') out.litHandle[h] = g.name;
+            if (g.name.empty() && !out.litHandle[h].empty() && out.litHandle[h] != m.litWas[h]) m.pulse(h, 0.2f, 0.012f, 200);
+            m.litWas[h] = out.litHandle[h];
             if (g.name.empty() || g.name[0] != '@') continue;
             std::string menu = handleMenu(g.name);
             bool moving = g.name.compare(0, 6, "@move:") == 0;
@@ -840,18 +921,31 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
                     XrPosef otherGrip;
                     if (grip(other, time, space, otherGrip) && length(sub(point, of(otherGrip.position))) < kDockRadius) dock = other;
                     out.drops.push_back({menu, dock});
+                    if (dock >= 0) {   // onto the other controller: a clunk in both hands
+                        m.pulse(h, 0.6f, 0.04f, 90);
+                        m.pulse(dock, 0.8f, 0.05f, 90);
+                    } else {
+                        m.pulse(h, 0.3f, 0.02f, 120);
+                    }
                 } else {
                     out.resizeEnds.push_back(menu);
+                    m.pulse(h, 0.3f, 0.02f, 120);
                 }
                 g = Grab{};
+                m.nearDockWas[h] = false;
             } else if (moving) {
                 XrPosef pose;
                 pose.orientation = carryFacing(point, aimPose[h]);
                 pose.position = xr(sub(point, rotate(pose.orientation, {g.lx, g.ly, 0})));
                 out.moves.push_back({menu, pose});
                 XrPosef otherGrip;
-                if (grip(1 - h, time, space, otherGrip) && length(sub(point, of(otherGrip.position))) < kDockRadius)
-                    out.nearDocks.push_back({menu, 1 - h});
+                const bool nearDock = grip(1 - h, time, space, otherGrip) && length(sub(point, of(otherGrip.position))) < kDockRadius;
+                if (nearDock) out.nearDocks.push_back({menu, 1 - h});
+                if (nearDock && !m.nearDockWas[h]) {   // letting go docks it now
+                    m.pulse(h, 0.3f, 0.02f, 160);
+                    m.pulse(1 - h, 0.3f, 0.02f, 160);
+                }
+                m.nearDockWas[h] = nearDock;
             } else {
                 for (const PaneTarget& p : panes) {
                     if (p.name != menu) continue;
@@ -1022,13 +1116,22 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
         m.middleTap.start(m.input);
         m.rightStickSince = std::chrono::steady_clock::now();
         m.recenterDone = false;
+        m.recenterTicks = 0;
+        m.pulse(kRight, 0.4f, 0.02f, 160);
     }
     if (rightStick && !m.recenterDone) {
         float held = float(std::chrono::duration<double>(std::chrono::steady_clock::now() - m.rightStickSince).count());
         if (held >= kRecenterSeconds) {
             m.recenterDone = true;
             m.resetTap.start(m.input);
+            m.pulse(kRight, 0.8f, 0.08f, 120);
         } else {
+            // The countdown is felt as well: a tick every quarter second, each stronger.
+            const int ticks = held < 0.5f ? 0 : int((held - 0.25f) / 0.25f);
+            if (ticks > m.recenterTicks) {
+                m.recenterTicks = ticks;
+                m.pulse(kRight, 0.15f + 0.08f * float(ticks), 0.015f, 180);
+            }
             out.recenterSeconds = held;
         }
     }
@@ -1070,6 +1173,7 @@ void Controllers::update(XrTime time, XrSpace space, const std::vector<PaneTarge
             out.analog[h * 6 + k] = uint8_t(std::lround(std::min(1.0f, std::max(0.0f, amount[k])) * 255.0f));
     }
     out.pad |= m.testPad();
+    m.playPulses(vibration);
 }
 
 }  // namespace bvr

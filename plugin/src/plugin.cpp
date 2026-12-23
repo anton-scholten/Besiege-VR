@@ -387,6 +387,18 @@ BVR_EXPORT int bvr_eyes_drawn(uint32_t poseId, int width, int height, int eyeWid
     return unitygl::queueFrame(poseId, width, height, eyeWidth, eyeHeight, sharedLink().layout());
 }
 
+// Vibrates a controller (0 left, 1 right): amplitude 0-1, `hz` 0 for the runtime's own frequency,
+// `delay` seconds from now. Played by the frame loop, scaled by the strength in the request (hv=).
+BVR_EXPORT void bvr_haptic(int hand, float amplitude, float seconds, float hz, float delay) {
+    HapticPulse p;
+    p.hand = hand;
+    p.amplitude = amplitude;
+    p.seconds = seconds;
+    p.hz = hz;
+    p.delay = delay;
+    sharedLink().addPulse(p);
+}
+
 // One request of the protocol (docs/PROTOCOL.md) without the socket: returns the status
 // (200, 503, 404) and the answer's length; bvr_response copies the answer out.
 BVR_EXPORT int bvr_request(const char* target, int* length) {

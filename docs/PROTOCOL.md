@@ -17,6 +17,7 @@ has to understand an older other half.
 | `bvr_request(target)`, `bvr_response(buf)` | main thread, once a frame | sends the layout, returns the pose (below) |
 | `bvr_eyes_drawn(poseId, w, h, eyeW, eyeH)` | compositor's `OnPostRender`, after drawing | queues the frame's pose id and the layout it was drawn with; returns a render event id |
 | `GL.IssuePluginEvent(bvr_render_event_func(), id)` | the same moment, three times | on the render thread: the drawn window, then each eye, is copied into a hand-off texture (below) |
+| `bvr_haptic(hand, amplitude, seconds, hz, delay)` | main thread, any time | queues a vibration (0 left, 1 right; amplitude 0-1 before `hv`; delay in seconds) |
 
 ## Pose: `/frame`
 
@@ -38,6 +39,7 @@ Optional parameters, all about Besiege's menus:
 | `lh` | `1` | Left-handed: the controllers' roles swapped (the left hand points). |
 | `kl` | `1` | Besiege's key mapper waits for a key (a key cap hovered): the stick's up and down send no mouse wheel, so they map as machine keys. |
 | `z` | `1` | Put every menu back in its default place (the options tab's "Menu window positions"), once. |
+| `hv` | `1.00` | Strength of the controllers' vibrations, 0-1 (`vibration`); 0: none, the plugin's own included. |
 | `mb` | 1 | Blur the world behind the translucent menus in the eyes (`menuBlur`, the VR MOD tab); absent: no blur. |
 | `rh` | metres | How far along the world pointer's ray (play space) the first collider the game would pick lies; the plugin ends that hand's drawn ray there. Absent: nothing hit, full length. |
 | `ra` | `left,right` metres | The same for each hand's aim ray sent at offsets 216 and 244 (a ray on no menu), 0 for a hand with nothing hit or no aim; the plugin ends the other hand's drawn ray there too. Absent: neither hit. |

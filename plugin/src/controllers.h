@@ -114,6 +114,12 @@ public:
     // machine keys and send no mouse wheel, which the mapper took instead ("mouse scroll").
     bool keyListen = false;
 
+    // How strong every vibration is, 0 (none) to 1: the mod's setting (hv=).
+    float vibration = 1;
+    // Vibrates a controller (0 left, 1 right) `delay` seconds from now: amplitude 0-1, `hz` 0 for the
+    // runtime's own. Played by update(); a pulse weaker than the one playing on that hand is dropped.
+    void pulse(int hand, float amplitude, float seconds, float hz, float delay);
+
     // Once per frame. `focused`: session state is FOCUSED, the only state that gets input.
     // `pointerX/Y`: the window pixel the mod aims its picking cameras through; -1 when it can't.
     void update(XrTime time, XrSpace space, const std::vector<PaneTarget>& panes, const XrPosef& head,

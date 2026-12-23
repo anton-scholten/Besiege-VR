@@ -899,7 +899,7 @@ namespace BesiegeVR
         // behaviours' type names cost the fanned bars about a millisecond a frame.
         static readonly Dictionary<int, bool> buttonBehaviour = new Dictionary<int, bool>();
 
-        static bool HasButtonBehaviour(Transform t)
+        internal static bool HasButtonBehaviour(Transform t)
         {
             int id = t.GetInstanceID();
             bool known;
@@ -1855,8 +1855,12 @@ namespace BesiegeVR
 
         // The warning's dark card centred in the window, every frame while shown. Where Besiege
         // puts it anew (another warning) is taken as its place, and put back when VR stops.
+        /// <summary>The last frame Besiege's intersection warning showed (VrHaptics).</summary>
+        public static int WarningFrame = -10;
+
         static void CentreWarning(Transform w)
         {
+            WarningFrame = Time.frameCount;
             Transform bg = w.Find("VIS/BG");
             Renderer br = bg != null ? bg.GetComponent<Renderer>() : null;
             Camera camera = CameraFor(w.gameObject.layer);

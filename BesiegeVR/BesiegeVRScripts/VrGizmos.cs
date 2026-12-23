@@ -63,6 +63,35 @@ namespace BesiegeVR
         // The ray a held handle follows turns this much of the hand's turn (its origin moves with
         // the hand in full). Players asked for 1:1 again after trying a half.
         const float DragGain = 1f;
+        // What a drag has moved in steps so far: each step is a detent (VrHaptics).
+        Vector3 feltAt, feltScale;
+        bool feltMoved;
+        int feltTurn;
+        static readonly System.Reflection.FieldInfo selected = typeof(TransformTool).GetField("selectedObjects", Own);
+
+        void Feel(TransformTool held, bool turning, bool begun)
+        {
+            if (turning)
+            {
+                float snap = held is BlockRotateTool && !StatMaster.advancedBuilding ? 45f : StatMaster.Mode.Transform.Snap.rotation;
+                if (snap < 1f || deltaAngle == null) return;
+                int turn = Mathf.RoundToInt((float)deltaAngle.GetValue(held) / snap);
+                if (!begun && turn != feltTurn) VrHaptics.Detent(VrHaptics.Pointing, false);
+                feltTurn = turn;
+                return;
+            }
+            // Moved or scaled: with snapping on it stands still and then jumps, and each jump is felt;
+            // without, it changes every frame, and only the start of a movement is.
+            Vector3 at = held.GizmoPosition, scale = Vector3.one;
+            List<ISelectable> sel = selected != null ? selected.GetValue(held) as List<ISelectable> : null;
+            if (sel != null && sel.Count > 0 && sel[0] != null && !sel[0].IsDestroyed) scale = sel[0].GetTransform().localScale;
+            bool moved = !begun && ((at - feltAt).sqrMagnitude > 1e-8f || (scale - feltScale).sqrMagnitude > 1e-8f);
+            if (moved && !feltMoved) VrHaptics.Detent(VrHaptics.Pointing, false);
+            feltMoved = moved;
+            feltAt = at;
+            feltScale = scale;
+        }
+
         float nextDragLog;
         float nextScan;
         int scanScene = -1;
@@ -209,6 +238,7 @@ namespace BesiegeVR
                 ct.rotation = keep;
                 cam.worldToCameraMatrix = keepView;
             }
+            Feel(held, turning, begun);
             if (Time.unscaledTime >= nextDragLog && System.Environment.GetEnvironmentVariable("BESIEGEVR_TRACE_HOVER") != null)
             {
                 nextDragLog = Time.unscaledTime + 1f;

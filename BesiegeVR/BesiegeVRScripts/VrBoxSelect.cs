@@ -187,6 +187,7 @@ namespace BesiegeVR
                 }
             }
             for (int i = 0; i < dropIds.Count; i++) ours.Remove(dropIds[i]);
+            if (add.Count > 0 || drop.Count > 0) VrHaptics.BoxChanged(add.Count > 0);
             if (drop.Count > 0) tool.Deselect(drop, false);
             if (add.Count > 0) tool.Select(add, true, false, none);
             if (!logged && (add.Count > 0 || drop.Count > 0))

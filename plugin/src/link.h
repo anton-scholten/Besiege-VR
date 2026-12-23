@@ -37,6 +37,9 @@ public:
 
     Layout layout();
     std::vector<PaneEvent> takeEvents();  // arrange-mode events since the last call
+    // Vibrations the mod asks for (any thread), and those since the last call for the frame loop.
+    void addPulse(const HapticPulse& pulse);
+    std::vector<HapticPulse> takePulses();
     uint64_t requestCount();
 
     // Testing reprojection: /debug/freeze (`vr freeze`) toggles this; while set, the plugin keeps
@@ -58,6 +61,7 @@ private:
     std::function<std::vector<uint8_t>(int)> modelSource_;
     Layout layout_;
     std::vector<PaneEvent> events_;
+    std::vector<HapticPulse> pulses_;
     uint64_t requests_ = 0;
     std::chrono::steady_clock::time_point lastRequest_;
 };

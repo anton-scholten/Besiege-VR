@@ -101,6 +101,9 @@ void parseQuery(const std::string& query, Layout& l, std::vector<PaneEvent>& eve
             if (sscanf(v.c_str(), "%d,%d", &l.pointerX, &l.pointerY) != 2) l.pointerX = l.pointerY = -1;
         } else if (k == "b") {
             l.loading = v == "1";
+        } else if (k == "hv") {
+            float s = float(atof(v.c_str()));
+            l.vibration = s < 0 ? 0 : s > 1 ? 1 : s;
         } else if (k == "o") {
             float o = float(atof(v.c_str()));
             l.menuOpacity = o < 0 ? 0 : o > 1 ? 1 : o;
@@ -265,6 +268,18 @@ std::vector<PaneEvent> Link::takeEvents() {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<PaneEvent> out;
     out.swap(events_);
+    return out;
+}
+
+void Link::addPulse(const HapticPulse& pulse) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pulses_.size() < 64) pulses_.push_back(pulse);   // no headset: nobody takes them
+}
+
+std::vector<HapticPulse> Link::takePulses() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<HapticPulse> out;
+    out.swap(pulses_);
     return out;
 }
 
