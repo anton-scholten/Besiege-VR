@@ -95,6 +95,7 @@ namespace BesiegeVR
         float nextDragLog;
         float nextScan;
         int scanScene = -1;
+        int scanSerial = -1;
 
         /// <param name="eye">The headset's eye, world position.</param>
         /// <param name="forward">Where it looks, world.</param>
@@ -103,21 +104,23 @@ namespace BesiegeVR
             if (initialScale == null) return;
             // The handles are made with the scene: looked for in a new scene and every few seconds
             // (a FindObjectsOfType of a script type cost milliseconds, a hitch twice a second).
-            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene)
+            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene || VrSceneScan.Serial != scanSerial)
             {
                 nextScan = Time.unscaledTime + 4f;
+                if (Application.loadedLevel != scanScene || VrSceneScan.Serial == scanSerial) VrSceneScan.Refresh();
                 scanScene = Application.loadedLevel;
+                scanSerial = VrSceneScan.Serial;
                 found.Clear();
                 // Not a name label's: Besiege sizes those, the mod only turns them.
-                foreach (ScaleRelativeToCamera s in Object.FindObjectsOfType<ScaleRelativeToCamera>())
-                    if (s.GetComponentInParent<PlayerLabel>() == null) found.Add(s);
+                foreach (ScaleRelativeToCamera s in VrSceneScan.Gizmos)
+                    if (s != null && s.GetComponentInParent<PlayerLabel>() == null) found.Add(s);
                 // Besiege makes 50 labels with the scene (PlayerLabelManager's pool) and only
                 // switches them on and off: kept all, inactive too, each is turned the frame it
                 // shows. Found as active ones every few seconds, a player's label stood square to
                 // the game's camera for up to 4 s after the simulation started.
                 if (labelManager == null)
                 {
-                    labelManager = Object.FindObjectOfType<PlayerLabelManager>();
+                    labelManager = VrSceneScan.Labels;
                     labels.Clear();
                     if (labelManager != null && labelManager.template != null && labelManager.template.transform.parent != null)
                         labelManager.template.transform.parent.GetComponentsInChildren<PlayerLabel>(true, labels);

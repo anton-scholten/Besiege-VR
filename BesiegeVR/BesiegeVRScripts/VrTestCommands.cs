@@ -103,6 +103,8 @@ namespace BesiegeVR
                     case "panes": rig.DumpPanesNow(arg, currentId); break;
                     case "keyboard": rig.ToggleKeyboard(); break;
                     case "back": rig.MenuBack(); break;
+                    case "aim": rig.SetAimTest(arg); break;
+                    case "drag": DragMode(arg); break;
                     case "eye": rig.DumpEyeNow(currentId); break;
                     case "tree": rig.DumpTrees(arg); break;
                     case "scene":
@@ -223,6 +225,23 @@ namespace BesiegeVR
                 n++;
             }
             if (n == 0) VrLog.Info("texture: none named " + want);
+        }
+
+        // drag on|off: Besiege's god tool that drags bodies about; drag hold|release: its mouse button,
+        // through the loader (the world pointer aimed with BESIEGEVR_AIM_AT, the mouse on its pixel).
+        static void DragMode(string arg)
+        {
+            if (arg == "hold" || arg == "release") { VrGameKeys.Set(KeyCode.Mouse0, arg == "hold"); return; }
+            foreach (ToggleDragMode t in Resources.FindObjectsOfTypeAll<ToggleDragMode>())
+            {
+                if (t.godHandTool == null || t.gameObject.scene.name == null) continue;
+                t.ToggleRule(arg != "off");
+                string path = t.godHandTool.name;
+                for (Transform u = t.godHandTool.parent; u != null; u = u.parent) path = u.name + "/" + path;
+                VrLog.Info("drag mode " + StatMaster.GodTools.DragMode + ": " + path);
+                return;
+            }
+            Fail("no ToggleDragMode");
         }
 
         static void Mismatch()

@@ -458,7 +458,8 @@ namespace BesiegeVR
         public static void FindCaps()
         {
             caps.Clear();
-            caps.AddRange(Object.FindObjectsOfType<KeySelectorExtender>());
+            VrSceneScan.Refresh();
+            caps.AddRange(VrSceneScan.Caps);
         }
 
         /// <summary>Caps showing a controller input's key say which one ("RT", "LU"...): Besiege

@@ -32,6 +32,18 @@ namespace BesiegeVR
         float windowStart;
         int windowFrames;
 
+        // The headset's own rate. The runtime's display period is not always it: SteamVR gives two or
+        // three periods while frames are missed, and 90 Hz read as 45 or 30 held the game to 45, 22
+        // or 15 fps in the moment it was already behind (and then to half for good: at 45 fps it
+        // "could not keep up"). So: the highest rate given. A higher one counts at once, a lower one
+        // when nothing higher came for RateWindow seconds: the player chose another refresh rate.
+        const float RateWindow = 10f;
+        const int RateReadings = 100;    // fewer in a window (a load) say nothing
+        int rate;
+        int windowRate;
+        int rateReadings;
+        float rateSince;
+
         public int Target { get; private set; }
         public bool Half { get { return half; } }
 
@@ -62,8 +74,7 @@ namespace BesiegeVR
                 StartWindow(now);
             }
 
-            int full = Mathf.RoundToInt(refreshHz);
-            if (full < 30) full = 90;
+            int full = HeadsetRate(Mathf.RoundToInt(refreshHz), now);
 
             if (mode == "auto" && !half)
             {
@@ -95,8 +106,34 @@ namespace BesiegeVR
             if (Application.targetFrameRate != Target) Application.targetFrameRate = Target;
         }
 
+        int HeadsetRate(int given, float now)
+        {
+            if (given >= 30)
+            {
+                if (given > rate) rate = given;
+                if (given > windowRate) windowRate = given;
+                rateReadings++;
+            }
+            if (now - rateSince >= RateWindow)
+            {
+                if (rateReadings >= RateReadings && windowRate < rate)
+                {
+                    VrLog.Info("headset now at " + windowRate + " Hz, was " + rate);
+                    rate = windowRate;
+                    StartWindow(now);
+                }
+                rateSince = now;
+                rateReadings = 0;
+                windowRate = 0;
+            }
+            return rate > 0 ? rate : 90;   // none given yet
+        }
+
         public void Restore()
         {
+            rate = 0;
+            windowRate = 0;
+            rateReadings = 0;
             if (!applied) return;
             Application.targetFrameRate = targetBefore;
             QualitySettings.vSyncCount = vsyncBefore;

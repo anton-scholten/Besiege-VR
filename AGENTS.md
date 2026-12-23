@@ -50,6 +50,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrCommands.cs             `vr` console command and `vr dump`
     VrPanes.cs                finds Besiege's menus on screen, one rectangle each; VrName: kept object names
     VrPace.cs                 holds the game to the headset's frame rate (or half)
+    VrSceneScan.cs            one shared search of the scene's scripts, for all that look for some when a window opens
     VrFanUi.cs                fans the toolbars in the game: arcs, rounded tiles, drawn-only popups
     VrPreview.cs              the hovered block or level object as a turning 3D model, per eye
     VrGizmos.cs               move/rotate/scale handles sized from the headset's eye, not Camera.main
@@ -72,6 +73,7 @@ BesiegeVR/                    installed as <game>/BesiegeVR (tools/install.sh)
     VrGodTools.cs             god tools: bats along both grips, wind along the pointing ray, meteor, sun ray
     VrGodButtons.cs           the god tools as Besiege-style god toggles ("VR GOD") in the settings fold-out
     VrBoxSelect.cs            box selection in 3D: a pyramid from the hand between the ray at the press and the ray now
+    VrDragMark.cs             the mark of Besiege's drag god tool, in the world on what is held
     VrHaptics.cs              the controllers' vibrations: what the game does, each with a feel of its own
     VrSubButtons.cs           small buttons in a big one's corner (set on ground, reset rotation, edit grid) take that corner
     VrPad.cs                  controller inputs as machine keys (Joystick7Button0-19), mapped in Besiege's key mapper
@@ -528,7 +530,10 @@ the planets.
 compositor needs (no async reprojection on SteamVR with NVIDIA on Linux); a little slower is
 an uneven cadence, which the eye quads' reprojection mostly hides. Below 60 % of the rate for
 5 s it drops to exactly half; at 90 % it halved the level editor's 77 fps to 45, which doubled
-latency and showed double images. It tries full again in each new scene. vsync and the game's own cap are put back when VR stops.
+latency and showed double images. The rate is the highest given in the last 10 s, not the latest:
+the runtime's display period doubles or triples in SteamVR while frames are missed ("predicted 22 ms
+ahead" in vr.log), 90 Hz read as 45 or 30, and the game was held to 45, 22 or 15 fps just when it was
+behind (`BESIEGEVR_TEST_RATE=1` imitates it). It tries full again in each new scene. vsync and the game's own cap are put back when VR stops.
 
 **Menus dock to controllers.** A fourth placement beside space and view: `PaneState.hand`,
 `world` then relative to that controller's aim pose. Let go of a menu within 25 cm of the
@@ -1328,6 +1333,14 @@ an eye picture. `BESIEGEVR_TEST_GOD=wind|meteor|sun` uses that tool at the machi
 wind 5 s of every 8 so its fronts are seen);
 `=bats` switches the swords on once the level simulates and logs the machine's first body's speed.
 
+**The drag god tool's mark stands on what is held** (`VrDragMark`). Besiege's own god tool for dragging
+bodies (`HUD/GOD TOOLS/GodHandTool`, `GodHandController`, `DragRigidbody`) shows a square on the body and a
+dashed line to the pointer, HUD parts moved about the screen: in the headset they were a menu with handles.
+While VR runs those renderers are off (so no pane is measured), and copies in Besiege's materials stand in the
+world: the square at the joint's `connectedAnchor` on the held body, the line to `springBody`, where the ray
+pulls it, sized by their distance from the head, on the handles' layer (23, over everything) and only while
+the eyes render. The line has a material of its own: `DrawLineRender` rescales Besiege's every frame.
+
 **The fanned toolbars' arc radius is a setting** (`fanRadius`, "Toolbar arc radius %", 50-300 %). It
 scales both arcs' radius in `VrFanUi` (the block bar's after its minimum from `BottomArc`); larger is
 flatter. Smaller arcs span more (`MaxArc / fanRadius`) but never past 170° (`FanArcLimit`), and the
@@ -1465,7 +1478,9 @@ none, 5 ms a frame on the islands.
 walks every script in the scene: 3-7 ms in a level, up to 30 ms on the islands. Done twice a second
 (close buttons, window dragging, gizmos, scroll lists, the title's click effects) they made a hitch
 every half second. They run when a window opens or closes (`VrRig.menusChanged`,
-`WindowsSerial`), in a new scene, or every few seconds at most; the title's click effects only in
+`WindowsSerial`), in a new scene, or every few seconds at most, and all through one search
+(`VrSceneScan`: every active `MonoBehaviour` once, sorted by type): each type searched for on its own
+costs the whole walk again, and ten of them stopped the game 50-75 ms at every window; the title's click effects only in
 the 1.5 s after a click. Canvases (a native type, cheap) are searched once, in `VrPanes`, and
 `VrPanel` takes that list. Type-name walks over a button's behaviours are cached per instance
 (`VrPanes.HasButtonBehaviour`, `VrFanUi.TypeOf`).

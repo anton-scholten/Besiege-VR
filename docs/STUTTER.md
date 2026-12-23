@@ -268,6 +268,28 @@ The G2 differs from Monado where it matters: GPU load 66 % under SteamVR against
 at the same eye size, and no async reprojection. Every step above still needs its G2 test, one at
 a time, for the ray crossing a menu and the block pop-ups as well as the stutter.
 
+## Fixed after a G2 session (2026-12-23)
+
+The first profiled log from the G2 (Misty Mountain, SteamVR, 90 Hz) showed 27-45 game fps, `held to 22
+fps` or `15 fps` in 11 of 37 samples, and 50-75 ms frames at each window. Two causes, both the mod's:
+
+- `VrPace` took the runtime's display period for the headset's rate; SteamVR doubles or triples it
+  while frames are missed. Now the highest rate of the last 10 s counts.
+- Ten scene searches ran in the frame a window opened or closed, and two (scroll lists, handles) met
+  in one frame every 4 s. Now one shared search (`VrSceneScan`).
+
+Monado at 90 Hz, eyes 2332 x 2284, Misty Mountain, 5 s samples after the first:
+
+| | Before | After |
+| --- | --- | --- |
+| Game fps, periods as SteamVR gives them (`BESIEGEVR_TEST_RATE=1`) | 68-70 | 83-85 |
+| Game fps, true periods | 80-86 | 81-84 |
+| Longest frame in a sample with the Home menu opening or closing | 71-94 ms | 21-38 ms |
+| Longest frame in a sample without | 31-42 ms | 20-32 ms |
+
+Not measured on the G2 yet. There the mod alone takes about 11.5 ms a frame while simulating (eyes
+7-8.5 ms), so 90 fps is out of reach in that level and an even 45 is the aim.
+
 ## What to do first
 
 1. Play a level on the G2 with the stutter showing, then copy `~/.config/besiege-vr/vr.log` and

@@ -312,6 +312,9 @@ namespace BesiegeVR
             return active && !GameViewShown && (Link.PointerActive || AimTest() != null);
         }
 
+        /// <summary>Test command `aim <object>`: BESIEGEVR_AIM_AT's object changed while the game runs.</summary>
+        public void SetAimTest(string name) { aimTest = name; }
+
         // BESIEGEVR_AIM_AT: the world pointer aims from the head at the object of that name, for
         // tests without a tracked controller (park the mouse on the pointer pixel by hand).
         static string aimTest;
@@ -1038,9 +1041,13 @@ namespace BesiegeVR
                 titleFx.Update(titleCamera, titleCamera != null && pointer.IsOrthographic(titleCamera), titleCamera == null && DlcIslands() ? Camera.main : null);
                 VrProf.Mark("titlefx");
                 if (menusChanged) VrPad.FindCaps();
+                VrProf.Mark("w.caps");
                 closeButtons.Update(menusChanged);
+                VrProf.Mark("w.close");
                 sliderLines.Update(menusChanged);
+                VrProf.Mark("w.sliders");
                 noDrag.Update(menusChanged);
+                VrProf.Mark("w.nodrag");
                 subButtons.Update(fanUi);
                 keyMenu.Update();
                 keyboard.Update(!screenMode, titleCamera != null || IslandsShown(), Link.Pad, Link.Flags, keyMenu.Keys);
@@ -1069,6 +1076,8 @@ namespace BesiegeVR
             Link.Poll(BuildQuery);
             // Controller buttons press Besiege's keys inside the game (VrGameKeys).
             if (active) gameKeys.Apply(Link.Keys);
+            // Besiege's drag god tool: its mark in the world, not on the HUD.
+            if (active) dragMark.Update();
             if (active) VrHaptics.Update(!screenMode && MouseOnMenu(), Loading(), Link.Keys, Link.Pad);
             // The other hand's Y (B left-handed), held, turns the right stick into the world's size
             // (sideways, about the head: only the eyes' spacing changes) and Besiege's zoom (up and
@@ -1734,6 +1743,7 @@ namespace BesiegeVR
             hearing.Restore();
             bindings.Restore();
             boxSelect.Restore();
+            dragMark.Restore();
             valueDrag.Restore();
             godButtons.Restore();
             keyMenu.Restore();
@@ -1868,6 +1878,7 @@ namespace BesiegeVR
                 Vector3 head = unturn * ((Link.EyePos[0] + Link.EyePos[1]) * 0.5f - originPosition);
                 gizmos.Rescale(anchorPosition + anchorRotation * (head * scale),
                                anchorRotation * (unturn * Link.EyeRot[0]) * Vector3.forward);
+                dragMark.Show(anchorPosition + anchorRotation * (head * scale));
                 // A won level: confetti round the player (VrConfetti); the win screen itself is
                 // held in front of the eyes by the plugin.
                 confetti.Update(VrPanes.WinShowing, anchorPosition + anchorRotation * (head * scale), scale);
@@ -1892,6 +1903,7 @@ namespace BesiegeVR
                 eyeRects[e] = r;
             }
             hands.Hide();
+            dragMark.Hide();
             titleFx.UnfaceHead();
             renderedPoseId = Link.PoseId;
             haveEyes = true;
@@ -3295,6 +3307,7 @@ namespace BesiegeVR
         // The god tools (VrGodTools): both grips and the pointing ray in the world, at the eyes' moment.
         readonly VrGodTools godTools = new VrGodTools();
         readonly VrBoxSelect boxSelect = new VrBoxSelect();
+        readonly VrDragMark dragMark = new VrDragMark();
         readonly VrValueDrag valueDrag = new VrValueDrag();
         float testBox = -2f;
         bool testBoxLevel;

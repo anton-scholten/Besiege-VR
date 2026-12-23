@@ -17,6 +17,9 @@ logs "Steam is not initialized" and the level editor never loads.
 
 `BESIEGEVR_TEST_KNOB=<degrees a second>` holds the time knob as the left grip would, turning
 steadily (negative: slower); the dial (`VRTimeKnob`) and the time-scale arc move together.
+`BESIEGEVR_TEST_RATE=1` gives the mod the headset's rate as SteamVR does while frames are missed (half
+or a third of it for 0.3 s of every second); `60@32` also sets the headset to 60 Hz 32 s after the
+start. The game must stay `held to` the full rate in the stats.
 `BESIEGEVR_AIM_AT=<object>` aims the world pointer from the head at that object (its collider's
 centre, else its position) with no controller, and every 2 s logs the pointer pixel, the ray's hit
 through each eye camera and what Unity's own mouse events hit (`SendMouseEvents.m_LastHit`). The
@@ -39,6 +42,10 @@ click (no xdotool on the test machine: `XTestFakeButtonEvent` through ctypes). I
 `BESIEGEVR_TEST_STICK=x,y` holds the right stick on the title (both from -1 to 1): the planet and the worlds on their orbits turn together, at one size; on a world's islands y zooms on the island's middle.
 
 `BESIEGEVR_CLICK_UI=ACHIEVEMENTS` (with `BESIEGEVR_CLICK_AT=<seconds>`) opens the achievements on the title. Variables for a test script are best passed through `env`: an expanded `$VARS` before the command is not taken as assignments, and the game does not start.
+
+Besiege's drag god tool, with `BESIEGEVR_AIM_AT=StartingBlock` and the level simulating: `cmd 'drag on'`, `xclick`
+onto the pointer's pixel (the `aim test` line), `cmd 'drag hold'` grabs the block, `cmd 'aim HUD'` turns the ray
+elsewhere and pulls it, `cmd eye` shows the mark, `cmd 'drag release'` lets go.
 
 `BESIEGEVR_TRACE_HAPTICS=1` logs every vibration: by name in Player.log, as played (hand, amplitude, Hz, the
 runtime's answer, 0 is success) in vr.log. Monado's simulated controllers take them, so no headset is needed to

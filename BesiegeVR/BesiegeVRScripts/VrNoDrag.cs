@@ -28,11 +28,8 @@ namespace BesiegeVR
             nextScan = 1f;
             disabled.RemoveAll(IsGone);
             // UIDragExt is a UIDrag. Only active objects are found.
-            Off(Object.FindObjectsOfType<UIDrag>());
-            Off(Object.FindObjectsOfType<DragWindow>());
-            Off(Object.FindObjectsOfType<DragableUI>());
-            Off(Object.FindObjectsOfType<DragableUIAlternative>());
-            Off(Object.FindObjectsOfType<PanelDragBehavior>());
+            VrSceneScan.Refresh();
+            foreach (Behaviour b in VrSceneScan.Drags) Off(b);
             // Anything else under the HUD's windows whose type says it drags.
             GameObject hud = GameObject.Find("HUD");
             if (hud == null) return;
@@ -44,7 +41,7 @@ namespace BesiegeVR
                 {
                     if (b == null || !b.enabled) continue;
                     string full = b.GetType().ToString();
-                    if (full.IndexOf("drag", System.StringComparison.OrdinalIgnoreCase) >= 0) Off(new Behaviour[] { b });
+                    if (full.IndexOf("drag", System.StringComparison.OrdinalIgnoreCase) >= 0) Off(b);
                 }
                 if (listed.Add(menu.name)) ListClickables(menu);
             }
@@ -69,15 +66,12 @@ namespace BesiegeVR
             VrLog.Info("window " + menu.name + " clickables:" + sb.ToString());
         }
 
-        void Off(Behaviour[] list)
+        void Off(Behaviour b)
         {
-            foreach (Behaviour b in list)
-            {
-                if (b == null || !b.enabled) continue;
-                b.enabled = false;
-                disabled.Add(b);
-                VrLog.Info("Besiege's own dragging off: " + b.GetType().ToString() + " on " + b.name);
-            }
+            if (b == null || !b.enabled) return;
+            b.enabled = false;
+            disabled.Add(b);
+            VrLog.Info("Besiege's own dragging off: " + b.GetType().ToString() + " on " + b.name);
         }
 
         public void Restore()

@@ -147,9 +147,10 @@ namespace BesiegeVR
             if (blocks)
             {
                 Machine machine = Machine.Active();
-                if (machine != null && machine.BuildingBlocks != null)
-                    for (int i = 0; i < machine.BuildingBlocks.Count; i++)
-                        if (machine.BuildingBlocks[i] != null) candidates.Add(machine.BuildingBlocks[i]);
+                // Each read of `BuildingBlocks` copies the whole list: once.
+                List<BlockBehaviour> built = machine != null ? machine.BuildingBlocks : null;
+                for (int i = 0; built != null && i < built.Count; i++)
+                    if (built[i] != null) candidates.Add(built[i]);
             }
             else if (LevelEditor.Instance != null)
             {

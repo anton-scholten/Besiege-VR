@@ -81,7 +81,8 @@ namespace BesiegeVR
                     else if (made.Contains(t)) Grow(t, meshFactors[i]);
                 }
             }
-            foreach (UnityEngine.UI.Button b in Object.FindObjectsOfType<UnityEngine.UI.Button>())
+            VrSceneScan.Refresh();
+            foreach (UnityEngine.UI.Button b in VrSceneScan.Buttons)
             {
                 if (b.name == "Close_Button") Grow(b.transform, Factor);
                 // The server management's cross (multiplayer host): 25 px in a 1568 px window.

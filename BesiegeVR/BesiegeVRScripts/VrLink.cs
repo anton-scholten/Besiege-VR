@@ -166,6 +166,21 @@ namespace BesiegeVR
             if (!Connected) nextAttempt = Time.realtimeSinceStartup + 1f;
         }
 
+        // BESIEGEVR_TEST_RATE=1: the rate as SteamVR gives it while frames are missed. Its display
+        // period is two or three times the headset's then: for 0.3 s of every second here.
+        // BESIEGEVR_TEST_RATE=<hz>@<seconds>: the same, and the player sets the headset to that rate then.
+        static readonly string testRate = System.Environment.GetEnvironmentVariable("BESIEGEVR_TEST_RATE") ?? "";
+        static readonly bool TestRate = testRate.Length > 0 && testRate != "0";
+
+        static float FakeRate(float hz)
+        {
+            float t = Time.realtimeSinceStartup;
+            int at = testRate.IndexOf('@');
+            if (at > 0 && t >= VrSettings.Parse(testRate.Substring(at + 1), 0f)) hz = VrSettings.Parse(testRate.Substring(0, at), hz);
+            if (t % 1f > 0.3f) return hz;
+            return (int)t % 5 == 0 ? hz / 3f : hz / 2f;
+        }
+
         bool Parse(byte[] d)
         {
             if (d == null || d.Length < Size || U32(d, 0) != Magic) return false;
@@ -174,6 +189,7 @@ namespace BesiegeVR
             RecommendedWidth = (int)U32(d, 12);
             RecommendedHeight = (int)U32(d, 16);
             RefreshRate = F32(d, 20);
+            if (TestRate) RefreshRate = FakeRate(RefreshRate);
             TrackingValid = (Flags & FlagTracking) != 0;
             RuntimeRecenters = (int)((Flags >> 8) & 0xFFu);
             for (int e = 0; e < 2; e++)

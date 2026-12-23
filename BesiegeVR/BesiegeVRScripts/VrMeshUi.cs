@@ -304,6 +304,7 @@ namespace BesiegeVR
         readonly List<Behaviour> found = new List<Behaviour>();
         float nextScan;
         int scanScene = -1, scanWindows = -1;
+        int scanSerial = -1;
         Behaviour held;
         Camera heldCam;
         float pct;    // where the drag has the list, 0 top to 1 bottom
@@ -328,15 +329,19 @@ namespace BesiegeVR
             Glide();
             // Lists come with the scene or a window: looked for then, and every few seconds (a
             // FindObjectsOfType of a script type cost milliseconds, a hitch twice a second).
-            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene || VrRig.WindowsSerial != scanWindows)
+            if (Time.unscaledTime >= nextScan || Application.loadedLevel != scanScene || VrRig.WindowsSerial != scanWindows
+                || VrSceneScan.Serial != scanSerial)   // the close crosses' search 0.6 s after a window: its late parts
             {
                 nextScan = Time.unscaledTime + 4f;
                 scanScene = Application.loadedLevel;
                 scanWindows = VrRig.WindowsSerial;
+                double profAt = VrProf.Now();
                 found.Clear();
-                found.AddRange(Object.FindObjectsOfType<UIScrollbar>());
-                found.AddRange(Object.FindObjectsOfType<Scrollbar>());
+                VrSceneScan.Refresh();
+                scanSerial = VrSceneScan.Serial;
+                found.AddRange(VrSceneScan.Lists);
                 bars = found.ToArray();
+                VrProf.Add("w.lists", profAt);
             }
             Vector2 mouse = Input.mousePosition;
             if (Input.GetMouseButtonDown(0))
@@ -584,7 +589,8 @@ namespace BesiegeVR
         public void Update(bool menusChanged)
         {
             if (!menusChanged || backgroundField == null) return;
-            foreach (Selectors.SliderSelector s in Object.FindObjectsOfType<Selectors.SliderSelector>())
+            VrSceneScan.Refresh();
+            foreach (Selectors.SliderSelector s in VrSceneScan.Sliders)
             {
                 Transform bg = backgroundField.GetValue(s) as Transform;
                 Renderer r = bg != null ? bg.GetComponent<Renderer>() : null;
